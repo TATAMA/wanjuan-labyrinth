@@ -1,0 +1,28 @@
+{
+  "player": {
+    "size": 20,
+    "maxHp": 5,
+    "maxSpeed": 180,
+    "accel": 1500,
+    "friction": 1800
+  },
+  "dodge": {
+    "distance": 110,
+    "durationMs": 260,
+    "iFrameStartMs": 0,
+    "iFrameEndMs": 180,
+    "cooldownMs": 500,
+    "inputBufferMs": 120
+  },
+  "hit": {
+    "invulnMs": 700,
+    "knockbackSpeed": 240,
+    "stunMs": 120
+  },
+  "enemy": {
+    "size": 24,
+    "chase": true,
+    "speed": 70,
+    "contactDamage": 1
+  }
+}

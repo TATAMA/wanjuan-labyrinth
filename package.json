@@ -1,0 +1,23 @@
+{
+  "name": "wanjuan-labyrinth",
+  "version": "0.1.0",
+  "description": "萬卷迷城 (Wanjuan Labyrinth) — 隨機地城卡牌肉鴿 RPG, M0 feel prototype",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "playtest": "vite build && node scripts/playtest.mjs"
+  },
+  "dependencies": {
+    "phaser": "4.2.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

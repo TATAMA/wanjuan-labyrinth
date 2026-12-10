@@ -35,7 +35,12 @@
     "activeMs": 90,
     "cooldownMs": 260,
     "knockbackSpeed": 260,
-    "enemyStunMs": 160
+    "enemyStunMs": 160,
+    "rangePx": 58,
+    "arcDeg": 110,
+    "swingMs": 140,
+    "hitStopMs": 45,
+    "holdRepeat": true
   },
   "enemyTypes": {
     "inkblot": {

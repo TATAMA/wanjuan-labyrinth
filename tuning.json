@@ -400,5 +400,60 @@
     "extraEnemiesPerFloor": 0.75,
     "maxEnemies": 9,
     "minExtraDistancePx": 170
+  },
+  "stamina": {
+    "max": 100,
+    "regenPerSec": 32,
+    "regenDelayMs": 380,
+    "idleRegenMult": 1.5,
+    "walkDrainPerSec": 2.5,
+    "exhaustedBelow": 3,
+    "exhaustRecover": 15,
+    "exhaustedMoveMult": 0.75,
+    "exhaustedTrickle": 6,
+    "costs": {
+      "practice": 2,
+      "quill": 1.6,
+      "quillFinisher": 3,
+      "tome": 6,
+      "pen": 2,
+      "dodge": 8,
+      "thrust": 10,
+      "slam": 15,
+      "spread": 8
+    }
+  },
+  "items": {
+    "backpackSlots": 12,
+    "stackCap": 6,
+    "useCooldownMs": 450,
+    "pickupRadiusPx": 18,
+    "clearDropChance": 0.25,
+    "guardianDropChance": 0.7,
+    "enemyDropChance": 0.02,
+    "lyingChanceCombat": 0.1,
+    "lyingChanceTreasure": 0.4,
+    "types": {
+      "hp_small": {
+        "amount": 2,
+        "weight": 22,
+        "minFloor": 1
+      },
+      "hp_large": {
+        "amount": 4,
+        "weight": 5,
+        "minFloor": 2
+      },
+      "st_small": {
+        "amount": 40,
+        "weight": 30,
+        "minFloor": 1
+      },
+      "st_large": {
+        "amount": 80,
+        "weight": 6,
+        "minFloor": 3
+      }
+    }
   }
 }

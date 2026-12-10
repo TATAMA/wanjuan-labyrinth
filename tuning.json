@@ -80,5 +80,86 @@
   "dungeon": {
     "enemySpawnDelayMs": 600,
     "pathRepathMs": 150
+  },
+  "weapons": {
+    "startWeapon": "quill",
+    "quill": {
+      "name": "羽毛筆短劍",
+      "kind": "melee",
+      "damage": 1,
+      "rangePx": 46,
+      "arcDeg": 90,
+      "cooldownMs": 180,
+      "activeMs": 70,
+      "swingMs": 110,
+      "hitStopMs": 35,
+      "knockbackSpeed": 170,
+      "enemyStunMs": 120,
+      "color": "#bfe8ff",
+      "combo": {
+        "hits": 3,
+        "windowMs": 500,
+        "finisher": {
+          "damage": 2,
+          "rangePx": 60,
+          "arcDeg": 150,
+          "cooldownMs": 380,
+          "activeMs": 90,
+          "swingMs": 180,
+          "hitStopMs": 80,
+          "knockbackSpeed": 420,
+          "enemyStunMs": 260
+        }
+      }
+    },
+    "tome": {
+      "name": "巨型精裝書",
+      "kind": "melee",
+      "damage": 3,
+      "rangePx": 74,
+      "arcDeg": 170,
+      "cooldownMs": 650,
+      "activeMs": 120,
+      "swingMs": 260,
+      "hitStopMs": 110,
+      "knockbackSpeed": 560,
+      "enemyStunMs": 340,
+      "shake": 0.006,
+      "color": "#d9a441"
+    },
+    "pen": {
+      "name": "墨水筆",
+      "kind": "ranged",
+      "damage": 1,
+      "rangePx": 380,
+      "cooldownMs": 300,
+      "boltSpeed": 430,
+      "boltRadius": 5,
+      "hitStopMs": 20,
+      "knockbackSpeed": 150,
+      "enemyStunMs": 90,
+      "color": "#5b3fa0"
+    }
+  },
+  "cards": {
+    "combatDropChance": 0.3,
+    "offerWeights": {
+      "common": 60,
+      "rare": 30,
+      "legendary": 10
+    },
+    "guardianWeights": {
+      "common": 35,
+      "rare": 45,
+      "legendary": 20
+    },
+    "dropWeights": {
+      "common": 70,
+      "rare": 25,
+      "legendary": 5
+    },
+    "treasureWeaponChance": 0.35,
+    "goldPerKill": 1,
+    "burnTickMs": 500
   }
 }

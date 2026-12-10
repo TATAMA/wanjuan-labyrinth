@@ -1,27 +1,58 @@
 import Phaser from 'phaser';
-import { loadTuning, type Tuning } from '../tuning';
-
-const TILE = 32;
-const COLS = 25;
-const ROWS = 15;
-// 1 = wall (bookshelf), 0 = floor. Border + a few pillars (placeholder room).
-const MAP: number[][] = Array.from({ length: ROWS }, (_, r) =>
-  Array.from({ length: COLS }, (_, c) => (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1 ? 1 : 0)),
-);
-for (const [c, r] of [[7, 4], [7, 10], [17, 4], [17, 10], [12, 7], [12, 8]]) MAP[r][c] = 1;
+import { loadTuning, type EnemyType, type Tuning } from '../tuning';
+import { parseSeed } from '../dungeon/rng';
+import { checkLayout, generateFloor, type FloorLayout, type RoomNode } from '../dungeon/generate';
+import {
+  COLS, DIRS, OPPOSITE, ROWS, TEMPLATES, TILE, doorCells, entryTile, markers, templateById, validateTemplate,
+  type Dir, type RoomType, type Template,
+} from '../dungeon/templates';
+import { FlowField, UNREACHABLE } from '../dungeon/pathfind';
 
 type PState = 'idle' | 'move' | 'dodge' | 'hurt' | 'dead';
+type Mode = 'dungeon' | 'feel';
+
+// grid cell values
+const FLOOR = 0, WALL = 1, DOOR = 2;
+
+interface Enemy {
+  id: number;
+  type: string;
+  def: EnemyType;
+  x: number; y: number;
+  vx: number; vy: number;      // knockback velocity
+  hp: number;
+  backoffLeft: number;         // after hitting the player: drift away, no chase
+  stunLeft: number;            // after being hit by the player
+  flashLeft: number;
+  spawnLeft: number;           // spawn grace: inactive, harmless
+  fireCd: number;
+  windupLeft: number;
+  rect: Phaser.GameObjects.Rectangle;
+}
+
+interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; obj: Phaser.GameObjects.Arc }
 
 export interface GameState {
   ready: boolean;
+  mode: Mode;
   frame: number;
   fps: number;
   time: number;
   player: { x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; state: PState; invulnerable: boolean; dead: boolean; stunLeftMs: number; facing: { x: number; y: number } };
   dodge: { elapsedMs: number; cooldownLeftMs: number; inIFrameWindow: boolean };
+  attack: { activeMs: number; cooldownLeftMs: number; swings: number };
+  /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
-  ui: { heartsFilled: number; deathOverlayVisible: boolean };
+  enemies: Array<{ id: number; type: string; x: number; y: number; hp: number; active: boolean }>;
+  bolts: number;
   room: { width: number; height: number; tile: number };
+  dungeon: {
+    seed: number; floor: number; floorSeed: number; roomId: number; roomType: RoomType; templateId: string;
+    doorsLocked: boolean; exitActive: boolean; clearedRooms: number[]; visitedRooms: number[]; pages: number;
+    roomCount: number; rooms: Array<{ id: number; gx: number; gy: number; type: RoomType; templateId: string; doors: Record<Dir, number> }>;
+    transitions: number;
+  };
+  ui: { heartsFilled: number; deathOverlayVisible: boolean; minimapRooms: number };
   tuning: Tuning;
 }
 
@@ -33,6 +64,14 @@ declare global {
       teleportEnemy(x: number, y: number): void;
       setEnemyChase(on: boolean): void;
       reset(): void;
+      generate(seed: number, floor: number): FloorLayout;
+      checkLayout(seed: number, floor: number): string[];
+      validateTemplates(): Array<{ id: string; errors: string[] }>;
+      gotoRoom(id: number, fromDir?: Dir): void;
+      killAllEnemies(): void;
+      setHp(hp: number): void;
+      exitTile(): { x: number; y: number } | null;
+      pageTile(): { x: number; y: number } | null;
     };
   }
 }
@@ -40,35 +79,71 @@ declare global {
 export class GameScene extends Phaser.Scene {
   private tuning!: Tuning;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private mode: Mode = 'dungeon';
+  private feelTemplateId = 'm0_feel';
+  private urlSeed: number | null = null;
 
-  // player sim state
+  // player sim state (M0)
   private px = 0; private py = 0; private vx = 0; private vy = 0;
   private hp = 0;
   private state: PState = 'idle';
   private facing = { x: 1, y: 0 };
-  private dodgeT = -1;            // ms since dodge start, -1 = not dodging
+  private dodgeT = -1;
   private dodgeDir = { x: 1, y: 0 };
   private cooldownLeft = 0;
   private hitInvulnLeft = 0;
   private stunLeft = 0;
-  private dodgeBuffer = 0;       // ms left that a dodge press is remembered
+  private dodgeBuffer = 0;
   private dead = false;
 
-  // enemy
-  private ex = 0; private ey = 0;
+  // attack (M1)
+  private attackBuffer = 0;
+  private attackActive = 0;
+  private attackCd = 0;
+  private attackHit = new Set<number>();
+  private attackDir = { x: 1, y: 0 };
+  private swings = 0;
+
+  // enemies
+  private enemies: Enemy[] = [];
+  private bolts: Bolt[] = [];
   private enemyChase = true;
-  private evx = 0; private evy = 0;   // enemy knockback velocity
-  private enemyBackoffLeft = 0;      // ms the enemy backs off after a hit
-  private deathOverlay!: Phaser.GameObjects.Container;
+  private nextEnemyId = 1;
+  private flow = new FlowField(COLS, ROWS);
+  private flowTile = { c: -1, r: -1 };
+  private flowAge = 0;
+
+  // dungeon
+  private seed = 0;
+  private floor = 1;
+  private layout!: FloorLayout;
+  private roomId = 0;
+  private grid: number[][] = [];
+  private template!: Template;
+  private doorsLocked = false;
+  private cleared = new Set<number>();
+  private visited = new Set<number>();
+  private collected = new Set<number>(); // treasure rooms whose page was taken
+  private pages = 0;
+  private transitions = 0;
 
   // visuals
+  private roomGfx!: Phaser.GameObjects.Graphics;
+  private doorGfx!: Phaser.GameObjects.Graphics;
+  private propGfx!: Phaser.GameObjects.Graphics;
+  private minimap!: Phaser.GameObjects.Graphics;
   private playerRect!: Phaser.GameObjects.Rectangle;
-  private enemyRect!: Phaser.GameObjects.Rectangle;
+  private slash!: Phaser.GameObjects.Arc;
   private hearts: Phaser.GameObjects.Rectangle[] = [];
   private cdBar!: Phaser.GameObjects.Rectangle;
+  private hudText!: Phaser.GameObjects.Text;
+  private banner!: Phaser.GameObjects.Text;
+  private bannerLeft = 0;
   private debugText!: Phaser.GameObjects.Text;
+  private deathOverlay!: Phaser.GameObjects.Container;
   private debugOn = false;
   private frameCount = 0;
+  private minimapRooms = 0;
 
   constructor() {
     super('Game');
@@ -79,13 +154,24 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.drawRoom();
+    const qs = new URLSearchParams(window.location.search);
+    this.mode = qs.get('mode') === 'feel' ? 'feel' : 'dungeon';
+    const roomParam = qs.get('room');
+    if (roomParam && templateById(roomParam)) this.feelTemplateId = roomParam;
+    this.urlSeed = parseSeed(qs.get('seed'));
 
-    this.enemyRect = this.add.rectangle(0, 0, this.tuning.enemy.size, this.tuning.enemy.size, 0xb5483a).setStrokeStyle(2, 0x2a0d0a).setDepth(5);
+    this.roomGfx = this.add.graphics().setDepth(0);
+    this.propGfx = this.add.graphics().setDepth(1);
+    this.doorGfx = this.add.graphics().setDepth(2);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
+    this.slash = this.add.circle(0, 0, this.tuning.attack.radiusPx, 0xf4ecd0, 0.55).setDepth(7).setVisible(false);
     this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7);
 
     this.add.text(12, 8, 'HP', { fontFamily: 'monospace', fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
+    this.hudText = this.add.text(150, 8, '', { fontFamily: 'monospace', fontSize: '14px', color: '#e8d9a8', backgroundColor: '#14101c' }).setDepth(20).setPadding(4, 1, 4, 1);
+    this.minimap = this.add.graphics().setDepth(21);
+    this.banner = this.add.text(400, 120, '', { fontFamily: 'monospace', fontSize: '28px', color: '#f4d35e', fontStyle: 'bold', backgroundColor: '#14101ccc' }).setOrigin(0.5).setPadding(10, 4, 10, 4).setDepth(35).setVisible(false);
+
     const ovBg = this.add.rectangle(400, 240, 800, 480, 0x0a0610, 0.72);
     const ovTitle = this.add.text(400, 200, 'SWALLOWED BY INK', { fontFamily: 'monospace', fontSize: '40px', color: '#d0463c', fontStyle: 'bold' }).setOrigin(0.5);
     const ovSub = this.add.text(400, 250, 'YOU DIED', { fontFamily: 'monospace', fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
@@ -101,80 +187,202 @@ export class GameScene extends Phaser.Scene {
       space: K.SPACE, shift: K.SHIFT,
     }) as Record<string, Phaser.Input.Keyboard.Key>;
     kb.addCapture('SPACE,UP,DOWN,LEFT,RIGHT,F3');
-    // Buffer dodge presses on the event itself so a very short tap between two frames is never lost.
-    // While dead, SPACE restarts instead of dodging (single handler so a restart press never queues a dodge).
-    const queueDodge = (e: KeyboardEvent) => {
+    // Buffer presses on the key event itself so a very short tap between two frames is never lost.
+    // While dead, SPACE restarts instead of dodging.
+    const buf = () => Math.max(this.tuning.dodge.inputBufferMs, 1);
+    kb.on('keydown-SPACE', (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (this.dead) { this.resetRun(); return; }
-      this.dodgeBuffer = Math.max(this.tuning.dodge.inputBufferMs, 1);
-    };
-    kb.on('keydown-SPACE', queueDodge);
-    kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.dodgeBuffer = Math.max(this.tuning.dodge.inputBufferMs, 1); });
-    const toggleDebug = (e: KeyboardEvent) => { if (e.repeat) return; this.debugOn = !this.debugOn; this.debugText.setVisible(this.debugOn); };
+      if (this.dead) { this.restart(); return; }
+      this.dodgeBuffer = buf();
+    });
+    kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.dodgeBuffer = buf(); });
+    const queueAttack = (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.attackBuffer = buf(); };
+    kb.on('keydown-J', queueAttack);
+    kb.on('keydown-Z', queueAttack);
+    const toggleDebug = (e: KeyboardEvent) => { if (e.repeat) return; this.debugOn = !this.debugOn; };
     kb.on('keydown-F3', toggleDebug);
     kb.on('keydown-BACKTICK', toggleDebug);
     kb.on('keydown-R', (e: KeyboardEvent) => { if (!e.repeat) this.reloadTuning(); });
-    // Restart only works on the death screen, so Enter/Space never restart mid-run (Space = dodge).
-    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (!e.repeat && this.dead) this.resetRun(); });
+    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (!e.repeat && this.dead) this.restart(); });
     kb.addCapture('ENTER');
 
     window.__GAME_TEST__ = {
       teleportPlayer: (x, y) => { this.px = x; this.py = y; },
-      teleportEnemy: (x, y) => { this.ex = x; this.ey = y; },
+      teleportEnemy: (x, y) => { const e = this.enemies[0]; if (e) { e.x = x; e.y = y; } },
       setEnemyChase: (on) => { this.enemyChase = on; },
-      reset: () => this.resetRun(),
+      reset: () => this.restart(),
+      generate: (seed, floor) => generateFloor(seed, floor),
+      checkLayout: (seed, floor) => checkLayout(generateFloor(seed, floor)),
+      validateTemplates: () => TEMPLATES.map((t) => ({ id: t.id, errors: validateTemplate(t) })),
+      gotoRoom: (id, fromDir) => { if (this.mode === 'dungeon' && this.layout.rooms[id]) this.enterRoom(id, fromDir ?? this.anyDoorDir(id)); },
+      killAllEnemies: () => { for (const e of [...this.enemies]) this.damageEnemy(e, 999, 0, 0); },
+      setHp: (hp) => { this.hp = Math.max(1, Math.min(this.tuning.player.maxHp, hp)); },
+      exitTile: () => this.findMarker('X'),
+      pageTile: () => this.findMarker('T'),
     };
 
-    this.resetRun();
+    this.restart();
     this.publish(true);
   }
 
-  private resetRun(): void {
+  // ------------------------------------------------------------------ run / floor / room setup
+
+  /** Fresh run. Feel mode: reload the M0 test room. Dungeon: floor 1 (same seed if ?seed= was given). */
+  private restart(): void {
     const t = this.tuning;
-    this.px = 3 * TILE; this.py = 7.5 * TILE;
-    this.vx = this.vy = 0;
     this.hp = t.player.maxHp;
-    this.state = 'idle';
-    this.facing = { x: 1, y: 0 };
-    this.dodgeT = -1; this.cooldownLeft = 0; this.hitInvulnLeft = 0; this.stunLeft = 0; this.dodgeBuffer = 0;
-    this.ex = 21 * TILE; this.ey = 7.5 * TILE;
-    this.enemyChase = t.enemy.chase;
-    this.evx = this.evy = 0; this.enemyBackoffLeft = 0;
     this.dead = false;
+    this.resetPlayerTimers();
+    this.facing = { x: 1, y: 0 };
+    this.vx = this.vy = 0;
+    this.state = 'idle';
+    this.enemyChase = t.enemy.chase;
     this.rebuildHearts();
-  }
-
-  private rebuildHearts(): void {
-    this.hearts.forEach((h) => h.destroy());
-    this.hearts = [];
-    for (let i = 0; i < this.tuning.player.maxHp; i++) {
-      this.hearts.push(this.add.rectangle(46 + i * 20, 16, 14, 14, 0xd0463c).setStrokeStyle(2, 0x2a0d0a).setDepth(20));
+    if (this.mode === 'feel') {
+      this.setupFeelRoom();
+    } else {
+      this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
+      this.pages = 0;
+      this.startFloor(1);
     }
   }
 
-  private drawRoom(): void {
-    const g = this.add.graphics().setDepth(0);
-    const bookColors = [0xb5483a, 0x3f7cac, 0x5b8c5a, 0xc9a227, 0x7a4e9c];
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const x = c * TILE, y = r * TILE;
-        if (MAP[r][c] === 1) {
-          g.fillStyle(0x3b2a1c, 1).fillRect(x, y, TILE, TILE);
-          for (let i = 0; i < 4; i++) {
-            g.fillStyle(bookColors[(c * 3 + r * 5 + i) % bookColors.length], 1).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, TILE - 8);
-          }
-          g.fillStyle(0x1f150d, 1).fillRect(x, y + TILE - 3, TILE, 3);
-        } else {
-          g.fillStyle((r + c) % 2 === 0 ? 0x2a2238 : 0x2f2640, 1).fillRect(x, y, TILE, TILE);
-        }
-      }
+  private resetPlayerTimers(): void {
+    this.dodgeT = -1; this.cooldownLeft = 0; this.hitInvulnLeft = 0; this.stunLeft = 0; this.dodgeBuffer = 0;
+    this.attackBuffer = 0; this.attackActive = 0; this.attackCd = 0; this.attackHit.clear();
+  }
+
+  private setupFeelRoom(): void {
+    this.template = templateById(this.feelTemplateId)!;
+    this.grid = this.buildGrid(this.template, { n: -1, e: -1, s: -1, w: -1 });
+    this.doorsLocked = false;
+    this.clearEnemies();
+    this.px = 3 * TILE; this.py = 7.5 * TILE;
+    const ms = markers(this.template).filter((m) => 'crh'.includes(m.ch));
+    if (ms.length) {
+      for (const m of ms) this.spawnEnemy(this.markerType(m.ch), (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, 0);
+    } else {
+      this.spawnEnemy('inkblot', 21 * TILE, 7.5 * TILE, 0); // M0 position
+    }
+    this.drawRoom();
+    this.drawMinimap();
+  }
+
+  private startFloor(floor: number): void {
+    this.floor = floor;
+    this.layout = generateFloor(this.seed, floor);
+    this.cleared.clear();
+    this.visited.clear();
+    this.collected.clear();
+    this.enterRoom(this.layout.startId, null);
+    this.px = 12.5 * TILE; this.py = 7.5 * TILE;
+    this.showBanner(`FLOOR ${floor}`);
+  }
+
+  private nextFloor(): void {
+    this.resetPlayerTimers();
+    this.vx = this.vy = 0;
+    this.startFloor(this.floor + 1);
+  }
+
+  private anyDoorDir(id: number): Dir {
+    const r = this.layout.rooms[id];
+    return DIRS.find((d) => r.doors[d] >= 0) ?? 'w';
+  }
+
+  /** Enter a room. fromDir = the side of the NEW room the player comes in through (null = spawn in centre). */
+  private enterRoom(id: number, fromDir: Dir | null): void {
+    const node = this.layout.rooms[id];
+    this.roomId = id;
+    this.template = templateById(node.templateId)!;
+    this.grid = this.buildGrid(this.template, node.doors);
+    this.visited.add(id);
+    this.clearEnemies();
+    if (fromDir) {
+      const e = entryTile(fromDir);
+      this.px = (e.c + 0.5) * TILE; this.py = (e.r + 0.5) * TILE;
+    } else {
+      this.px = 12.5 * TILE; this.py = 7.5 * TILE;
+    }
+    if (!this.cleared.has(id)) {
+      const spawns = markers(this.template).filter((m) => 'crh'.includes(m.ch));
+      for (const m of spawns) this.spawnEnemy(this.markerType(m.ch), (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, this.tuning.dungeon.enemySpawnDelayMs);
+      if (spawns.length === 0) this.cleared.add(id);
+    }
+    this.doorsLocked = this.enemies.length > 0;
+    this.flowTile = { c: -1, r: -1 };
+    this.transitions++;
+    this.drawRoom();
+    this.drawMinimap();
+  }
+
+  private markerType(ch: string): string {
+    return ch === 'r' ? 'scribe' : ch === 'h' ? 'tome' : 'inkblot';
+  }
+
+  private buildGrid(t: Template, doors: Record<Dir, number>): number[][] {
+    const g: number[][] = t.rows.map((row) => [...row].map((ch): number => (ch === "#" ? WALL : FLOOR)));
+    for (const d of DIRS) if (doors[d] >= 0) for (const c of doorCells(d)) g[c.r][c.c] = DOOR;
+    return g;
+  }
+
+  private findMarker(ch: string): { x: number; y: number } | null {
+    const m = markers(this.template).find((k) => k.ch === ch);
+    return m ? { x: (m.c + 0.5) * TILE, y: (m.r + 0.5) * TILE } : null;
+  }
+
+  // ------------------------------------------------------------------ enemies
+
+  private spawnEnemy(type: string, x: number, y: number, delay: number): void {
+    const def = this.tuning.enemyTypes[type] ?? this.tuning.enemyTypes.inkblot;
+    const color = Phaser.Display.Color.HexStringToColor(def.color).color;
+    const rect = this.add.rectangle(x, y, def.size, def.size, color).setStrokeStyle(2, 0x2a0d0a).setDepth(5);
+    this.enemies.push({
+      id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp: def.hp,
+      backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, rect,
+    });
+  }
+
+  private clearEnemies(): void {
+    this.enemies.forEach((e) => e.rect.destroy());
+    this.enemies = [];
+    this.bolts.forEach((b) => b.obj.destroy());
+    this.bolts = [];
+  }
+
+  private damageEnemy(e: Enemy, dmg: number, nx: number, ny: number): void {
+    e.hp -= dmg;
+    e.flashLeft = 90;
+    e.stunLeft = this.tuning.attack.enemyStunMs;
+    e.windupLeft = 0;
+    e.vx = nx * this.tuning.attack.knockbackSpeed; e.vy = ny * this.tuning.attack.knockbackSpeed;
+    if (e.hp <= 0) {
+      e.rect.destroy();
+      this.enemies = this.enemies.filter((k) => k !== e);
+      if (this.enemies.length === 0 && this.mode === 'dungeon') this.onRoomCleared();
     }
   }
+
+  private onRoomCleared(): void {
+    this.cleared.add(this.roomId);
+    this.doorsLocked = false;
+    this.bolts.forEach((b) => b.obj.destroy());
+    this.bolts = [];
+    this.showBanner(this.layout.rooms[this.roomId].type === 'exit' ? 'STAIRS OPEN' : 'ROOM CLEAR');
+    this.drawRoom();
+    this.drawMinimap();
+  }
+
+  // ------------------------------------------------------------------ collision helpers
 
   private solidAt(x: number, y: number): boolean {
-    const c = Math.floor(x / TILE), r = Math.floor(y / TILE);
+    return this.solidTile(Math.floor(x / TILE), Math.floor(y / TILE));
+  }
+
+  private solidTile(c: number, r: number): boolean {
     if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return true;
-    return MAP[r][c] === 1;
+    const v = this.grid[r][c];
+    return v === WALL || (v === DOOR && this.doorsLocked);
   }
 
   private boxHitsWall(cx: number, cy: number, half: number): boolean {
@@ -185,12 +393,10 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  /** Axis-separated move with wall collision; zeroes velocity on blocked axis. */
-  private moveWithCollision(dx: number, dy: number, size = this.tuning.player.size, pos?: { x: number; y: number }): { x: number; y: number; hitX: boolean; hitY: boolean } {
+  /** Axis-separated move with wall collision, in small steps so fast dodges can't tunnel. */
+  private moveWithCollision(dx: number, dy: number, size: number, p: { x: number; y: number }): { x: number; y: number; hitX: boolean; hitY: boolean } {
     const half = size / 2;
-    const p = pos ?? { x: this.px, y: this.py };
     let hitX = false, hitY = false;
-    // split into small steps so fast dodges can't tunnel through walls
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 4));
     const sx = dx / steps, sy = dy / steps;
     for (let i = 0; i < steps; i++) {
@@ -201,38 +407,50 @@ export class GameScene extends Phaser.Scene {
   }
 
   private movePlayer(dx: number, dy: number): void {
-    const r = this.moveWithCollision(dx, dy);
+    const r = this.moveWithCollision(dx, dy, this.tuning.player.size, { x: this.px, y: this.py });
     this.px = r.x; this.py = r.y;
     if (r.hitX) this.vx = 0;
     if (r.hitY) this.vy = 0;
   }
 
-  private moveEnemy(dx: number, dy: number): void {
-    const r = this.moveWithCollision(dx, dy, this.tuning.enemy.size, { x: this.ex, y: this.ey });
-    this.ex = r.x; this.ey = r.y;
-    if (r.hitX) this.evx = 0;
-    if (r.hitY) this.evy = 0;
+  private moveEnemy(e: Enemy, dx: number, dy: number): void {
+    const r = this.moveWithCollision(dx, dy, e.def.size, { x: e.x, y: e.y });
+    e.x = r.x; e.y = r.y;
+    if (r.hitX) e.vx = 0;
+    if (r.hitY) e.vy = 0;
   }
 
-  /** Unit vector from player to enemy (falls back to the player's facing if they share a centre). */
-  private awayFromPlayer(): { x: number; y: number } {
-    const dx = this.ex - this.px, dy = this.ey - this.py;
+  /** True if a box of `half` can slide in a straight line from a to b without touching a wall. */
+  private clearLine(ax: number, ay: number, bx: number, by: number, half: number): boolean {
+    const d = Math.hypot(bx - ax, by - ay);
+    const steps = Math.max(1, Math.ceil(d / 6));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (this.boxHitsWall(ax + (bx - ax) * t, ay + (by - ay) * t, half)) return false;
+    }
+    return true;
+  }
+
+  private awayFromPlayer(e: Enemy): { x: number; y: number } {
+    const dx = e.x - this.px, dy = e.y - this.py;
     const d = Math.hypot(dx, dy);
     return d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
   }
 
-  /** Push the enemy out so its centre is at least separationPx from the player, trying other directions if a wall blocks. */
-  private separateEnemy(): void {
+  /** Push the enemy out to separationPx from the player, trying other directions if a wall blocks. */
+  private separateEnemy(e: Enemy): void {
     const sep = this.tuning.enemy.separationPx;
-    const n = this.awayFromPlayer();
-    if (Math.hypot(this.ex - this.px, this.ey - this.py) >= sep) return;
+    if (Math.hypot(e.x - this.px, e.y - this.py) >= sep) return;
+    const n = this.awayFromPlayer(e);
     const base = Math.atan2(n.y, n.x);
     for (const off of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4, Math.PI]) {
       const a = base + off;
       const cx = this.px + Math.cos(a) * sep, cy = this.py + Math.sin(a) * sep;
-      if (!this.boxHitsWall(cx, cy, this.tuning.enemy.size / 2)) { this.ex = cx; this.ey = cy; return; }
+      if (!this.boxHitsWall(cx, cy, e.def.size / 2)) { e.x = cx; e.y = cy; return; }
     }
   }
+
+  // ------------------------------------------------------------------ player state helpers
 
   private inputDir(): { x: number; y: number } {
     const k = this.keys;
@@ -246,14 +464,52 @@ export class GameScene extends Phaser.Scene {
   }
 
   private isInvulnerable(): boolean {
-    if (this.hitInvulnLeft > 0) return true;
-    return this.inIFrameWindow();
+    return this.hitInvulnLeft > 0 || this.inIFrameWindow();
   }
 
   private inIFrameWindow(): boolean {
     const d = this.tuning.dodge;
     return this.dodgeT >= 0 && this.dodgeT >= d.iFrameStartMs && this.dodgeT < d.iFrameEndMs;
   }
+
+  /** Apply a hit to the player from a source point. Returns true if it landed. */
+  private hurtPlayer(srcX: number, srcY: number, dmg: number, enemy: Enemy | null): boolean {
+    if (this.isInvulnerable() || this.hp <= 0 || this.dead) return false;
+    const t = this.tuning;
+    this.hp = Math.max(0, this.hp - dmg);
+    this.hitInvulnLeft = t.hit.invulnMs;
+    this.stunLeft = t.hit.stunMs;
+    if (this.dodgeT >= 0) { this.dodgeT = -1; this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
+    const dx = this.px - srcX, dy = this.py - srcY;
+    const d = Math.hypot(dx, dy);
+    const n = d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
+    this.vx = n.x * t.hit.knockbackSpeed; this.vy = n.y * t.hit.knockbackSpeed;
+    if (enemy) {
+      enemy.vx = -n.x * t.enemy.knockbackSpeed; enemy.vy = -n.y * t.enemy.knockbackSpeed;
+      enemy.backoffLeft = t.enemy.backoffMs;
+    }
+    this.state = 'hurt';
+    if (this.hp <= 0) this.die(enemy);
+    else if (enemy) this.separateEnemy(enemy);
+    return true;
+  }
+
+  private die(killer: Enemy | null): void {
+    this.dead = true;
+    this.state = 'dead';
+    this.dodgeT = -1;
+    this.dodgeBuffer = 0;
+    this.attackBuffer = 0;
+    this.attackActive = 0;
+    this.stunLeft = 0;
+    this.vx = this.vy = 0;
+    for (const e of this.enemies) { e.vx = e.vy = 0; e.backoffLeft = 0; e.windupLeft = 0; }
+    if (killer) this.separateEnemy(killer);
+    this.bolts.forEach((b) => b.obj.destroy());
+    this.bolts = [];
+  }
+
+  // ------------------------------------------------------------------ main loop
 
   update(_time: number, deltaMs: number): void {
     const dtMs = Math.min(deltaMs, 50);
@@ -264,11 +520,13 @@ export class GameScene extends Phaser.Scene {
     this.cooldownLeft = Math.max(0, this.cooldownLeft - dtMs);
     this.hitInvulnLeft = Math.max(0, this.hitInvulnLeft - dtMs);
     this.stunLeft = Math.max(0, this.stunLeft - dtMs);
-    this.enemyBackoffLeft = Math.max(0, this.enemyBackoffLeft - dtMs);
+    this.attackCd = Math.max(0, this.attackCd - dtMs);
+    this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
 
     if (this.dead) {
       this.state = 'dead';
       this.dodgeBuffer = 0;
+      this.attackBuffer = 0;
       this.render();
       this.publish(false);
       return;
@@ -278,20 +536,30 @@ export class GameScene extends Phaser.Scene {
     if (dir.x !== 0 || dir.y !== 0) this.facing = dir;
 
     // ---- dodge start
-    const wantDodge = this.dodgeBuffer > 0;
-    if (wantDodge && this.dodgeT < 0 && this.cooldownLeft <= 0 && this.stunLeft <= 0 && this.hp > 0) {
+    if (this.dodgeBuffer > 0 && this.dodgeT < 0 && this.cooldownLeft <= 0 && this.stunLeft <= 0 && this.hp > 0) {
       this.dodgeT = 0;
       this.dodgeDir = dir.x !== 0 || dir.y !== 0 ? dir : this.facing;
       this.state = 'dodge';
       this.dodgeBuffer = 0;
+      this.attackActive = 0;
     }
     this.dodgeBuffer = Math.max(0, this.dodgeBuffer - dtMs);
 
-    // ---- movement
+    // ---- attack start (not during dodge / stun)
+    if (this.attackBuffer > 0 && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0) {
+      this.attackActive = t.attack.activeMs;
+      this.attackCd = t.attack.cooldownMs;
+      this.attackDir = { ...this.facing };
+      this.attackHit.clear();
+      this.attackBuffer = 0;
+      this.swings++;
+    }
+    this.attackBuffer = Math.max(0, this.attackBuffer - dtMs);
+
+    // ---- movement (M0)
     if (this.dodgeT >= 0) {
       const speed = t.dodge.distance / (t.dodge.durationMs / 1000);
       this.vx = this.dodgeDir.x * speed; this.vy = this.dodgeDir.y * speed;
-      // advance, clamping the last step so total distance == tuning distance
       const step = Math.min(dtMs, t.dodge.durationMs - this.dodgeT);
       this.movePlayer(this.vx * step / 1000, this.vy * step / 1000);
       this.dodgeT += dtMs;
@@ -302,7 +570,6 @@ export class GameScene extends Phaser.Scene {
         this.state = 'idle';
       }
     } else if (this.stunLeft > 0) {
-      // knockback glide
       this.state = 'hurt';
       this.applyFriction(t.player.friction * dt);
       this.movePlayer(this.vx * dt, this.vy * dt);
@@ -320,57 +587,186 @@ export class GameScene extends Phaser.Scene {
       this.movePlayer(this.vx * dt, this.vy * dt);
     }
 
-    // ---- enemy
-    if (this.enemyBackoffLeft > 0) {
-      this.moveEnemy(this.evx * dt, this.evy * dt);
-      const sp = Math.hypot(this.evx, this.evy);
-      const dec = 900 * dt;
-      if (sp <= dec) { this.evx = this.evy = 0; } else { this.evx -= (this.evx / sp) * dec; this.evy -= (this.evy / sp) * dec; }
-    } else if (this.enemyChase) {
-      const dx = this.px - this.ex, dy = this.py - this.ey;
-      const d = Math.hypot(dx, dy);
-      if (d > 1) this.moveEnemy((dx / d) * t.enemy.speed * dt, (dy / d) * t.enemy.speed * dt);
+    // ---- attack hits
+    if (this.attackActive > 0) {
+      const ax = this.px + this.attackDir.x * t.attack.reachPx, ay = this.py + this.attackDir.y * t.attack.reachPx;
+      for (const e of [...this.enemies]) {
+        if (this.attackHit.has(e.id) || e.spawnLeft > 0) continue;
+        if (Math.hypot(e.x - ax, e.y - ay) < t.attack.radiusPx + e.def.size / 2) {
+          this.attackHit.add(e.id);
+          const n = this.awayFromPlayer(e);
+          this.damageEnemy(e, t.attack.damage, n.x, n.y);
+        }
+      }
+      this.attackActive = Math.max(0, this.attackActive - dtMs);
     }
 
+    this.updateEnemies(dtMs);
+    this.updateBolts(dt);
+
     // ---- contact damage (AABB overlap)
-    const reach = (t.player.size + t.enemy.size) / 2;
-    const overlap = Math.abs(this.px - this.ex) < reach && Math.abs(this.py - this.ey) < reach;
-    if (overlap && !this.isInvulnerable() && this.hp > 0) {
-      this.hp = Math.max(0, this.hp - t.enemy.contactDamage);
-      this.hitInvulnLeft = t.hit.invulnMs;
-      this.stunLeft = t.hit.stunMs;
-      if (this.dodgeT >= 0) { this.dodgeT = -1; this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
-      const n = this.awayFromPlayer();          // player -> enemy
-      this.vx = -n.x * t.hit.knockbackSpeed; this.vy = -n.y * t.hit.knockbackSpeed;
-      this.evx = n.x * t.enemy.knockbackSpeed; this.evy = n.y * t.enemy.knockbackSpeed;
-      this.enemyBackoffLeft = t.enemy.backoffMs;
-      this.state = 'hurt';
-      if (this.hp <= 0) {
-        this.die();
-      } else {
-        this.separateEnemy();
+    for (const e of this.enemies) {
+      if (e.spawnLeft > 0) continue;
+      const reach = (t.player.size + e.def.size) / 2;
+      if (Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
+        if (this.hurtPlayer(e.x, e.y, e.def.contactDamage, e)) break;
       }
     }
+
+    if (!this.dead && this.mode === 'dungeon') this.checkRoomEvents();
 
     this.render();
     this.publish(false);
   }
 
-  private die(): void {
-    this.dead = true;
-    this.state = 'dead';
-    this.dodgeT = -1;
-    this.dodgeBuffer = 0;
-    this.stunLeft = 0;
-    this.vx = this.vy = 0;
-    this.evx = this.evy = 0;
-    this.enemyBackoffLeft = 0;
-    this.separateEnemy();
+  private updateEnemies(dtMs: number): void {
+    const dt = dtMs / 1000;
+    const t = this.tuning;
+    // flow field toward the player's tile (rebuilt when the player changes tile, or periodically)
+    const pc = Math.floor(this.px / TILE), pr = Math.floor(this.py / TILE);
+    this.flowAge += dtMs;
+    if (pc !== this.flowTile.c || pr !== this.flowTile.r || this.flowAge > t.dungeon.pathRepathMs * 4) {
+      this.flow.build((c, r) => this.solidTile(c, r), pc, pr);
+      this.flowTile = { c: pc, r: pr };
+      this.flowAge = 0;
+    }
+
+    for (const e of this.enemies) {
+      e.flashLeft = Math.max(0, e.flashLeft - dtMs);
+      if (e.spawnLeft > 0) { e.spawnLeft = Math.max(0, e.spawnLeft - dtMs); continue; }
+      e.backoffLeft = Math.max(0, e.backoffLeft - dtMs);
+      e.stunLeft = Math.max(0, e.stunLeft - dtMs);
+      e.fireCd = Math.max(0, e.fireCd - dtMs);
+
+      if (e.backoffLeft > 0 || e.stunLeft > 0) {
+        this.moveEnemy(e, e.vx * dt, e.vy * dt);
+        const sp = Math.hypot(e.vx, e.vy);
+        const dec = 900 * dt;
+        if (sp <= dec) { e.vx = e.vy = 0; } else { e.vx -= (e.vx / sp) * dec; e.vy -= (e.vy / sp) * dec; }
+        continue;
+      }
+      if (!this.enemyChase) continue;
+
+      const dist = Math.hypot(this.px - e.x, this.py - e.y);
+      const los = this.clearLine(e.x, e.y, this.px, this.py, e.def.size / 2);
+      if (e.def.behavior === 'ranged') {
+        if (e.windupLeft > 0) {
+          e.windupLeft -= dtMs;
+          if (e.windupLeft <= 0) { e.windupLeft = 0; this.fireBolt(e); }
+          continue;
+        }
+        const pref = e.def.preferredRangePx ?? 160;
+        if (los && dist < pref - 40) {
+          const n = this.awayFromPlayer(e);
+          this.moveEnemy(e, n.x * e.def.speed * dt, n.y * e.def.speed * dt);
+        } else if (!los || dist > pref + 40) {
+          this.stepToward(e, los, e.def.speed * dt);
+        }
+        if (los && e.fireCd <= 0 && dist < pref + 140) e.windupLeft = e.def.windupMs ?? 300;
+      } else {
+        this.stepToward(e, los, e.def.speed * dt);
+      }
+    }
+
+    // keep enemies from stacking on each other
+    for (let i = 0; i < this.enemies.length; i++) {
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const a = this.enemies[i], b = this.enemies[j];
+        const min = (a.def.size + b.def.size) / 2;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d < min && d > 0.01) {
+          const push = (min - d) / 2;
+          this.moveEnemy(a, (-dx / d) * push, (-dy / d) * push);
+          this.moveEnemy(b, (dx / d) * push, (dy / d) * push);
+        }
+      }
+    }
+  }
+
+  /** Move straight at the player when the line is clear, otherwise follow the flow field around walls. */
+  private stepToward(e: Enemy, los: boolean, step: number): void {
+    let tx = this.px, ty = this.py;
+    if (!los) {
+      const c = Math.floor(e.x / TILE), r = Math.floor(e.y / TILE);
+      const nxt = this.flow.at(c, r) < UNREACHABLE ? this.flow.next((cc, rr) => this.solidTile(cc, rr), c, r) : null;
+      if (nxt) {
+        tx = (nxt.c + 0.5) * TILE; ty = (nxt.r + 0.5) * TILE;
+        // if the enemy is off-centre in its tile, first re-centre on the blocked axis so its box clears corners
+        const cx = (c + 0.5) * TILE, cy = (r + 0.5) * TILE;
+        if (nxt.c !== c && Math.abs(e.y - cy) > 2 && this.boxHitsWall(e.x + Math.sign(tx - e.x) * 4, e.y, e.def.size / 2)) tx = e.x, ty = cy;
+        else if (nxt.r !== r && Math.abs(e.x - cx) > 2 && this.boxHitsWall(e.x, e.y + Math.sign(ty - e.y) * 4, e.def.size / 2)) tx = cx, ty = e.y;
+      }
+    }
+    const dx = tx - e.x, dy = ty - e.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 1) this.moveEnemy(e, (dx / d) * Math.min(step, d), (dy / d) * Math.min(step, d));
+  }
+
+  private fireBolt(e: Enemy): void {
+    const d = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+    const sp = e.def.boltSpeed ?? 200;
+    const r = e.def.boltRadius ?? 5;
+    const obj = this.add.circle(e.x, e.y, r, 0x1a0f2e).setStrokeStyle(2, 0xb48cd8).setDepth(8);
+    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: e.def.boltDamage ?? 1, obj });
+    e.fireCd = e.def.fireCooldownMs ?? 1500;
+  }
+
+  private updateBolts(dt: number): void {
+    const half = this.tuning.player.size / 2;
+    for (const b of [...this.bolts]) {
+      b.x += b.vx * dt; b.y += b.vy * dt;
+      let gone = this.solidAt(b.x, b.y);
+      if (!gone && Math.abs(b.x - this.px) < half + b.r && Math.abs(b.y - this.py) < half + b.r) {
+        if (this.hurtPlayer(b.x - b.vx * 0.05, b.y - b.vy * 0.05, b.dmg, null)) gone = true;
+      }
+      if (gone) { b.obj.destroy(); this.bolts = this.bolts.filter((k) => k !== b); }
+    }
+  }
+
+  /** Doors, treasure pickup and exit stairs. */
+  private checkRoomEvents(): void {
+    const node = this.layout.rooms[this.roomId];
+    if (!this.doorsLocked) {
+      const edge = TILE * 0.6;
+      let dir: Dir | null = null;
+      if (this.px < edge) dir = 'w';
+      else if (this.px > COLS * TILE - edge) dir = 'e';
+      else if (this.py < edge) dir = 'n';
+      else if (this.py > ROWS * TILE - edge) dir = 's';
+      if (dir && node.doors[dir] >= 0) { this.enterRoom(node.doors[dir], OPPOSITE[dir]); return; }
+    }
+    if (node.type === 'treasure' && !this.collected.has(this.roomId)) {
+      const p = this.findMarker('T');
+      if (p && Math.hypot(p.x - this.px, p.y - this.py) < 22) {
+        this.collected.add(this.roomId);
+        this.pages++;
+        this.showBanner('+1 PAGE');
+        this.drawRoom();
+      }
+    }
+    if (node.type === 'exit' && this.cleared.has(this.roomId)) {
+      const p = this.findMarker('X');
+      if (p && Math.abs(p.x - this.px) < 16 && Math.abs(p.y - this.py) < 16) this.nextFloor();
+    }
+  }
+
+  // ------------------------------------------------------------------ misc
+
+  private showBanner(text: string): void {
+    this.banner.setText(text);
+    this.bannerLeft = 1200;
   }
 
   private reloadTuning(): void {
     loadTuning()
-      .then((nt) => { this.tuning = nt; this.enemyChase = nt.enemy.chase; this.rebuildHearts(); this.applySizes(); })
+      .then((nt) => {
+        this.tuning = nt;
+        this.enemyChase = nt.enemy.chase;
+        this.rebuildHearts();
+        this.playerRect.setSize(nt.player.size, nt.player.size);
+        for (const e of this.enemies) { e.def = nt.enemyTypes[e.type] ?? e.def; e.rect.setSize(e.def.size, e.def.size); }
+      })
       .catch((e) => console.error(e));
   }
 
@@ -380,44 +776,161 @@ export class GameScene extends Phaser.Scene {
     this.vx -= (this.vx / sp) * amount; this.vy -= (this.vy / sp) * amount;
   }
 
-  private applySizes(): void {
-    this.playerRect.setSize(this.tuning.player.size, this.tuning.player.size);
-    this.enemyRect.setSize(this.tuning.enemy.size, this.tuning.enemy.size);
+  private rebuildHearts(): void {
+    this.hearts.forEach((h) => h.destroy());
+    this.hearts = [];
+    for (let i = 0; i < this.tuning.player.maxHp; i++) {
+      this.hearts.push(this.add.rectangle(46 + i * 20, 16, 14, 14, 0xd0463c).setStrokeStyle(2, 0x2a0d0a).setDepth(20));
+    }
+  }
+
+  // ------------------------------------------------------------------ drawing
+
+  private drawRoom(): void {
+    const g = this.roomGfx.clear();
+    const bookColors = [0xb5483a, 0x3f7cac, 0x5b8c5a, 0xc9a227, 0x7a4e9c];
+    const tint = this.mode === 'dungeon' ? (this.floor - 1) % 3 : 0;
+    const floorA = [0x2a2238, 0x22283a, 0x2e2230][tint], floorB = [0x2f2640, 0x272d40, 0x342636][tint];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = c * TILE, y = r * TILE;
+        const v = this.grid[r][c];
+        if (v === WALL) {
+          g.fillStyle(0x3b2a1c, 1).fillRect(x, y, TILE, TILE);
+          for (let i = 0; i < 4; i++) {
+            g.fillStyle(bookColors[(c * 3 + r * 5 + i) % bookColors.length], 1).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, TILE - 8);
+          }
+          g.fillStyle(0x1f150d, 1).fillRect(x, y + TILE - 3, TILE, 3);
+        } else {
+          g.fillStyle((r + c) % 2 === 0 ? floorA : floorB, 1).fillRect(x, y, TILE, TILE);
+          if (v === DOOR) g.fillStyle(0x4a3a2a, 1).fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+        }
+      }
+    }
+    // props: treasure page + exit stairs
+    const p = this.propGfx.clear();
+    if (this.mode === 'dungeon') {
+      const node = this.layout.rooms[this.roomId];
+      const tp = this.findMarker('T');
+      if (tp && node.type === 'treasure' && !this.collected.has(this.roomId)) {
+        p.fillStyle(0xf4ecd0, 1).fillRect(tp.x - 9, tp.y - 12, 18, 24);
+        p.lineStyle(1, 0x8a7a5a, 1);
+        for (let i = 0; i < 4; i++) p.lineBetween(tp.x - 6, tp.y - 7 + i * 5, tp.x + 6, tp.y - 7 + i * 5);
+        p.lineStyle(2, 0xf4d35e, 1).strokeRect(tp.x - 12, tp.y - 15, 24, 30);
+      }
+      const xp = this.findMarker('X');
+      if (xp && node.type === 'exit') {
+        const open = this.cleared.has(this.roomId);
+        p.fillStyle(open ? 0x0c0814 : 0x2a2238, 1).fillRect(xp.x - 16, xp.y - 16, 32, 32);
+        for (let i = 0; i < 4; i++) p.fillStyle(open ? 0x6b5a3a : 0x3a3248, 1).fillRect(xp.x - 14 + i * 2, xp.y - 12 + i * 7, 28 - i * 4, 4);
+        p.lineStyle(2, open ? 0xf4d35e : 0x5a5070, 1).strokeRect(xp.x - 16, xp.y - 16, 32, 32);
+      }
+    }
+    this.drawDoors();
+  }
+
+  private drawDoors(): void {
+    const g = this.doorGfx.clear();
+    if (!this.doorsLocked) return;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (this.grid[r][c] !== DOOR) continue;
+      g.fillStyle(0x5a1018, 1).fillRect(c * TILE, r * TILE, TILE, TILE);
+      g.lineStyle(2, 0xd0463c, 1).strokeRect(c * TILE + 3, r * TILE + 3, TILE - 6, TILE - 6);
+      g.lineBetween(c * TILE + 6, r * TILE + 6, c * TILE + TILE - 6, r * TILE + TILE - 6);
+    }
+  }
+
+  private drawMinimap(): void {
+    const g = this.minimap.clear();
+    this.minimapRooms = 0;
+    if (this.mode !== 'dungeon') return;
+    const cw = 18, ch = 12, gap = 4;
+    const rooms = this.layout.rooms;
+    const known = new Set<number>(this.visited);
+    for (const id of this.visited) for (const d of DIRS) if (rooms[id].doors[d] >= 0) known.add(rooms[id].doors[d]);
+    const maxGx = Math.max(...rooms.map((r) => r.gx)), maxGy = Math.max(...rooms.map((r) => r.gy));
+    const w = (maxGx + 1) * (cw + gap) + gap, h = (maxGy + 1) * (ch + gap) + gap;
+    const ox = 800 - w - 6, oy = 4;
+    g.fillStyle(0x0a0610, 0.78).fillRect(ox, oy, w, h);
+    g.lineStyle(1, 0x6b5a3a, 1).strokeRect(ox, oy, w, h);
+    const pos = (r: RoomNode) => ({ x: ox + gap + r.gx * (cw + gap), y: oy + gap + r.gy * (ch + gap) });
+    // corridors
+    for (const id of known) {
+      const r = rooms[id];
+      const p = pos(r);
+      if (rooms[id].doors.e >= 0 && known.has(r.doors.e)) g.fillStyle(0x6b5a3a, 1).fillRect(p.x + cw, p.y + ch / 2 - 1, gap, 2);
+      if (rooms[id].doors.s >= 0 && known.has(r.doors.s)) g.fillStyle(0x6b5a3a, 1).fillRect(p.x + cw / 2 - 1, p.y + ch, 2, gap);
+    }
+    for (const id of known) {
+      const r = rooms[id];
+      const p = pos(r);
+      const visited = this.visited.has(id);
+      const fill = id === this.roomId ? 0xf4ecd0 : visited ? 0x8a7a9a : 0x2f2640;
+      g.fillStyle(fill, 1).fillRect(p.x, p.y, cw, ch);
+      if (!visited) g.lineStyle(1, 0x8a7a9a, 1).strokeRect(p.x, p.y, cw, ch);
+      const icon = r.type === 'exit' ? 0xf4d35e : r.type === 'treasure' && !this.collected.has(id) ? 0x6ec1e4 : r.type === 'start' ? 0x5b8c5a : -1;
+      if (icon >= 0) g.fillStyle(icon, 1).fillRect(p.x + cw / 2 - 2, p.y + ch / 2 - 2, 4, 4);
+      if (visited && r.type === 'combat' && !this.cleared.has(id)) g.fillStyle(0xd0463c, 1).fillRect(p.x + 1, p.y + 1, 3, 3);
+      this.minimapRooms++;
+    }
   }
 
   private render(): void {
     this.playerRect.setPosition(this.px, this.py);
-    this.enemyRect.setPosition(this.ex, this.ey);
-    const invuln = this.isInvulnerable();
     const flicker = this.hitInvulnLeft > 0 && Math.floor(this.hitInvulnLeft / 70) % 2 === 0;
     this.playerRect.setAlpha(this.dead ? 0.8 : this.inIFrameWindow() ? 0.45 : flicker ? 0.3 : 1);
     this.playerRect.setFillStyle(this.dead ? 0x1a1224 : this.state === 'dodge' ? 0x6ec1e4 : this.state === 'hurt' ? 0xff8a7a : 0xe8d9a8);
     this.playerRect.setAngle(this.dead ? 45 : 0);
     this.deathOverlay.setVisible(this.dead);
     this.debugText.setVisible(this.debugOn && !this.dead);
-    void invuln;
+
+    const at = this.tuning.attack;
+    this.slash.setVisible(this.attackActive > 0 && !this.dead)
+      .setPosition(this.px + this.attackDir.x * at.reachPx, this.py + this.attackDir.y * at.reachPx)
+      .setRadius(at.radiusPx);
+
+    for (const e of this.enemies) {
+      e.rect.setPosition(e.x, e.y);
+      e.rect.setAlpha(e.spawnLeft > 0 ? 0.35 : 1);
+      const base = Phaser.Display.Color.HexStringToColor(e.def.color).color;
+      e.rect.setFillStyle(e.flashLeft > 0 ? 0xffffff : e.windupLeft > 0 ? 0xe8c0ff : base);
+    }
+    for (const b of this.bolts) b.obj.setPosition(b.x, b.y);
+
     this.hearts.forEach((h, i) => h.setFillStyle(i < this.hp ? 0xd0463c : 0x3a2a2a));
     const cdFrac = this.cooldownLeft > 0 ? this.cooldownLeft / this.tuning.dodge.cooldownMs : 0;
     this.cdBar.setPosition(this.px, this.py - this.tuning.player.size / 2 - 8).setSize(24 * cdFrac, 3).setVisible(cdFrac > 0);
 
+    this.hudText.setText(this.mode === 'dungeon' ? `FLOOR ${this.floor}   PAGES ${this.pages}` : 'FEEL TEST ROOM');
+    this.banner.setVisible(this.bannerLeft > 0 && !this.dead);
+
     if (this.debugOn) {
       const t = this.tuning;
+      const room = this.mode === 'dungeon' ? this.layout.rooms[this.roomId] : null;
       this.debugText.setText([
         `FPS ${this.game.loop.actualFps.toFixed(0)}  state ${this.state}  inv ${this.isInvulnerable() ? 'Y' : 'N'}`,
+        this.mode === 'dungeon'
+          ? `seed ${this.seed}  floor ${this.floor}  room #${this.roomId} ${room!.type} (${this.template.id})`
+          : `mode feel  room ${this.template.id}`,
+        `enemies ${this.enemies.length}  doors ${this.doorsLocked ? 'LOCKED' : 'open'}  cleared ${this.cleared.size}/${this.mode === 'dungeon' ? this.layout.rooms.length : 0}`,
         `pos ${this.px.toFixed(0)},${this.py.toFixed(0)}  vel ${this.vx.toFixed(0)},${this.vy.toFixed(0)}  hp ${this.hp}/${t.player.maxHp}`,
-        `dodge t=${this.dodgeT.toFixed(0)}ms cd=${this.cooldownLeft.toFixed(0)}ms`,
+        `dodge t=${this.dodgeT.toFixed(0)}ms cd=${this.cooldownLeft.toFixed(0)}ms  atk cd=${this.attackCd.toFixed(0)}ms`,
         `[player] speed ${t.player.maxSpeed} accel ${t.player.accel} fric ${t.player.friction}`,
         `[dodge] dist ${t.dodge.distance} dur ${t.dodge.durationMs} iframe ${t.dodge.iFrameStartMs}-${t.dodge.iFrameEndMs} cd ${t.dodge.cooldownMs} buf ${t.dodge.inputBufferMs}`,
         `[hit] inv ${t.hit.invulnMs} kb ${t.hit.knockbackSpeed} stun ${t.hit.stunMs}`,
-        `[enemy] chase ${this.enemyChase} speed ${t.enemy.speed} dmg ${t.enemy.contactDamage}`,
+        `[attack] dmg ${t.attack.damage} reach ${t.attack.reachPx} r ${t.attack.radiusPx} cd ${t.attack.cooldownMs}`,
+        `[enemy] chase ${this.enemyChase} kb ${t.enemy.knockbackSpeed} backoff ${t.enemy.backoffMs} sep ${t.enemy.separationPx}`,
         `R = reload tuning.json  (dead: ENTER/SPACE restart)`,
       ]);
     }
   }
 
   private publish(ready: boolean): void {
+    const e0 = this.enemies[0];
+    const dungeon = this.mode === 'dungeon' && this.layout;
     window.__GAME_STATE__ = {
       ready: ready || (window.__GAME_STATE__?.ready ?? false),
+      mode: this.mode,
       frame: this.frameCount,
       fps: this.game.loop.actualFps,
       time: performance.now(),
@@ -426,9 +939,21 @@ export class GameScene extends Phaser.Scene {
         state: this.state, invulnerable: this.isInvulnerable(), dead: this.dead, stunLeftMs: this.stunLeft, facing: { ...this.facing },
       },
       dodge: { elapsedMs: this.dodgeT, cooldownLeftMs: this.cooldownLeft, inIFrameWindow: this.inIFrameWindow() },
-      enemy: { x: this.ex, y: this.ey, chase: this.enemyChase, backoffLeftMs: this.enemyBackoffLeft },
-      ui: { heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead },
+      attack: { activeMs: this.attackActive, cooldownLeftMs: this.attackCd, swings: this.swings },
+      enemy: e0 ? { x: e0.x, y: e0.y, chase: this.enemyChase, backoffLeftMs: e0.backoffLeft } : { x: -1, y: -1, chase: this.enemyChase, backoffLeftMs: 0 },
+      enemies: this.enemies.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, hp: e.hp, active: e.spawnLeft <= 0 })),
+      bolts: this.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
+      dungeon: {
+        seed: this.seed, floor: this.floor, floorSeed: dungeon ? this.layout.floorSeed : 0, roomId: this.roomId,
+        roomType: dungeon ? this.layout.rooms[this.roomId].type : 'test', templateId: this.template?.id ?? '',
+        doorsLocked: this.doorsLocked, exitActive: !!dungeon && this.layout.rooms[this.roomId].type === 'exit' && this.cleared.has(this.roomId),
+        clearedRooms: [...this.cleared].sort((a, b) => a - b), visitedRooms: [...this.visited].sort((a, b) => a - b), pages: this.pages,
+        roomCount: dungeon ? this.layout.rooms.length : 0,
+        rooms: dungeon ? this.layout.rooms.map((r) => ({ id: r.id, gx: r.gx, gy: r.gy, type: r.type, templateId: r.templateId, doors: { ...r.doors } })) : [],
+        transitions: this.transitions,
+      },
+      ui: { heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, minimapRooms: this.minimapRooms },
       tuning: this.tuning,
     };
   }

@@ -41,7 +41,7 @@ const parkEnemy = () => T(() => { window.__GAME_TEST__.setEnemyChase(false); win
 
 let exitCode = 0;
 try {
-  await page.goto(url);
+  await page.goto(url + '?mode=feel');
   await page.waitForFunction(() => window.__GAME_STATE__?.ready === true, null, { timeout: 20000 });
   await page.mouse.click(500, 350);
   await sleep(400);

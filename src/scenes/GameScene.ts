@@ -3,10 +3,13 @@ import { loadTuning, type EnemyType, type Tuning } from '../tuning';
 import { parseSeed } from '../dungeon/rng';
 import { checkLayout, generateFloor, type FloorLayout, type RoomNode } from '../dungeon/generate';
 import {
-  COLS, DIRS, OPPOSITE, ROWS, TEMPLATES, TILE, doorCells, entryTile, markers, templateById, validateTemplate,
+  COLS, DIRS, DIR_VEC, OPPOSITE, ROWS, TEMPLATES, TILE, doorCells, entryTile, markers, templateById, validateTemplate,
   type Dir, type RoomType, type Template,
 } from '../dungeon/templates';
 import { FlowField, UNREACHABLE } from '../dungeon/pathfind';
+
+/** Canvas font: bundled OFL Noto Sans CJK TC subset (public/fonts) first, then common system CJK fonts. */
+const FONT = '"Wanjuan UI", "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
 
 type PState = 'idle' | 'move' | 'dodge' | 'hurt' | 'dead';
 type Mode = 'dungeon' | 'feel';
@@ -52,7 +55,7 @@ export interface GameState {
     roomCount: number; rooms: Array<{ id: number; gx: number; gy: number; type: RoomType; templateId: string; doors: Record<Dir, number> }>;
     transitions: number;
   };
-  ui: { heartsFilled: number; deathOverlayVisible: boolean; minimapRooms: number };
+  ui: { heartsFilled: number; deathOverlayVisible: boolean; minimapRooms: number; startHintVisible: boolean; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
   tuning: Tuning;
 }
 
@@ -144,6 +147,11 @@ export class GameScene extends Phaser.Scene {
   private debugOn = false;
   private frameCount = 0;
   private minimapRooms = 0;
+  private leftStartOnce = false;          // start-room hint hidden after leaving the start room the first time
+  private hintBox!: Phaser.GameObjects.Container;
+  private signLabels: Phaser.GameObjects.Text[] = [];
+  private doorPulse = 0;
+  private doorHintArrow = false;
 
   constructor() {
     super('Game');
@@ -151,6 +159,10 @@ export class GameScene extends Phaser.Scene {
 
   init(data: { tuning: Tuning }): void {
     this.tuning = data.tuning;
+  }
+
+  preload(): void {
+    this.load.font('Wanjuan UI', `${import.meta.env.BASE_URL}fonts/wanjuan-ui.ttf`, 'truetype');
   }
 
   create(): void {
@@ -167,16 +179,22 @@ export class GameScene extends Phaser.Scene {
     this.slash = this.add.circle(0, 0, this.tuning.attack.radiusPx, 0xf4ecd0, 0.55).setDepth(7).setVisible(false);
     this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7);
 
-    this.add.text(12, 8, 'HP', { fontFamily: 'monospace', fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
-    this.hudText = this.add.text(150, 8, '', { fontFamily: 'monospace', fontSize: '14px', color: '#e8d9a8', backgroundColor: '#14101c' }).setDepth(20).setPadding(4, 1, 4, 1);
+    this.add.text(12, 8, 'HP', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
+    this.hudText = this.add.text(150, 8, '', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8', backgroundColor: '#14101c' }).setDepth(20).setPadding(4, 1, 4, 1);
     this.minimap = this.add.graphics().setDepth(21);
-    this.banner = this.add.text(400, 120, '', { fontFamily: 'monospace', fontSize: '28px', color: '#f4d35e', fontStyle: 'bold', backgroundColor: '#14101ccc' }).setOrigin(0.5).setPadding(10, 4, 10, 4).setDepth(35).setVisible(false);
+    this.banner = this.add.text(400, 120, '', { fontFamily: FONT, fontSize: '28px', color: '#f4d35e', fontStyle: 'bold', backgroundColor: '#14101ccc' }).setOrigin(0.5).setPadding(10, 4, 10, 4).setDepth(35).setVisible(false);
 
     const ovBg = this.add.rectangle(400, 240, 800, 480, 0x0a0610, 0.72);
     const ovTitle = this.add.text(400, 200, 'SWALLOWED BY INK', { fontFamily: 'monospace', fontSize: '40px', color: '#d0463c', fontStyle: 'bold' }).setOrigin(0.5);
     const ovSub = this.add.text(400, 250, 'YOU DIED', { fontFamily: 'monospace', fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
     const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: 'monospace', fontSize: '16px', color: '#cfc3a0' }).setOrigin(0.5);
     this.deathOverlay = this.add.container(0, 0, [ovBg, ovTitle, ovSub, ovHint]).setDepth(45).setVisible(false);
+
+    const hintBg = this.add.rectangle(0, 0, 470, 140, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
+    const hintTitle = this.add.text(0, -52, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -8, 'WASD / 方向鍵   移動\nSpace / Shift   翻滾（有無敵幀）\nJ / Z   攻擊          F3   除錯面板', { fontFamily: FONT, fontSize: '16px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintGoal = this.add.text(0, 50, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
+    this.hintBox = this.add.container(400, 146, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
 
     this.debugText = this.add.text(12, 36, '', { fontFamily: 'monospace', fontSize: '11px', color: '#9fffa0', backgroundColor: '#000000' }).setDepth(30).setVisible(false).setResolution(2);
 
@@ -241,7 +259,8 @@ export class GameScene extends Phaser.Scene {
     if (this.mode === 'feel') {
       this.setupFeelRoom();
     } else {
-      this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
+      this.leftStartOnce = false;
+    this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
       this.pages = 0;
       this.startFloor(1);
     }
@@ -276,7 +295,7 @@ export class GameScene extends Phaser.Scene {
     this.collected.clear();
     this.enterRoom(this.layout.startId, null);
     this.px = 12.5 * TILE; this.py = 7.5 * TILE;
-    this.showBanner(`FLOOR ${floor}`);
+    this.showBanner(floor === 1 ? '第 1 層' : `第 ${floor} 層`);
   }
 
   private nextFloor(): void {
@@ -293,6 +312,7 @@ export class GameScene extends Phaser.Scene {
   /** Enter a room. fromDir = the side of the NEW room the player comes in through (null = spawn in centre). */
   private enterRoom(id: number, fromDir: Dir | null): void {
     const node = this.layout.rooms[id];
+    if (this.mode === 'dungeon' && this.transitions > 0 && this.roomId === this.layout.startId && id !== this.roomId) this.leftStartOnce = true;
     this.roomId = id;
     this.template = templateById(node.templateId)!;
     this.grid = this.buildGrid(this.template, node.doors);
@@ -368,7 +388,7 @@ export class GameScene extends Phaser.Scene {
     this.doorsLocked = false;
     this.bolts.forEach((b) => b.obj.destroy());
     this.bolts = [];
-    this.showBanner(this.layout.rooms[this.roomId].type === 'exit' ? 'STAIRS OPEN' : 'ROOM CLEAR');
+    this.showBanner(this.layout.rooms[this.roomId].type === 'exit' ? '樓梯打開了' : '房間已清除');
     this.drawRoom();
     this.drawMinimap();
   }
@@ -741,7 +761,7 @@ export class GameScene extends Phaser.Scene {
       if (p && Math.hypot(p.x - this.px, p.y - this.py) < 22) {
         this.collected.add(this.roomId);
         this.pages++;
-        this.showBanner('+1 PAGE');
+        this.showBanner('書頁 +1');
         this.drawRoom();
       }
     }
@@ -796,19 +816,48 @@ export class GameScene extends Phaser.Scene {
         const x = c * TILE, y = r * TILE;
         const v = this.grid[r][c];
         if (v === WALL) {
-          g.fillStyle(0x3b2a1c, 1).fillRect(x, y, TILE, TILE);
+          g.fillStyle(0x5a3d22, 1).fillRect(x, y, TILE, TILE);
           for (let i = 0; i < 4; i++) {
             g.fillStyle(bookColors[(c * 3 + r * 5 + i) % bookColors.length], 1).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, TILE - 8);
+            g.fillStyle(0xf4ecd0, 0.35).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, 2); // page edges catch the light
           }
-          g.fillStyle(0x1f150d, 1).fillRect(x, y + TILE - 3, TILE, 3);
+          g.fillStyle(0x2a1a0c, 1).fillRect(x, y + TILE - 3, TILE, 3);
         } else {
           g.fillStyle((r + c) % 2 === 0 ? floorA : floorB, 1).fillRect(x, y, TILE, TILE);
           if (v === DOOR) g.fillStyle(0x4a3a2a, 1).fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
         }
       }
     }
-    // props: treasure page + exit stairs
+    // bright stone rim on every wall edge that faces the floor, so walls read clearly against the floor
+    const rim = this.roomGfx;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (this.grid[r][c] !== WALL) continue;
+      const x = c * TILE, y = r * TILE;
+      const open = (cc: number, rr: number) => cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS && this.grid[rr][cc] !== WALL;
+      rim.fillStyle(0xe2c98f, 1);
+      if (open(c, r - 1)) rim.fillRect(x, y, TILE, 3);
+      if (open(c, r + 1)) rim.fillRect(x, y + TILE - 4, TILE, 4);
+      if (open(c - 1, r)) rim.fillRect(x, y, 3, TILE);
+      if (open(c + 1, r)) rim.fillRect(x + TILE - 3, y, 3, TILE);
+    }
+    for (const t of this.signLabels) t.destroy();
+    this.signLabels = [];
     const p = this.propGfx.clear();
+    const sign = markers(this.template).filter((m) => m.ch === 'P');
+    if (sign.length) {
+      const cx = (sign.reduce((a, m) => a + m.c, 0) / sign.length + 0.5) * TILE;
+      const cy = (sign.reduce((a, m) => a + m.r, 0) / sign.length + 0.5) * TILE;
+      const p2 = this.propGfx;
+      p2.fillStyle(0x000000, 0.35).fillRect(cx - 20, cy - 28, 44, 70);            // shadow
+      p2.fillStyle(0x8d8a99, 1).fillRect(cx - 22, cy - 34, 44, 68);               // stone slab
+      p2.fillStyle(0xb4b1c2, 1).fillRect(cx - 22, cy - 34, 44, 5);
+      p2.lineStyle(2, 0x3a3648, 1).strokeRect(cx - 22, cy - 34, 44, 68);
+      p2.fillStyle(0x6f6b7e, 1).fillRect(cx - 28, cy + 34, 56, 8);                // base
+      p2.lineStyle(2, 0xc9a24a, 1);
+      p2.lineBetween(cx - 14, cy - 24, cx + 14, cy - 24);
+      this.signLabels.push(this.add.text(cx, cy + 2, '萬\n卷\n迷\n城', { fontFamily: FONT, fontSize: '12px', color: '#2a2438', align: 'center', lineSpacing: -1 }).setOrigin(0.5).setDepth(1));
+    }
+    // props: treasure page + exit stairs
     if (this.mode === 'dungeon') {
       const node = this.layout.rooms[this.roomId];
       const tp = this.findMarker('T');
@@ -829,15 +878,82 @@ export class GameScene extends Phaser.Scene {
     this.drawDoors();
   }
 
-  private drawDoors(): void {
-    const g = this.doorGfx.clear();
-    if (!this.doorsLocked) return;
-    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-      if (this.grid[r][c] !== DOOR) continue;
-      g.fillStyle(0x5a1018, 1).fillRect(c * TILE, r * TILE, TILE, TILE);
-      g.lineStyle(2, 0xd0463c, 1).strokeRect(c * TILE + 3, r * TILE + 3, TILE - 6, TILE - 6);
-      g.lineBetween(c * TILE + 6, r * TILE + 6, c * TILE + TILE - 6, r * TILE + TILE - 6);
+  /** Doors present in the current room (dungeon only). */
+  private roomDoors(): Dir[] {
+    if (this.mode !== 'dungeon' || !this.layout) return [];
+    const node = this.layout.rooms[this.roomId];
+    return DIRS.filter((d) => node.doors[d] >= 0);
+  }
+
+  /** Pixel rect of a door slot on the border. */
+  private doorRect(d: Dir): { x: number; y: number; w: number; h: number; cx: number; cy: number } {
+    const cells = doorCells(d);
+    const xs = cells.map((c) => c.c), ys = cells.map((c) => c.r);
+    const x = Math.min(...xs) * TILE, y = Math.min(...ys) * TILE;
+    const w = (Math.max(...xs) - Math.min(...xs) + 1) * TILE, h = (Math.max(...ys) - Math.min(...ys) + 1) * TILE;
+    return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+  }
+
+  private drawArrow(g: Phaser.GameObjects.Graphics, cx: number, cy: number, d: Dir, size: number, color: number, alpha: number): void {
+    const v = DIR_VEC[d];
+    const tipX = cx + v.x * size, tipY = cy + v.y * size;
+    const bx = cx - v.x * size * 0.6, by = cy - v.y * size * 0.6;
+    const px = -v.y, py = v.x; // perpendicular
+    g.fillStyle(color, alpha);
+    g.fillTriangle(tipX, tipY, bx + px * size * 0.8, by + py * size * 0.8, bx - px * size * 0.8, by - py * size * 0.8);
+  }
+
+  /**
+   * Doors are drawn every frame so they can pulse:
+   * open = bright teal glowing archway in the wall gap + arrows pointing out; locked = red seal.
+   * In the start room an arrow near the player points to the nearest door until the player leaves once.
+   */
+  private drawDoors(redraw = true): void {
+    const g = this.doorGfx;
+    if (redraw) g.clear();
+    const pulse = 0.5 + 0.5 * Math.sin(this.doorPulse / 380);
+    this.doorHintArrow = false;
+    for (const d of this.roomDoors()) {
+      const r = this.doorRect(d);
+      if (this.doorsLocked) {
+        g.fillStyle(0x5a1018, 1).fillRect(r.x, r.y, r.w, r.h);
+        g.lineStyle(3, 0xff4a3d, 1).strokeRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6);
+        g.lineStyle(3, 0xff4a3d, 1).lineBetween(r.x + 6, r.y + 6, r.x + r.w - 6, r.y + r.h - 6);
+        g.lineBetween(r.x + r.w - 6, r.y + 6, r.x + 6, r.y + r.h - 6);
+        continue;
+      }
+      // glow layers
+      g.fillStyle(0x2ef2c0, 0.10 + 0.10 * pulse).fillRect(r.x - 10, r.y - 10, r.w + 20, r.h + 20);
+      g.fillStyle(0x0b2a26, 1).fillRect(r.x, r.y, r.w, r.h);
+      g.fillStyle(0x2ef2c0, 0.35 + 0.3 * pulse).fillRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6);
+      g.lineStyle(3, 0xb8fff0, 0.8 + 0.2 * pulse).strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      // arrows inside the room, just in front of the door, pointing out through it
+      const v = DIR_VEC[d];
+      const inX = r.cx - v.x * (d === 'n' || d === 's' ? r.h : r.w) * 0.9;
+      const inY = r.cy - v.y * (d === 'n' || d === 's' ? r.h : r.w) * 0.9;
+      const off = 4 * pulse;
+      this.drawArrow(g, r.cx - v.x * TILE * 0.5 + v.x * off * 0, r.cy - v.y * TILE * 0.5, d, 9, 0xeafff8, 0.95);
+      this.drawArrow(g, inX - v.x * (14 + off), inY - v.y * (14 + off), d, 11, 0x7fffd4, 0.55 + 0.4 * pulse);
     }
+    // start-room hint arrow: from the player toward the nearest door
+    if (this.mode === 'dungeon' && !this.leftStartOnce && this.roomId === this.layout.startId && !this.dead && !this.doorsLocked) {
+      const doors = this.roomDoors();
+      if (doors.length) {
+        let best = doors[0], bd = Infinity;
+        for (const d of doors) { const r = this.doorRect(d); const dist = Math.hypot(r.cx - this.px, r.cy - this.py); if (dist < bd) { bd = dist; best = d; } }
+        const v = DIR_VEC[best];
+        const bob = 5 * pulse;
+        for (let i = 0; i < 2; i++) {
+          const dist = 46 + i * 22 + bob;
+          this.drawArrow(g, this.px + v.x * dist, this.py + v.y * dist, best, 10, 0x7fffd4, (i === 0 ? 0.9 : 0.5) * (0.6 + 0.4 * pulse));
+        }
+        this.doorHintArrow = true;
+      }
+    }
+  }
+
+  private startHintVisible(): boolean {
+    return this.mode === 'dungeon' && !this.leftStartOnce && !!this.layout && this.roomId === this.layout.startId && !this.dead;
   }
 
   private drawMinimap(): void {
@@ -876,6 +992,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   private render(): void {
+    this.doorPulse = this.time.now;
+    this.drawDoors();
+    this.hintBox.setVisible(this.startHintVisible());
     this.playerRect.setPosition(this.px, this.py);
     const flicker = this.hitInvulnLeft > 0 && Math.floor(this.hitInvulnLeft / 70) % 2 === 0;
     this.playerRect.setAlpha(this.dead ? 0.8 : this.inIFrameWindow() ? 0.45 : flicker ? 0.3 : 1);
@@ -901,8 +1020,8 @@ export class GameScene extends Phaser.Scene {
     const cdFrac = this.cooldownLeft > 0 ? this.cooldownLeft / this.tuning.dodge.cooldownMs : 0;
     this.cdBar.setPosition(this.px, this.py - this.tuning.player.size / 2 - 8).setSize(24 * cdFrac, 3).setVisible(cdFrac > 0);
 
-    this.hudText.setText(this.mode === 'dungeon' ? `FLOOR ${this.floor}   PAGES ${this.pages}` : 'FEEL TEST ROOM');
-    this.banner.setVisible(this.bannerLeft > 0 && !this.dead);
+    this.hudText.setText(this.mode === 'dungeon' ? `第 ${this.floor} 層    書頁 ${this.pages}` : 'FEEL TEST ROOM');
+    this.banner.setVisible(this.bannerLeft > 0 && !this.dead && !(this.leftStartOnce === false && this.mode === 'dungeon'));
 
     if (this.debugOn) {
       const t = this.tuning;
@@ -953,7 +1072,12 @@ export class GameScene extends Phaser.Scene {
         rooms: dungeon ? this.layout.rooms.map((r) => ({ id: r.id, gx: r.gx, gy: r.gy, type: r.type, templateId: r.templateId, doors: { ...r.doors } })) : [],
         transitions: this.transitions,
       },
-      ui: { heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, minimapRooms: this.minimapRooms },
+      ui: {
+        heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, minimapRooms: this.minimapRooms,
+        startHintVisible: this.startHintVisible(),
+        openDoors: this.doorsLocked ? [] : this.roomDoors(), lockedDoors: this.doorsLocked ? this.roomDoors() : [],
+        doorHintArrow: this.doorHintArrow,
+      },
       tuning: this.tuning,
     };
   }

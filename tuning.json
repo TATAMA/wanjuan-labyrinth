@@ -75,11 +75,196 @@
       "speed": 48,
       "contactDamage": 1,
       "color": "#3f7cac"
+    },
+    "spitter": {
+      "label": "Ink Spitter",
+      "behavior": "spitter",
+      "hp": 3,
+      "size": 22,
+      "speed": 50,
+      "contactDamage": 1,
+      "color": "#2f8f83",
+      "preferredRangePx": 150,
+      "fireCooldownMs": 2300,
+      "windupMs": 650,
+      "boltSpeed": 165,
+      "boltDamage": 1,
+      "boltRadius": 5,
+      "fan": 3,
+      "fanDeg": 24
+    },
+    "charger": {
+      "label": "Charger",
+      "behavior": "charger",
+      "hp": 4,
+      "size": 26,
+      "speed": 60,
+      "contactDamage": 1,
+      "color": "#c07a2a",
+      "windupMs": 750,
+      "dashSpeed": 430,
+      "dashMaxPx": 300,
+      "recoverMs": 1000,
+      "triggerRangePx": 250,
+      "fireCooldownMs": 1200
+    },
+    "bomber": {
+      "label": "Bomber",
+      "behavior": "bomber",
+      "hp": 2,
+      "size": 20,
+      "speed": 92,
+      "contactDamage": 0,
+      "color": "#e0c040",
+      "fuseMs": 800,
+      "triggerRangePx": 54,
+      "blastRadiusPx": 58,
+      "blastDamage": 1
+    },
+    "turret": {
+      "label": "Shelf Turret",
+      "behavior": "turret",
+      "hp": 5,
+      "size": 28,
+      "speed": 0,
+      "contactDamage": 1,
+      "color": "#8a6a4a",
+      "windupMs": 750,
+      "fireCooldownMs": 2200,
+      "boltSpeed": 235,
+      "boltDamage": 1,
+      "boltRadius": 5
+    },
+    "guardian": {
+      "label": "Guardian",
+      "behavior": "guardian",
+      "hp": 22,
+      "size": 34,
+      "speed": 55,
+      "contactDamage": 0,
+      "color": "#5b3a8c",
+      "armor": true,
+      "pauseMs": 1400,
+      "recoverMs": 600,
+      "slamRadiusPx": 66,
+      "slamWindupMs": 900,
+      "slamDamage": 1,
+      "ringCount": 10,
+      "ringWindupMs": 750,
+      "ringBoltSpeed": 150,
+      "boltRadius": 5,
+      "boltDamage": 1,
+      "windupMs": 800,
+      "dashSpeed": 400,
+      "dashMaxPx": 280,
+      "chargeRecoverMs": 900
+    },
+    "boss": {
+      "label": "Curator",
+      "behavior": "guardian",
+      "hp": 80,
+      "size": 42,
+      "speed": 62,
+      "contactDamage": 0,
+      "color": "#a02a4a",
+      "armor": true,
+      "pauseMs": 1250,
+      "recoverMs": 600,
+      "slamRadiusPx": 74,
+      "slamWindupMs": 900,
+      "slamDamage": 1,
+      "ringCount": 12,
+      "ringWindupMs": 750,
+      "ringBoltSpeed": 150,
+      "boltRadius": 5,
+      "boltDamage": 1,
+      "windupMs": 800,
+      "dashSpeed": 400,
+      "dashMaxPx": 280,
+      "chargeRecoverMs": 900,
+      "phase2Hp": 0.5,
+      "phase2RingExtra": 6,
+      "phase2PauseMult": 0.6
     }
   },
   "dungeon": {
     "enemySpawnDelayMs": 600,
-    "pathRepathMs": 150
+    "pathRepathMs": 150,
+    "spawnTable": {
+      "c": [
+        {
+          "type": "inkblot",
+          "from": 1,
+          "weight": 6
+        },
+        {
+          "type": "charger",
+          "from": 3,
+          "weight": 3
+        },
+        {
+          "type": "bomber",
+          "from": 4,
+          "weight": 3
+        }
+      ],
+      "r": [
+        {
+          "type": "scribe",
+          "from": 1,
+          "weight": 6
+        },
+        {
+          "type": "spitter",
+          "from": 2,
+          "weight": 4
+        },
+        {
+          "type": "turret",
+          "from": 3,
+          "weight": 3
+        }
+      ],
+      "h": [
+        {
+          "type": "tome",
+          "from": 1,
+          "weight": 1
+        }
+      ],
+      "extra": [
+        {
+          "type": "inkblot",
+          "from": 1,
+          "weight": 5
+        },
+        {
+          "type": "scribe",
+          "from": 1,
+          "weight": 3
+        },
+        {
+          "type": "spitter",
+          "from": 2,
+          "weight": 3
+        },
+        {
+          "type": "charger",
+          "from": 3,
+          "weight": 3
+        },
+        {
+          "type": "bomber",
+          "from": 4,
+          "weight": 3
+        },
+        {
+          "type": "turret",
+          "from": 3,
+          "weight": 1
+        }
+      ]
+    }
   },
   "weapons": {
     "startWeapon": "quill",
@@ -110,6 +295,17 @@
           "knockbackSpeed": 420,
           "enemyStunMs": 260
         }
+      },
+      "secondary": {
+        "name": "突刺",
+        "cooldownMs": 1600,
+        "dashPx": 96,
+        "durationMs": 150,
+        "widthPx": 24,
+        "damage": 2,
+        "knockbackSpeed": 330,
+        "enemyStunMs": 220,
+        "hitStopMs": 55
       }
     },
     "tome": {
@@ -125,7 +321,21 @@
       "knockbackSpeed": 560,
       "enemyStunMs": 340,
       "shake": 0.006,
-      "color": "#d9a441"
+      "color": "#d9a441",
+      "secondary": {
+        "name": "重壓",
+        "cooldownMs": 2600,
+        "chargeMs": 700,
+        "minPower": 0.35,
+        "radiusPx": 104,
+        "minRadiusPx": 56,
+        "damage": 4,
+        "knockbackSpeed": 620,
+        "enemyStunMs": 520,
+        "hitStopMs": 120,
+        "moveMult": 0.4,
+        "shake": 0.012
+      }
     },
     "pen": {
       "name": "墨水筆",
@@ -138,11 +348,23 @@
       "hitStopMs": 20,
       "knockbackSpeed": 150,
       "enemyStunMs": 90,
-      "color": "#5b3fa0"
+      "color": "#5b3fa0",
+      "secondary": {
+        "name": "散射",
+        "cooldownMs": 1500,
+        "pellets": 5,
+        "spreadDeg": 46,
+        "damage": 1,
+        "rangePx": 230,
+        "boltSpeed": 470,
+        "knockbackSpeed": 200,
+        "enemyStunMs": 120,
+        "hitStopMs": 25
+      }
     }
   },
   "cards": {
-    "combatDropChance": 0.3,
+    "combatDropChance": 0.12,
     "offerWeights": {
       "common": 60,
       "rare": 30,
@@ -154,12 +376,29 @@
       "legendary": 20
     },
     "dropWeights": {
-      "common": 70,
-      "rare": 25,
-      "legendary": 5
+      "common": 60,
+      "rare": 32,
+      "legendary": 8
     },
     "treasureWeaponChance": 0.35,
     "goldPerKill": 1,
     "burnTickMs": 500
+  },
+  "run": {
+    "floors": 5,
+    "healOnFloorClear": 2,
+    "treasureTonicChance": 0.2,
+    "tonicHeal": 2,
+    "tonicGold": 3
+  },
+  "scaling": {
+    "hpPerFloor": 0.25,
+    "damagePerFloor": 0.2,
+    "speedPerFloor": 0.05,
+    "cooldownPerFloor": 0.07,
+    "minCooldownMult": 0.6,
+    "extraEnemiesPerFloor": 0.75,
+    "maxEnemies": 9,
+    "minExtraDistancePx": 170
   }
 }

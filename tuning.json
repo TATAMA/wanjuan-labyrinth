@@ -27,5 +27,53 @@
     "knockbackSpeed": 320,
     "backoffMs": 450,
     "separationPx": 44
+  },
+  "attack": {
+    "damage": 1,
+    "reachPx": 22,
+    "radiusPx": 24,
+    "activeMs": 90,
+    "cooldownMs": 260,
+    "knockbackSpeed": 260,
+    "enemyStunMs": 160
+  },
+  "enemyTypes": {
+    "inkblot": {
+      "label": "Inkblot",
+      "behavior": "chase",
+      "hp": 3,
+      "size": 24,
+      "speed": 70,
+      "contactDamage": 1,
+      "color": "#b5483a"
+    },
+    "scribe": {
+      "label": "Scribe",
+      "behavior": "ranged",
+      "hp": 2,
+      "size": 22,
+      "speed": 55,
+      "contactDamage": 1,
+      "color": "#7a4e9c",
+      "preferredRangePx": 170,
+      "fireCooldownMs": 1500,
+      "windupMs": 350,
+      "boltSpeed": 200,
+      "boltDamage": 1,
+      "boltRadius": 5
+    },
+    "tome": {
+      "label": "Tome",
+      "behavior": "chase",
+      "hp": 10,
+      "size": 30,
+      "speed": 48,
+      "contactDamage": 1,
+      "color": "#3f7cac"
+    }
+  },
+  "dungeon": {
+    "enemySpawnDelayMs": 600,
+    "pathRepathMs": 150
   }
 }

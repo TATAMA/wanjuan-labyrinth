@@ -180,6 +180,8 @@ try {
   await sleep(120);
   let st = await S();
   check('treasure room page pickup counts in HUD state', st.dungeon.pages === 1, `pages=${st.dungeon.pages}`);
+  // M2: the treasure page opens a pick-1-of-3 card choice (game paused) — take card 1 to continue
+  if (st.cards?.choice?.open) { await page.keyboard.press('Digit1'); await sleep(80); }
   await H((g, id) => g.gotoRoom(id), tr.id);
   await H((g, x, y) => g.teleportPlayer(x, y), pagePos.x, pagePos.y);
   await sleep(120);
@@ -201,6 +203,8 @@ try {
   await sleep(60);
   st = await S();
   check('clearing the exit room opens the stairs', st.dungeon.exitActive === true);
+  // M2: the floor guardian offers a card choice (game paused) — take card 1 to continue
+  if (st.cards?.choice?.open) { await page.keyboard.press('Digit1'); await sleep(80); st = await S(); }
   const hpCarry = st.player.hp;
   await H((g, x, y) => g.teleportPlayer(x, y), xPos.x - 60, xPos.y);
   await page.keyboard.down('KeyD'); 
@@ -241,6 +245,7 @@ try {
         await H((g, id) => g.gotoRoom(id), r.id);
         await H((g) => g.killAllEnemies());
         await sleep(30);
+        if ((await S()).cards?.choice?.open) { await page.keyboard.press('Digit1'); await sleep(40); } // M2 guardian reward
         const after = await walkThrough(d);
         edges++;
         if (after.dungeon.roomId === r.doors[d]) okEdges++; else bad.push(`${r.id}.${d}->${after.dungeon.roomId}`);

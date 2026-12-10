@@ -1,5 +1,9 @@
 import Phaser from 'phaser';
-import { loadTuning, type EnemyType, type Tuning } from '../tuning';
+import { loadTuning, WEAPON_IDS, type EnemyType, type SwingStats, type Tuning, type WeaponId } from '../tuning';
+import {
+  CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
+  type CardStats,
+} from '../cards';
 import { parseSeed } from '../dungeon/rng';
 import { checkLayout, generateFloor, type FloorLayout, type RoomNode } from '../dungeon/generate';
 import {
@@ -31,9 +35,22 @@ interface Enemy {
   fireCd: number;
   windupLeft: number;
   rect: Phaser.GameObjects.Rectangle;
+  // statuses from page cards
+  burnLeft: number; burnTick: number; burnDps: number;
+  soakLeft: number;
 }
 
 interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; obj: Phaser.GameObjects.Arc }
+/** Player ink bolt (墨水筆). Hits the first enemy it touches; pierce lets it continue. */
+interface PBolt { x: number; y: number; vx: number; vy: number; r: number; dist: number; maxDist: number; pierce: number; hit: Set<number>; sw: SwingStats; obj: Phaser.GameObjects.Arc }
+interface Trap { x: number; y: number; r: number; left: number; tick: number; total: number }
+interface CardDrop { roomId: number; x: number; y: number; cardId: string }
+interface GroundWeapon { roomId: number; x: number; y: number; weapon: WeaponId; armed: boolean }
+type WeaponSlot = WeaponId | 'practice';
+type ChoiceSource = 'treasure' | 'guardian' | 'test';
+const PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
+  { weapon: 'quill', c: 14, r: 11 }, { weapon: 'tome', c: 16, r: 11 }, { weapon: 'pen', c: 18, r: 11 },
+];
 
 export interface GameState {
   ready: boolean;
@@ -59,6 +76,17 @@ export interface GameState {
     transitions: number;
   };
   ui: { heartsFilled: number; deathOverlayVisible: boolean; minimapRooms: number; startHintVisible: boolean; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
+  paused: boolean;
+  weapon: { id: WeaponSlot; name: string; kind: 'melee' | 'ranged'; comboStep: number; swing: SwingStats; playerBolts: Array<{ x: number; y: number; dist: number }> };
+  cards: {
+    owned: Array<{ id: string; count: number }>; synergies: string[]; stats: CardStats;
+    choice: { open: boolean; source: ChoiceSource | null; offers: string[]; history: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> };
+    drops: Array<{ x: number; y: number; cardId: string }>; groundWeapons: Array<{ x: number; y: number; weapon: WeaponId }>;
+    pedestals: Array<{ x: number; y: number; weapon: WeaponId }>;
+    tabOpen: boolean; codexOpen: boolean; codex: { collected: string[]; total: number; shown: string[] };
+    gold: number; kills: number; shield: number; dodgeCharges: number; maxDodgeCharges: number; traps: Array<{ x: number; y: number; r: number; leftMs: number }>;
+  };
+  status: Array<{ id: number; burnMs: number; soakMs: number }>;
   tuning: Tuning;
 }
 
@@ -80,6 +108,14 @@ declare global {
       pageTile(): { x: number; y: number } | null;
       spawnEnemy(type: string, x: number, y: number): void;
       clearEnemies(): void;
+      giveCard(id: string): void;
+      setWeapon(id: string): void;
+      openChoice(offers?: string[]): void;
+      pickChoice(i: number): void;
+      clearCodex(): void;
+      resetCards(): void;
+      allCards(): Array<{ id: string; name: string; rarity: string; desc: string; tags: string[] }>;
+      rollOffer(seed: number, floor: number, roomId: number, source: string): string[];
     };
   }
 }
@@ -124,6 +160,42 @@ export class GameScene extends Phaser.Scene {
   private aimGfx!: Phaser.GameObjects.Graphics;
   private slashGfx!: Phaser.GameObjects.Graphics;
   private simSteps = 0;
+
+  // weapons (M2)
+  private weaponId: WeaponSlot = 'quill';
+  private urlWeapon: WeaponId | null = null;
+  private curSwing!: SwingStats;
+  private comboStep = -1;
+  private sinceSwing = 1e9;
+  private swingCrit = false;
+  private playerBolts: PBolt[] = [];
+  // page cards (M2)
+  private owned = new Map<string, number>();
+  private stats: CardStats = computeStats(new Map());
+  private choice: { open: boolean; source: ChoiceSource | null; offers: string[]; roomId: number } = { open: false, source: null, offers: [], roomId: -1 };
+  private choiceHistory: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> = [];
+  private choiceUi: Phaser.GameObjects.Container | null = null;
+  private choiceCards: Array<{ bg: Phaser.GameObjects.Rectangle; x: number; y: number; w: number; h: number; color: number }> = [];
+  private tabOpen = false;
+  private codexOpen = false;
+  private panelUi: Phaser.GameObjects.Container | null = null;
+  private codex = new Set<string>();
+  private gold = 0;
+  private kills = 0;
+  private killsTowardHeal = 0;
+  private shield = 0;
+  private dodgeCharges = 1;
+  private critReady = false;
+  private lastHitBlocked = false;
+  private traps: Trap[] = [];
+  private drops: CardDrop[] = [];
+  private groundWeapons: GroundWeapon[] = [];
+  private lastKill = { x: 400, y: 240 };
+  private fxGfx!: Phaser.GameObjects.Graphics;
+  private pickupGfx!: Phaser.GameObjects.Graphics;
+  private cardIcons: Phaser.GameObjects.GameObject[] = [];
+  private cardIconRects: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
+  private tooltip!: Phaser.GameObjects.Text;
 
   // enemies
   private enemies: Enemy[] = [];
@@ -188,10 +260,15 @@ export class GameScene extends Phaser.Scene {
     const roomParam = qs.get('room');
     if (roomParam && templateById(roomParam)) this.feelTemplateId = roomParam;
     this.urlSeed = parseSeed(qs.get('seed'));
+    const wq = qs.get('weapon');
+    if (wq && (WEAPON_IDS as string[]).includes(wq)) this.urlWeapon = wq as WeaponId;
+    this.codex = loadCodex();
 
     this.roomGfx = this.add.graphics().setDepth(0);
     this.propGfx = this.add.graphics().setDepth(1);
     this.doorGfx = this.add.graphics().setDepth(2);
+    this.pickupGfx = this.add.graphics().setDepth(3);
+    this.fxGfx = this.add.graphics().setDepth(4);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
     this.aimGfx = this.add.graphics().setDepth(7);
     this.slashGfx = this.add.graphics().setDepth(8);
@@ -208,11 +285,13 @@ export class GameScene extends Phaser.Scene {
     const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: 'monospace', fontSize: '16px', color: '#cfc3a0' }).setOrigin(0.5);
     this.deathOverlay = this.add.container(0, 0, [ovBg, ovTitle, ovSub, ovHint]).setDepth(45).setVisible(false);
 
-    const hintBg = this.add.rectangle(0, 0, 470, 140, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
-    const hintTitle = this.add.text(0, -52, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -8, 'WASD / 方向鍵   移動\n滑鼠瞄準   左鍵攻擊（按住連擊）\nSpace / Shift   翻滾（有無敵幀）\nJ / Z   攻擊（鍵盤）   F3   除錯面板', { fontFamily: FONT, fontSize: '16px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
-    const hintGoal = this.add.text(0, 50, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
-    this.hintBox = this.add.container(400, 146, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
+    const hintBg = this.add.rectangle(0, 0, 500, 164, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
+    const hintTitle = this.add.text(0, -64, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n踩上右下的台座換武器    TAB 本局卡片    C 圖鑑\nF3   除錯面板', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintGoal = this.add.text(0, 62, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
+    this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
+    this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
+      .setPadding(6, 4, 6, 4).setDepth(58).setVisible(false);
 
     this.debugText = this.add.text(12, 36, '', { fontFamily: 'monospace', fontSize: '11px', color: '#9fffa0', backgroundColor: '#000000' }).setDepth(30).setVisible(false).setResolution(2);
 
@@ -222,17 +301,24 @@ export class GameScene extends Phaser.Scene {
       w: K.W, a: K.A, s: K.S, d: K.D, up: K.UP, left: K.LEFT, down: K.DOWN, right: K.RIGHT,
       space: K.SPACE, shift: K.SHIFT,
     }) as Record<string, Phaser.Input.Keyboard.Key>;
-    kb.addCapture('SPACE,UP,DOWN,LEFT,RIGHT,F3');
+    kb.addCapture('SPACE,UP,DOWN,LEFT,RIGHT,F3,TAB');
     // Buffer presses on the key event itself so a very short tap between two frames is never lost.
     // While dead, SPACE restarts instead of dodging.
     const buf = () => Math.max(this.tuning.dodge.inputBufferMs, 1);
     kb.on('keydown-SPACE', (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (e.repeat || this.isPaused()) return;
       if (this.dead) { this.restart(); return; }
       this.dodgeBuffer = buf();
     });
-    kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.dodgeBuffer = buf(); });
-    const queueAttack = (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.attackBuffer = buf(); };
+    kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.dead && !this.isPaused()) this.dodgeBuffer = buf(); });
+    const queueAttack = (e: KeyboardEvent) => { if (!e.repeat && !this.dead && !this.isPaused()) this.attackBuffer = buf(); };
+    // card choice: 1 / 2 / 3 ; panels: TAB (this run's cards), C (codex), Esc closes panels
+    const pickKey = (i: number) => (e: KeyboardEvent) => { if (!e.repeat && this.choice.open) this.pickChoice(i); };
+    kb.on('keydown-ONE', pickKey(0)); kb.on('keydown-TWO', pickKey(1)); kb.on('keydown-THREE', pickKey(2));
+    kb.on('keydown-NUMPAD_ONE', pickKey(0)); kb.on('keydown-NUMPAD_TWO', pickKey(1)); kb.on('keydown-NUMPAD_THREE', pickKey(2));
+    kb.on('keydown-TAB', (e: KeyboardEvent) => { e.preventDefault(); if (!e.repeat) this.togglePanel('tab'); });
+    kb.on('keydown-C', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('codex'); });
+    kb.on('keydown-ESC', () => { if (this.tabOpen || this.codexOpen) this.togglePanel(null); });
     kb.on('keydown-J', queueAttack);
     kb.on('keydown-Z', queueAttack);
     // mouse: moving = aim (full 360°); left button = attack; holding it repeats at the cooldown (tuning.attack.holdRepeat)
@@ -244,6 +330,14 @@ export class GameScene extends Phaser.Scene {
     this.input.on('pointermove', readCursor);
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       readCursor(p);
+      if (this.isPaused()) {
+        if (p.button === 0 && this.choice.open) {
+          const w = this.cursorWorld!;
+          const i = this.choiceCards.findIndex((c) => w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h);
+          if (i >= 0) this.pickChoice(i);
+        }
+        return;
+      }
       if (p.button !== 0) return;
       this.mouseDown = true;
       if (!this.dead) this.attackBuffer = buf();
@@ -275,7 +369,15 @@ export class GameScene extends Phaser.Scene {
       killAllEnemies: () => { for (const e of [...this.enemies]) this.damageEnemy(e, 999, 0, 0); },
       spawnEnemy: (type: string, x: number, y: number) => this.spawnEnemy(type, x, y, 0),
       clearEnemies: () => this.clearEnemies(),
-      setHp: (hp) => { this.hp = Math.max(1, Math.min(this.tuning.player.maxHp, hp)); },
+      setHp: (hp) => { this.hp = Math.max(1, Math.min(this.maxHp(), hp)); },
+      giveCard: (id) => this.giveCard(id, false),
+      setWeapon: (id) => { if ((WEAPON_IDS as string[]).includes(id) || id === 'practice') this.setWeapon(id as WeaponSlot, false); },
+      openChoice: (offers) => this.openChoice('test', offers ?? rollOffer(this.seed, this.floor, this.roomId, 'test', this.tuning.cards.offerWeights)),
+      pickChoice: (i) => this.pickChoice(i),
+      clearCodex: () => { this.codex.clear(); saveCodex(this.codex); },
+      resetCards: () => { this.owned.clear(); this.refreshStats(); },
+      allCards: () => CARDS.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, desc: c.desc, tags: c.tags })),
+      rollOffer: (seed, floor, roomId, source) => rollOffer(seed, floor, roomId, source, source === 'guardian' ? this.tuning.cards.guardianWeights : this.tuning.cards.offerWeights),
       exitTile: () => this.findMarker('X'),
       pageTile: () => this.findMarker('T'),
     };
@@ -289,7 +391,15 @@ export class GameScene extends Phaser.Scene {
   /** Fresh run. Feel mode: reload the M0 test room. Dungeon: floor 1 (same seed if ?seed= was given). */
   private restart(): void {
     const t = this.tuning;
-    this.hp = t.player.maxHp;
+    this.closeChoiceUi();
+    this.togglePanel(null);
+    this.owned.clear();
+    this.stats = computeStats(this.owned);
+    this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
+    this.drops = []; this.groundWeapons = []; this.choiceHistory = [];
+    this.setWeapon(this.mode === 'feel' ? (this.urlWeapon ?? 'practice') : (this.urlWeapon ?? t.weapons.startWeapon), false);
+    this.rebuildCardIcons();
+    this.hp = this.maxHp();
     this.dead = false;
     this.resetPlayerTimers();
     this.facing = { x: 1, y: 0 };
@@ -310,6 +420,7 @@ export class GameScene extends Phaser.Scene {
   private resetPlayerTimers(): void {
     this.dodgeT = -1; this.cooldownLeft = 0; this.hitInvulnLeft = 0; this.stunLeft = 0; this.dodgeBuffer = 0;
     this.attackBuffer = 0; this.attackActive = 0; this.attackCd = 0; this.attackHit.clear();
+    this.dodgeCharges = this.stats.dodgeCharges; this.comboStep = -1; this.sinceSwing = 1e9; this.hitStopLeft = 0;
   }
 
   private setupFeelRoom(): void {
@@ -317,6 +428,7 @@ export class GameScene extends Phaser.Scene {
     this.grid = this.buildGrid(this.template, { n: -1, e: -1, s: -1, w: -1 });
     this.doorsLocked = false;
     this.clearEnemies();
+    this.shield = this.stats.shieldPerRoom;
     this.px = 3 * TILE; this.py = 7.5 * TILE;
     const ms = markers(this.template).filter((m) => 'crh'.includes(m.ch));
     if (ms.length) {
@@ -334,6 +446,8 @@ export class GameScene extends Phaser.Scene {
     this.cleared.clear();
     this.visited.clear();
     this.collected.clear();
+    this.drops = [];
+    this.groundWeapons = [];
     this.enterRoom(this.layout.startId, null);
     this.px = 12.5 * TILE; this.py = 7.5 * TILE;
     this.showBanner(floor === 1 ? '第 1 層' : `第 ${floor} 層`);
@@ -357,8 +471,11 @@ export class GameScene extends Phaser.Scene {
     this.roomId = id;
     this.template = templateById(node.templateId)!;
     this.grid = this.buildGrid(this.template, node.doors);
+    const firstVisit = !this.visited.has(id);
     this.visited.add(id);
     this.clearEnemies();
+    this.shield = this.stats.shieldPerRoom;
+    if (firstVisit && node.type === 'treasure') this.rollTreasureWeapon(id);
     if (fromDir) {
       const e = entryTile(fromDir);
       this.px = (e.c + 0.5) * TILE; this.py = (e.r + 0.5) * TILE;
@@ -401,6 +518,7 @@ export class GameScene extends Phaser.Scene {
     this.enemies.push({
       id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp: def.hp,
       backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, rect,
+      burnLeft: 0, burnTick: 0, burnDps: 0, soakLeft: 0,
     });
   }
 
@@ -409,29 +527,94 @@ export class GameScene extends Phaser.Scene {
     this.enemies = [];
     this.bolts.forEach((b) => b.obj.destroy());
     this.bolts = [];
+    this.playerBolts.forEach((b) => b.obj.destroy());
+    this.playerBolts = [];
+    this.traps = [];
   }
 
-  private damageEnemy(e: Enemy, dmg: number, nx: number, ny: number): void {
+  /** Raw damage + knockback + stun. kb/stun default to the current swing. Handles kills. */
+  private damageEnemy(e: Enemy, dmg: number, nx: number, ny: number, kb?: number, stun?: number): void {
+    if (!this.enemies.includes(e)) return;
+    const sw = this.curSwing;
     e.hp -= dmg;
     e.flashLeft = 90;
-    e.stunLeft = this.tuning.attack.enemyStunMs;
-    e.windupLeft = 0;
-    e.vx = nx * this.tuning.attack.knockbackSpeed; e.vy = ny * this.tuning.attack.knockbackSpeed;
-    if (e.hp <= 0) {
+    const st = stun ?? sw.enemyStunMs;
+    if (st > 0) { e.stunLeft = Math.max(e.stunLeft, st); e.windupLeft = 0; }
+    const k = kb ?? sw.knockbackSpeed;
+    if (k > 0) { e.vx = nx * k; e.vy = ny * k; }
+    if (e.hp <= 1e-6) {
       e.rect.destroy();
-      this.enemies = this.enemies.filter((k) => k !== e);
+      this.enemies = this.enemies.filter((q) => q !== e);
+      this.onEnemyKilled(e);
       if (this.enemies.length === 0 && this.mode === 'dungeon') this.onRoomCleared();
     }
   }
 
+  /** A weapon hit (melee swing or ink bolt): card multipliers, crit, statuses, then damage. */
+  private hitEnemy(e: Enemy, base: number, nx: number, ny: number, sw: SwingStats): void {
+    const s = this.stats;
+    let dmg = base * s.dmgMult;
+    const crit = this.swingCrit || (s.crit > 0 && Math.random() < s.crit);
+    if (crit) dmg *= s.critMult;
+    if (e.soakLeft > 0) dmg *= s.soakDmgMult;
+    if (s.burnDps > 0) this.applyBurn(e, s.burnDps, s.burnMs);
+    if (s.soakSlow > 0) e.soakLeft = Math.max(e.soakLeft, s.soakMs);
+    const ex = e.x, ey = e.y;
+    this.damageEnemy(e, dmg, nx, ny, sw.knockbackSpeed, sw.enemyStunMs);
+    if (crit) this.floatText(ex, ey - 22, '暴擊', '#ffd34a');
+  }
+
+  private applyBurn(e: Enemy, dps: number, ms: number): void {
+    if (e.burnLeft <= 0) e.burnTick = this.tuning.cards.burnTickMs;
+    e.burnLeft = Math.max(e.burnLeft, ms);
+    e.burnDps = Math.max(e.burnDps, dps);
+  }
+
+  private onEnemyKilled(e: Enemy): void {
+    const s = this.stats;
+    this.lastKill = { x: e.x, y: e.y };
+    this.kills++;
+    this.gold += this.tuning.cards.goldPerKill + s.goldBonus;
+    if (s.healEvery > 0) {
+      this.killsTowardHeal++;
+      if (this.killsTowardHeal >= s.healEvery) {
+        this.killsTowardHeal = 0;
+        if (!this.dead && this.hp < this.maxHp()) { this.hp++; this.floatText(this.px, this.py - 24, '+1', '#7fff8a'); }
+      }
+    }
+    // 焚書之火: burning enemies pass the fire on
+    if (e.burnLeft > 0 && s.burnSpread > 0) {
+      for (const o of this.enemies) if (Math.hypot(o.x - e.x, o.y - e.y) < s.burnSpread) this.applyBurn(o, Math.max(e.burnDps, 1), Math.max(s.burnMs, 1500));
+    }
+    // 連鎖引用: ink burst
+    if (s.chainDmg > 0) {
+      this.fxBurst(e.x, e.y, s.chainRadius, 0x6b4ad8);
+      for (const o of [...this.enemies]) {
+        const d = Math.hypot(o.x - e.x, o.y - e.y);
+        if (d < s.chainRadius + o.def.size / 2) this.damageEnemy(o, s.chainDmg * s.dmgMult, (o.x - e.x) / (d || 1), (o.y - e.y) / (d || 1), 120, 80);
+      }
+    }
+  }
+
   private onRoomCleared(): void {
+    if (this.cleared.has(this.roomId)) return;
     this.cleared.add(this.roomId);
+    const type = this.layout.rooms[this.roomId].type;
+    if (type === 'combat') {
+      const c = this.tuning.cards;
+      const id = rollDrop(this.seed, this.floor, this.roomId, Math.min(1, c.combatDropChance + this.stats.dropBonus), c.dropWeights);
+      if (id) {
+        const p = this.nearestFloor(this.lastKill.x, this.lastKill.y);
+        this.drops.push({ roomId: this.roomId, x: p.x, y: p.y, cardId: id });
+      }
+    }
     this.doorsLocked = false;
     this.bolts.forEach((b) => b.obj.destroy());
     this.bolts = [];
-    this.showBanner(this.layout.rooms[this.roomId].type === 'exit' ? '樓梯打開了' : '房間已清除');
+    this.showBanner(type === 'exit' ? '樓梯打開了' : '房間已清除');
     this.drawRoom();
     this.drawMinimap();
+    if (type === 'exit') this.openChoice('guardian', rollOffer(this.seed, this.floor, this.roomId, 'guardian', this.tuning.cards.guardianWeights));
   }
 
   // ------------------------------------------------------------------ collision helpers
@@ -530,17 +713,33 @@ export class GameScene extends Phaser.Scene {
 
   private inIFrameWindow(): boolean {
     const d = this.tuning.dodge;
-    return this.dodgeT >= 0 && this.dodgeT >= d.iFrameStartMs && this.dodgeT < d.iFrameEndMs;
+    return this.dodgeT >= 0 && this.dodgeT >= d.iFrameStartMs && this.dodgeT < Math.min(d.durationMs, d.iFrameEndMs + this.stats.iframeBonusMs);
   }
 
   /** Apply a hit to the player from a source point. Returns true if it landed. */
   private hurtPlayer(srcX: number, srcY: number, dmg: number, enemy: Enemy | null): boolean {
+    this.lastHitBlocked = false;
     if (this.isInvulnerable() || this.hp <= 0 || this.dead) return false;
     const t = this.tuning;
+    if (this.shield > 0) {
+      // 書衣護盾: block this hit completely
+      this.shield--;
+      this.lastHitBlocked = true;
+      this.hitInvulnLeft = t.hit.invulnMs;
+      this.fxBurst(this.px, this.py, 26, 0x7fe8ff);
+      this.floatText(this.px, this.py - 26, '護盾', '#7fe8ff');
+      if (enemy) {
+        const dx = enemy.x - this.px, dy = enemy.y - this.py, d = Math.hypot(dx, dy) || 1;
+        enemy.vx = (dx / d) * t.enemy.knockbackSpeed; enemy.vy = (dy / d) * t.enemy.knockbackSpeed;
+        enemy.backoffLeft = t.enemy.backoffMs;
+        this.separateEnemy(enemy);
+      }
+      return true;
+    }
     this.hp = Math.max(0, this.hp - dmg);
     this.hitInvulnLeft = t.hit.invulnMs;
     this.stunLeft = t.hit.stunMs;
-    if (this.dodgeT >= 0) { this.dodgeT = -1; this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
+    if (this.dodgeT >= 0) { this.dodgeT = -1; if (this.cooldownLeft <= 0) this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
     const dx = this.px - srcX, dy = this.py - srcY;
     const d = Math.hypot(dx, dy);
     const n = d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
@@ -578,7 +777,19 @@ export class GameScene extends Phaser.Scene {
     const t = this.tuning;
     this.frameCount++;
 
-    this.cooldownLeft = Math.max(0, this.cooldownLeft - dtMs);
+    // card choice / TAB / codex panels pause the whole simulation
+    if (this.isPaused()) {
+      this.renderUi();
+      this.render();
+      this.publish(false);
+      return;
+    }
+
+    if (this.cooldownLeft > 0) {
+      this.cooldownLeft = Math.max(0, this.cooldownLeft - dtMs);
+      if (this.cooldownLeft <= 0) this.dodgeCharges = Math.min(this.stats.dodgeCharges, this.dodgeCharges + 1);
+    }
+    if (this.dodgeCharges < this.stats.dodgeCharges && this.cooldownLeft <= 0 && this.dodgeT < 0) this.cooldownLeft = t.dodge.cooldownMs;
     this.hitInvulnLeft = Math.max(0, this.hitInvulnLeft - dtMs);
     this.stunLeft = Math.max(0, this.stunLeft - dtMs);
     this.attackCd = Math.max(0, this.attackCd - dtMs);
@@ -588,6 +799,7 @@ export class GameScene extends Phaser.Scene {
     if (this.hitStopLeft > 0 && !this.dead) {
       this.hitStopLeft = Math.max(0, this.hitStopLeft - deltaMs);
       this.attackSwing = Math.max(0, this.attackSwing - deltaMs * 0.35); // swing lingers during the freeze
+      this.renderUi();
       this.render();
       this.publish(false);
       return;
@@ -609,16 +821,21 @@ export class GameScene extends Phaser.Scene {
     this.updateAim();
 
     // ---- dodge start (movement direction; if standing still, toward the cursor)
-    if (this.dodgeBuffer > 0 && this.dodgeT < 0 && this.cooldownLeft <= 0 && this.stunLeft <= 0 && this.hp > 0) {
+    if (this.dodgeBuffer > 0 && this.dodgeT < 0 && this.dodgeCharges > 0 && this.stunLeft <= 0 && this.hp > 0) {
       this.dodgeT = 0;
+      this.dodgeCharges--;
       this.dodgeDir = dir.x !== 0 || dir.y !== 0 ? dir : (this.mouseSeen ? { ...this.aim } : this.facing);
       this.state = 'dodge';
       this.dodgeBuffer = 0;
       this.attackActive = 0;
+      const s = this.stats;
+      if (s.trapDmg > 0) this.traps.push({ x: this.px, y: this.py, r: s.trapRadius, left: s.trapMs, total: s.trapMs, tick: 0 }); // 墨水陷阱
+      if (s.critAfterDodge) this.critReady = true; // 時停書籤
     }
     this.dodgeBuffer = Math.max(0, this.dodgeBuffer - dtMs);
 
     // ---- attack start: left mouse (auto-repeat while held) or J / Z, aimed at the cursor
+    this.sinceSwing += dtMs;
     const heldRepeat = this.mouseDown && t.attack.holdRepeat;
     if ((this.attackBuffer > 0 || heldRepeat) && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0) this.startAttack();
     this.attackBuffer = Math.max(0, this.attackBuffer - dtMs);
@@ -633,7 +850,7 @@ export class GameScene extends Phaser.Scene {
       this.dodgeT += dtMs;
       if (this.dodgeT >= t.dodge.durationMs) {
         this.dodgeT = -1;
-        this.cooldownLeft = t.dodge.cooldownMs;
+        if (this.cooldownLeft <= 0) this.cooldownLeft = t.dodge.cooldownMs;
         this.vx *= 0.2; this.vy *= 0.2;
         this.state = 'idle';
       }
@@ -643,10 +860,11 @@ export class GameScene extends Phaser.Scene {
       this.movePlayer(this.vx * dt, this.vy * dt);
     } else {
       if (dir.x !== 0 || dir.y !== 0) {
-        this.vx += dir.x * t.player.accel * dt;
-        this.vy += dir.y * t.player.accel * dt;
+        const maxSp = t.player.maxSpeed * this.stats.moveMult;
+        this.vx += dir.x * t.player.accel * this.stats.moveMult * dt;
+        this.vy += dir.y * t.player.accel * this.stats.moveMult * dt;
         const sp = Math.hypot(this.vx, this.vy);
-        if (sp > t.player.maxSpeed) { this.vx *= t.player.maxSpeed / sp; this.vy *= t.player.maxSpeed / sp; }
+        if (sp > maxSp) { this.vx *= maxSp / sp; this.vy *= maxSp / sp; }
         this.state = 'move';
       } else {
         this.applyFriction(t.player.friction * dt);
@@ -657,26 +875,34 @@ export class GameScene extends Phaser.Scene {
 
     // ---- attack hit window: sector in front of the player (rangePx, arcDeg) centred on the aim direction
     if (this.attackActive > 0) {
-      const half = Phaser.Math.DegToRad(t.attack.arcDeg / 2);
+      const sw = this.curSwing;
+      const half = Phaser.Math.DegToRad(sw.arcDeg / 2);
+      const range = sw.rangePx * this.stats.rangeMult;
       const aimA = Math.atan2(this.attackDir.y, this.attackDir.x);
+      let landed = false;
       for (const e of [...this.enemies]) {
         if (this.attackHit.has(e.id) || e.spawnLeft > 0) continue;
         const dx = e.x - this.px, dy = e.y - this.py;
         const d = Math.hypot(dx, dy);
         const er = e.def.size / 2;
-        if (d > t.attack.rangePx + er) continue;
+        if (d > range + er) continue;
         const diff = Math.abs(Phaser.Math.Angle.Wrap(Math.atan2(dy, dx) - aimA));
         const slack = d > er ? Math.asin(Math.min(1, er / d)) : Math.PI; // the enemy's body width counts
         if (diff > half + slack) continue;
         this.attackHit.add(e.id);
         this.attackHits++;
-        this.damageEnemy(e, t.attack.damage, this.attackDir.x, this.attackDir.y); // knockback along the aim
-        this.hitStopLeft = Math.max(this.hitStopLeft, t.attack.hitStopMs);
-        this.spawnHitSpark(e.x, e.y);
+        const sx = e.x, sy = e.y;
+        this.hitEnemy(e, sw.damage, this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
+        this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+        landed = true;
       }
+      if (landed && this.weaponId === 'tome') this.cameras.main.shake(90, this.tuning.weapons.tome.shake ?? 0.005);
       this.attackActive = Math.max(0, this.attackActive - dtMs);
     }
 
+    this.updatePlayerBolts(dt);
+    this.updateTraps(dtMs);
     this.updateEnemies(dtMs);
     this.updateBolts(dt);
 
@@ -685,12 +911,23 @@ export class GameScene extends Phaser.Scene {
       if (e.spawnLeft > 0) continue;
       const reach = (t.player.size + e.def.size) / 2;
       if (Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
-        if (this.hurtPlayer(e.x, e.y, e.def.contactDamage, e)) break;
+        if (this.hurtPlayer(e.x, e.y, e.def.contactDamage, e)) {
+          if (this.stats.thorns > 0 && !this.dead) {
+            // 荊棘書籤 (x3 with 荊棘書衣 when the shield blocked it)
+            const mult = this.lastHitBlocked && this.stats.synergies.includes('thorn_jacket') ? 3 : 1;
+            const n = this.awayFromPlayer(e);
+            this.floatText(e.x, e.y - 20, '荊棘', '#9fdc6a');
+            this.damageEnemy(e, this.stats.thorns * mult, n.x, n.y, 0, 0);
+          }
+          break;
+        }
       }
     }
 
+    if (!this.dead) this.checkPickups();
     if (!this.dead && this.mode === 'dungeon') this.checkRoomEvents();
 
+    this.renderUi();
     this.render();
     this.publish(false);
   }
@@ -707,9 +944,23 @@ export class GameScene extends Phaser.Scene {
       this.flowAge = 0;
     }
 
-    for (const e of this.enemies) {
+    for (const e of [...this.enemies]) {
       e.flashLeft = Math.max(0, e.flashLeft - dtMs);
       if (e.spawnLeft > 0) { e.spawnLeft = Math.max(0, e.spawnLeft - dtMs); continue; }
+      e.soakLeft = Math.max(0, e.soakLeft - dtMs);
+      if (e.burnLeft > 0) {
+        // burn DoT: ticks every burnTickMs while it lasts
+        const tick = this.tuning.cards.burnTickMs;
+        e.burnTick -= dtMs;
+        e.burnLeft = Math.max(0, e.burnLeft - dtMs);
+        if (e.burnTick <= 0) {
+          e.burnTick += tick;
+          const wet = e.soakLeft > 0 && this.stats.synergies.includes('wet_ink') ? 1.5 : 1;
+          this.damageEnemy(e, e.burnDps * (tick / 1000) * this.stats.burnMult * wet, 0, 0, 0, 0);
+          if (!this.enemies.includes(e)) continue;
+        }
+        if (e.burnLeft <= 0) e.burnDps = 0;
+      }
       e.backoffLeft = Math.max(0, e.backoffLeft - dtMs);
       e.stunLeft = Math.max(0, e.stunLeft - dtMs);
       e.fireCd = Math.max(0, e.fireCd - dtMs);
@@ -734,13 +985,13 @@ export class GameScene extends Phaser.Scene {
         const pref = e.def.preferredRangePx ?? 160;
         if (los && dist < pref - 40) {
           const n = this.awayFromPlayer(e);
-          this.moveEnemy(e, n.x * e.def.speed * dt, n.y * e.def.speed * dt);
+          this.moveEnemy(e, n.x * this.enemySpeed(e) * dt, n.y * this.enemySpeed(e) * dt);
         } else if (!los || dist > pref + 40) {
-          this.stepToward(e, los, e.def.speed * dt);
+          this.stepToward(e, los, this.enemySpeed(e) * dt);
         }
         if (los && e.fireCd <= 0 && dist < pref + 140) e.windupLeft = e.def.windupMs ?? 300;
       } else {
-        this.stepToward(e, los, e.def.speed * dt);
+        this.stepToward(e, los, this.enemySpeed(e) * dt);
       }
     }
 
@@ -819,6 +1070,9 @@ export class GameScene extends Phaser.Scene {
         this.pages++;
         this.showBanner('書頁 +1');
         this.drawRoom();
+        this.drawMinimap();
+        this.openChoice('treasure', rollOffer(this.seed, this.floor, this.roomId, 'treasure', this.tuning.cards.offerWeights));
+        return;
       }
     }
     if (node.type === 'exit' && this.cleared.has(this.roomId)) {
@@ -847,16 +1101,363 @@ export class GameScene extends Phaser.Scene {
   }
 
   private startAttack(): void {
-    const t = this.tuning;
     this.updateAim();
-    this.attackActive = t.attack.activeMs;
-    this.attackSwing = t.attack.swingMs;
-    this.attackSwingTotal = Math.max(1, t.attack.swingMs);
-    this.attackCd = t.attack.cooldownMs;
+    const w = this.weaponId === 'practice' ? null : this.tuning.weapons[this.weaponId];
+    // 羽毛筆短劍 combo: swings within (cooldown + windowMs) of the last one chain 1 -> 2 -> finisher
+    let sw: SwingStats = this.weaponStats(this.weaponId);
+    if (w?.combo) {
+      const chained = this.sinceSwing <= this.curSwing.cooldownMs + w.combo.windowMs;
+      this.comboStep = chained && this.comboStep >= 0 && this.comboStep < w.combo.hits - 1 ? this.comboStep + 1 : 0;
+      if (this.comboStep === w.combo.hits - 1) sw = { ...w.combo.finisher };
+    } else {
+      this.comboStep = 0;
+    }
+    this.curSwing = sw;
+    this.sinceSwing = 0;
+    this.swingCrit = this.critReady;
+    this.critReady = false;
+    this.attackCd = sw.cooldownMs / this.stats.atkSpeedMult;
     this.attackDir = { ...this.aim };
     this.attackHit.clear();
     this.attackBuffer = 0;
     this.swings++;
+    if (w?.kind === 'ranged') {
+      // 墨水筆: an ink bolt that travels; hits the first enemy it touches
+      this.attackActive = 0;
+      this.attackSwing = 90;
+      this.attackSwingTotal = 90;
+      const r = w.boltRadius ?? 5;
+      const sp = w.boltSpeed ?? 400;
+      const sx = this.px + this.aim.x * 14, sy = this.py + this.aim.y * 14;
+      const obj = this.add.circle(sx, sy, r, 0x2b1b55).setStrokeStyle(2, 0x9fe8ff).setDepth(8);
+      this.playerBolts.push({ x: sx, y: sy, vx: this.aim.x * sp, vy: this.aim.y * sp, r, dist: 0, maxDist: sw.rangePx, pierce: this.stats.pierce, hit: new Set(), sw, obj });
+    } else {
+      this.attackActive = sw.activeMs;
+      this.attackSwing = sw.swingMs;
+      this.attackSwingTotal = Math.max(1, sw.swingMs);
+    }
+  }
+
+  /** Base swing stats of a weapon slot (practice = the legacy tuning.attack block, used by the M0 feel room). */
+  private weaponStats(id: WeaponSlot): SwingStats {
+    if (id === 'practice') {
+      const a = this.tuning.attack;
+      return { damage: a.damage, rangePx: a.rangePx, arcDeg: a.arcDeg, cooldownMs: a.cooldownMs, activeMs: a.activeMs, swingMs: a.swingMs, hitStopMs: a.hitStopMs, knockbackSpeed: a.knockbackSpeed, enemyStunMs: a.enemyStunMs };
+    }
+    const w = this.tuning.weapons[id];
+    return { damage: w.damage, rangePx: w.rangePx, arcDeg: w.arcDeg, cooldownMs: w.cooldownMs, activeMs: w.activeMs, swingMs: w.swingMs, hitStopMs: w.hitStopMs, knockbackSpeed: w.knockbackSpeed, enemyStunMs: w.enemyStunMs };
+  }
+
+  private weaponName(id: WeaponSlot): string {
+    return id === 'practice' ? '練習木劍' : this.tuning.weapons[id].name;
+  }
+
+  private setWeapon(id: WeaponSlot, announce: boolean): void {
+    this.weaponId = id;
+    this.curSwing = this.weaponStats(id);
+    this.comboStep = -1;
+    this.sinceSwing = 1e9;
+    if (announce) this.showBanner(`裝備：${this.weaponName(id)}`);
+  }
+
+  private maxHp(): number {
+    return this.tuning.player.maxHp + this.stats.maxHpAdd;
+  }
+
+  private enemySpeed(e: Enemy): number {
+    return e.def.speed * (e.soakLeft > 0 ? 1 - this.stats.soakSlow : 1);
+  }
+
+  // ------------------------------------------------------------------ page cards (M2)
+
+  private isPaused(): boolean {
+    return this.choice.open || this.tabOpen || this.codexOpen;
+  }
+
+  private refreshStats(): void {
+    const prev = this.stats;
+    this.stats = computeStats(this.owned);
+    const s = this.stats;
+    if (s.dodgeCharges > prev.dodgeCharges) this.dodgeCharges += s.dodgeCharges - prev.dodgeCharges;
+    this.dodgeCharges = Math.min(this.dodgeCharges, s.dodgeCharges);
+    if (s.shieldPerRoom > prev.shieldPerRoom) this.shield += s.shieldPerRoom - prev.shieldPerRoom;
+    if (s.maxHpAdd !== prev.maxHpAdd) {
+      if (s.maxHpAdd > prev.maxHpAdd) this.hp += s.maxHpAdd - prev.maxHpAdd;
+      this.hp = Math.min(this.hp, this.maxHp());
+      this.rebuildHearts();
+    }
+    this.rebuildCardIcons();
+  }
+
+  private giveCard(id: string, announce = true): void {
+    const c = cardById(id);
+    if (!c) return;
+    this.owned.set(id, (this.owned.get(id) ?? 0) + 1);
+    const isNew = !this.codex.has(id);
+    this.codex.add(id);
+    saveCodex(this.codex);
+    this.refreshStats();
+    if (announce) this.showBanner(`獲得「${c.name}」${isNew ? '（圖鑑新增）' : ''}`);
+  }
+
+  private openChoice(source: ChoiceSource, offers: string[]): void {
+    this.choice = { open: true, source, offers: offers.slice(0, 3), roomId: this.roomId };
+    this.mouseDown = false; this.attackBuffer = 0; this.dodgeBuffer = 0;
+    this.togglePanel(null);
+    this.buildChoiceUi();
+  }
+
+  private pickChoice(i: number): void {
+    if (!this.choice.open || i < 0 || i >= this.choice.offers.length) return;
+    const id = this.choice.offers[i];
+    this.choiceHistory.push({ source: this.choice.source!, floor: this.floor, roomId: this.choice.roomId, offers: [...this.choice.offers], picked: id });
+    this.closeChoiceUi();
+    this.giveCard(id);
+  }
+
+  private closeChoiceUi(): void {
+    this.choice = { open: false, source: null, offers: [], roomId: -1 };
+    this.choiceUi?.destroy();
+    this.choiceUi = null;
+    this.choiceCards = [];
+    this.mouseDown = false;
+    this.attackBuffer = 0;
+  }
+
+  private buildChoiceUi(): void {
+    this.choiceUi?.destroy();
+    this.choiceCards = [];
+    const items: Phaser.GameObjects.GameObject[] = [];
+    items.push(this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.8));
+    const title = this.choice.source === 'guardian' ? '守門者倒下了：選一張書頁卡' : this.choice.source === 'treasure' ? '寶物房的書頁：選一張書頁卡' : '選一張書頁卡';
+    items.push(this.add.text(400, 66, title, { fontFamily: FONT, fontSize: '24px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    this.choice.offers.forEach((id, i) => {
+      const c = cardById(id)!;
+      const cx = 400 + (i - 1) * 232, cy = 250, w = 204, h = 262;
+      const col = RARITY_COLOR[c.rarity], css = RARITY_CSS[c.rarity];
+      const bg = this.add.rectangle(cx, cy, w, h, 0x1c1528, 1).setStrokeStyle(4, col);
+      items.push(bg);
+      items.push(this.add.text(cx, cy - h / 2 + 16, RARITY_LABEL[c.rarity], { fontFamily: FONT, fontSize: '13px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.rectangle(cx, cy - 66, 60, 60, col, 0.22).setStrokeStyle(2, col));
+      items.push(this.add.text(cx, cy - 66, c.icon, { fontFamily: FONT, fontSize: '34px', color: css }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy - 18, c.name, { fontFamily: FONT, fontSize: '21px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy + 6, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#f4ecd0', align: 'center', lineSpacing: 3, wordWrap: { width: w - 26, useAdvancedWrap: true } }).setOrigin(0.5, 0));
+      const have = this.owned.get(id) ?? 0;
+      items.push(this.add.text(cx, cy + h / 2 - 34, have ? `已擁有 ×${have}（可疊加）` : this.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy + h / 2 - 14, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '15px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5));
+      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col });
+    });
+    items.push(this.add.text(400, 410, '點擊卡片，或按 1 / 2 / 3 選擇（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '15px', color: '#cfc3a0' }).setOrigin(0.5));
+    this.choiceUi = this.add.container(0, 0, items).setDepth(60);
+  }
+
+  /** TAB = this run's cards + synergies; C = codex (圖鑑). Both pause the game. null closes. */
+  private togglePanel(which: 'tab' | 'codex' | null): void {
+    if (which && this.choice.open) return;
+    const wasTab = this.tabOpen, wasCodex = this.codexOpen;
+    this.tabOpen = which === 'tab' && !wasTab;
+    this.codexOpen = which === 'codex' && !wasCodex;
+    this.panelUi?.destroy();
+    this.panelUi = null;
+    if (this.tabOpen) this.buildTabPanel();
+    if (this.codexOpen) this.buildCodexPanel();
+    if (this.tabOpen || this.codexOpen) { this.mouseDown = false; this.attackBuffer = 0; }
+  }
+
+  private buildTabPanel(): void {
+    const items: Phaser.GameObjects.GameObject[] = [];
+    items.push(this.add.rectangle(400, 240, 760, 440, 0x0c0814, 0.95).setStrokeStyle(3, 0xc9a24a));
+    items.push(this.add.text(400, 40, '本局的書頁卡', { fontFamily: FONT, fontSize: '22px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 68, `武器：${this.weaponName(this.weaponId)}    墨錠 ${this.gold}    擊倒 ${this.kills}    翻滾次數 ${this.stats.dodgeCharges}    護盾 ${this.shield}`, { fontFamily: FONT, fontSize: '14px', color: '#cfc3a0' }).setOrigin(0.5));
+    const owned = [...this.owned.entries()];
+    if (!owned.length) items.push(this.add.text(400, 130, '還沒有書頁卡。清除戰鬥房、寶物房與守門者可以拿到。', { fontFamily: FONT, fontSize: '15px', color: '#8a7a9a' }).setOrigin(0.5));
+    owned.forEach(([id, n], i) => {
+      const c = cardById(id)!;
+      const col = i % 2, row = Math.floor(i / 2);
+      const x = 40 + col * 370, y = 94 + row * 26;
+      items.push(this.add.text(x, y, `${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
+      items.push(this.add.text(x + 120, y + 1, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', fixedWidth: 240 }).setCrop(0, 0, 240, 20));
+    });
+    const sy = 94 + Math.max(1, Math.ceil(owned.length / 2)) * 26 + 14;
+    items.push(this.add.text(40, sy, '組合效果', { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
+    SYNERGIES.forEach((syn, i) => {
+      const on = this.stats.synergies.includes(syn.id);
+      const need = syn.requires.map((g) => g.map((id) => cardById(id)?.name ?? id).join(' 或 ')).join(' + ');
+      items.push(this.add.text(40, sy + 26 + i * 22, `${on ? '●' : '○'} ${syn.name}：${syn.desc}（${need}）`, { fontFamily: FONT, fontSize: '13px', color: on ? '#7fffd4' : '#7a6e88' }));
+    });
+    items.push(this.add.text(400, 446, 'TAB / Esc 關閉    C 圖鑑', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
+    this.panelUi = this.add.container(0, 0, items).setDepth(62);
+  }
+
+  private buildCodexPanel(): void {
+    const items: Phaser.GameObjects.GameObject[] = [];
+    items.push(this.add.rectangle(400, 240, 780, 460, 0x0c0814, 0.96).setStrokeStyle(3, 0xc9a24a));
+    const got = CARDS.filter((c) => this.codex.has(c.id)).length;
+    items.push(this.add.text(400, 30, `圖鑑    已收集 ${got} / ${CARDS.length}`, { fontFamily: FONT, fontSize: '22px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    const cols = 5, cw = 150, ch = 92;
+    CARDS.forEach((c, i) => {
+      const x = 400 - (cols * cw) / 2 + (i % cols) * cw + 4, y = 52 + Math.floor(i / cols) * ch;
+      const known = this.codex.has(c.id);
+      const col = known ? RARITY_COLOR[c.rarity] : 0x3a3248;
+      items.push(this.add.rectangle(x + (cw - 8) / 2, y + (ch - 8) / 2, cw - 8, ch - 8, 0x1c1528, 1).setStrokeStyle(2, col));
+      if (known) {
+        items.push(this.add.text(x + 6, y + 4, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
+        items.push(this.add.text(x + 6, y + 24, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, cw - 20, 58));
+      } else {
+        items.push(this.add.text(x + (cw - 8) / 2, y + (ch - 8) / 2, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5));
+      }
+    });
+    items.push(this.add.text(400, 458, 'C / Esc 關閉    圖鑑存在這台電腦的瀏覽器裡，死亡重來也不會消失', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
+    this.panelUi = this.add.container(0, 0, items).setDepth(62);
+  }
+
+  /** HUD: owned cards as small icons along the bottom-left; hover for a tooltip. */
+  private rebuildCardIcons(): void {
+    this.cardIcons.forEach((o) => o.destroy());
+    this.cardIcons = [];
+    this.cardIconRects = [];
+    if (!this.tooltip) return;
+    let i = 0;
+    for (const [id, n] of this.owned) {
+      const c = cardById(id);
+      if (!c) continue;
+      const x = 12 + i * 26, y = 452;
+      const col = RARITY_COLOR[c.rarity];
+      this.cardIcons.push(this.add.rectangle(x + 11, y + 11, 22, 22, 0x1c1528, 0.95).setStrokeStyle(2, col).setDepth(20));
+      this.cardIcons.push(this.add.text(x + 11, y + 11, c.icon, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity] }).setOrigin(0.5).setDepth(21));
+      if (n > 1) this.cardIcons.push(this.add.text(x + 21, y + 21, `${n}`, { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22));
+      this.cardIconRects.push({ id, x, y, w: 22, h: 22 });
+      i++;
+    }
+  }
+
+  /** Per-frame UI that also runs while paused: hover highlight on choice cards, HUD tooltips. */
+  private renderUi(): void {
+    const w = this.cursorWorld;
+    this.choiceCards.forEach((c) => {
+      const hover = !!w && w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h;
+      c.bg.setStrokeStyle(hover ? 7 : 4, c.color).setFillStyle(hover ? 0x2a2040 : 0x1c1528, 1);
+    });
+    let tip = '';
+    if (w && !this.isPaused()) {
+      const r = this.cardIconRects.find((q) => w.x >= q.x && w.x <= q.x + q.w && w.y >= q.y && w.y <= q.y + q.h);
+      if (r) { const c = cardById(r.id)!; tip = `${c.name}（${RARITY_LABEL[c.rarity]}）×${this.owned.get(r.id)}\n${c.desc}`; }
+    }
+    this.tooltip.setVisible(!!tip);
+    if (tip && w) this.tooltip.setText(tip).setPosition(Math.min(w.x + 12, 800 - this.tooltip.width - 4), Math.max(4, w.y - this.tooltip.height - 8));
+  }
+
+  private floatText(x: number, y: number, s: string, color: string): void {
+    const t = this.add.text(x, y, s, { fontFamily: FONT, fontSize: '13px', color, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
+    this.tweens.add({ targets: t, y: y - 18, alpha: 0, duration: 600, onComplete: () => t.destroy() });
+  }
+
+  private fxBurst(x: number, y: number, r: number, color: number): void {
+    const c = this.add.circle(x, y, r, color, 0.35).setStrokeStyle(2, color, 0.9).setDepth(9);
+    c.setScale(0.4);
+    this.tweens.add({ targets: c, scale: 1, alpha: 0, duration: 240, onComplete: () => c.destroy() });
+  }
+
+  private nearestFloor(x: number, y: number): { x: number; y: number } {
+    const c0 = Math.floor(x / TILE), r0 = Math.floor(y / TILE);
+    for (let rad = 0; rad < 8; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) for (let dc = -rad; dc <= rad; dc++) {
+        const c = c0 + dc, r = r0 + dr;
+        if (c > 0 && r > 0 && c < COLS - 1 && r < ROWS - 1 && this.grid[r][c] === FLOOR) return { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE };
+      }
+    }
+    return { x: 12.5 * TILE, y: 7.5 * TILE };
+  }
+
+  /** Treasure rooms sometimes hold a different weapon (seeded). */
+  private rollTreasureWeapon(roomId: number): void {
+    const rng = rewardRng(this.seed, this.floor, roomId, 'weapon');
+    if (rng() >= this.tuning.cards.treasureWeaponChance) return;
+    let wpn = WEAPON_IDS[Math.floor(rng() * WEAPON_IDS.length)];
+    if (wpn === this.weaponId) wpn = WEAPON_IDS[(WEAPON_IDS.indexOf(wpn) + 1) % WEAPON_IDS.length];
+    const tm = markers(templateById(this.layout.rooms[roomId].templateId)!).find((m) => m.ch === 'T');
+    if (!tm) return;
+    this.groundWeapons.push({ roomId, x: (tm.c + 0.5) * TILE, y: (tm.r + 3.5) * TILE, weapon: wpn, armed: true });
+  }
+
+  private pedestalsHere(): Array<{ weapon: WeaponId; x: number; y: number }> {
+    if (this.mode !== 'dungeon' || !this.layout || this.floor !== 1 || this.roomId !== this.layout.startId) return [];
+    return PEDESTALS.map((p) => ({ weapon: p.weapon, x: (p.c + 0.5) * TILE, y: (p.r + 0.5) * TILE }));
+  }
+
+  /** Card drops, ground weapons (swap: old one is dropped) and start-room weapon pedestals. */
+  private checkPickups(): void {
+    for (const d of [...this.drops]) {
+      if (d.roomId !== this.roomId || this.mode !== 'dungeon') continue;
+      if (Math.hypot(d.x - this.px, d.y - this.py) < 20) {
+        this.drops = this.drops.filter((q) => q !== d);
+        this.giveCard(d.cardId);
+      }
+    }
+    for (const g of this.groundWeapons) {
+      if (g.roomId !== this.roomId) continue;
+      const near = Math.hypot(g.x - this.px, g.y - this.py) < 18;
+      if (!near) { g.armed = true; continue; }
+      if (g.armed && this.weaponId !== 'practice') {
+        const old = this.weaponId;
+        this.setWeapon(g.weapon, true);
+        g.weapon = old;
+        g.armed = false;
+      }
+    }
+    for (const p of this.pedestalsHere()) {
+      if (p.weapon !== this.weaponId && Math.abs(p.x - this.px) < 14 && Math.abs(p.y - this.py) < 14) this.setWeapon(p.weapon, true);
+    }
+  }
+
+  private updatePlayerBolts(dt: number): void {
+    for (const b of [...this.playerBolts]) {
+      const total = Math.hypot(b.vx, b.vy) * dt;
+      const steps = Math.max(1, Math.ceil(total / 4));
+      let gone = false;
+      for (let i = 0; i < steps && !gone; i++) {
+        b.x += (b.vx * dt) / steps; b.y += (b.vy * dt) / steps;
+        b.dist += total / steps;
+        if (this.solidAt(b.x, b.y) || b.dist >= b.maxDist) { gone = true; break; }
+        // first enemy touched (closest to the bolt if several overlap this step)
+        let best: Enemy | null = null, bd = Infinity;
+        for (const e of this.enemies) {
+          if (e.spawnLeft > 0 || b.hit.has(e.id)) continue;
+          const half = e.def.size / 2 + b.r;
+          if (Math.abs(e.x - b.x) < half && Math.abs(e.y - b.y) < half) { const d = Math.hypot(e.x - b.x, e.y - b.y); if (d < bd) { bd = d; best = e; } }
+        }
+        if (best) {
+          b.hit.add(best.id);
+          this.attackHits++;
+          const sp = Math.hypot(b.vx, b.vy) || 1;
+          const sx = best.x, sy = best.y;
+          this.hitEnemy(best, b.sw.damage, b.vx / sp, b.vy / sp, b.sw);
+          this.hitStopLeft = Math.max(this.hitStopLeft, b.sw.hitStopMs);
+          this.spawnHitSpark(sx, sy);
+          if (b.pierce > 0) b.pierce--; else gone = true;
+        }
+      }
+      if (gone) { b.obj.destroy(); this.playerBolts = this.playerBolts.filter((q) => q !== b); }
+    }
+  }
+
+  private updateTraps(dtMs: number): void {
+    const s = this.stats;
+    const ignite = s.synergies.includes('ignite_trap');
+    for (const tr of [...this.traps]) {
+      tr.left -= dtMs;
+      tr.tick -= dtMs;
+      if (tr.tick <= 0) {
+        tr.tick += s.trapTick;
+        for (const e of [...this.enemies]) {
+          if (e.spawnLeft > 0 || Math.hypot(e.x - tr.x, e.y - tr.y) > tr.r + e.def.size / 2) continue;
+          if (ignite) this.applyBurn(e, Math.max(1, s.burnDps), Math.max(2000, s.burnMs));
+          e.soakLeft = Math.max(e.soakLeft, s.soakMs);
+          this.damageEnemy(e, s.trapDmg * s.dmgMult, 0, 0, 0, 0);
+        }
+      }
+      if (tr.left <= 0) this.traps = this.traps.filter((q) => q !== tr);
+    }
   }
 
   private spawnHitSpark(x: number, y: number): void {
@@ -864,18 +1465,21 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: spark, scale: 2.2, alpha: 0, angle: 40, duration: 180, onComplete: () => spark.destroy() });
   }
 
-  /** Aim indicator (always while alive): small arc + arrow around the player pointing at the cursor. Swing: crescent sweeping through the attack arc. */
+  /**
+   * Aim indicator (always while alive): small arc + arrow around the player pointing at the cursor, tinted per weapon
+   * (墨水筆 adds a dotted aim line). Swing: crescent sweeping through the attack arc; each weapon looks different.
+   */
   private drawAimAndSlash(): void {
     const g = this.aimGfx.clear();
     const sg = this.slashGfx.clear();
     if (this.dead) return;
-    const t = this.tuning.attack;
     const a = Math.atan2(this.aim.y, this.aim.x);
     const r = this.tuning.player.size / 2 + 12;
     const ready = this.attackCd <= 0;
-    const col = ready ? 0x7fffd4 : 0x5a7a72;
-    const span = Phaser.Math.DegToRad(34);
-    g.lineStyle(3, col, ready ? 0.95 : 0.6);
+    const wcol = this.weaponId === 'tome' ? 0xf0c060 : this.weaponId === 'pen' ? 0xb89cff : 0x7fffd4;
+    const col = ready ? wcol : 0x5a7a72;
+    const span = Phaser.Math.DegToRad(this.weaponId === 'tome' ? 52 : 34);
+    g.lineStyle(this.weaponId === 'tome' ? 4 : 3, col, ready ? 0.95 : 0.6);
     g.beginPath();
     g.arc(this.px, this.py, r, a - span, a + span, false);
     g.strokePath();
@@ -886,25 +1490,129 @@ export class GameScene extends Phaser.Scene {
       this.px + Math.cos(a - 0.24) * (r + 1), this.py + Math.sin(a - 0.24) * (r + 1),
       this.px + Math.cos(a + 0.24) * (r + 1), this.py + Math.sin(a + 0.24) * (r + 1),
     );
+    if (this.weaponId === 'pen') {
+      for (let d = tip + 8; d < tip + 70; d += 10) g.fillStyle(col, 0.5).fillCircle(this.px + Math.cos(a) * d, this.py + Math.sin(a) * d, 1.5);
+    }
+    // quill combo pips under the player
+    if (this.weaponId === 'quill' && this.comboStep >= 0 && this.sinceSwing < this.curSwing.cooldownMs + (this.tuning.weapons.quill.combo?.windowMs ?? 0)) {
+      for (let i = 0; i < 3; i++) g.fillStyle(i <= this.comboStep ? 0xbfe8ff : 0x3a4a58, 1).fillRect(this.px - 10 + i * 8, this.py + 15, 5, 3);
+    }
 
-    if (this.attackSwing > 0) {
-      const prog = 1 - this.attackSwing / this.attackSwingTotal; // 0 -> 1
-      const sa = Math.atan2(this.attackDir.y, this.attackDir.x);
-      const half = Phaser.Math.DegToRad(t.arcDeg / 2);
-      const lead = sa - half + 2 * half * Math.min(1, prog * 1.3);
-      const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(70));
-      const alpha = prog < 0.7 ? 1 : 1 - (prog - 0.7) / 0.3;
-      const inner = this.tuning.player.size / 2 + 4, outer = t.rangePx;
-      sg.fillStyle(0xfff6d8, 0.75 * alpha);
+    if (this.attackSwing <= 0) return;
+    const prog = 1 - this.attackSwing / this.attackSwingTotal; // 0 -> 1
+    const sa = Math.atan2(this.attackDir.y, this.attackDir.x);
+    const alpha = prog < 0.7 ? 1 : 1 - (prog - 0.7) / 0.3;
+    if (this.weaponId === 'pen') {
+      // muzzle splash at the nib
+      const mx = this.px + Math.cos(sa) * 16, my = this.py + Math.sin(sa) * 16;
+      sg.fillStyle(0x9fe8ff, 0.7 * alpha).fillCircle(mx, my, 4 + 6 * prog);
+      sg.lineStyle(2, 0x5b3fa0, alpha).strokeCircle(mx, my, 6 + 8 * prog);
+      return;
+    }
+    const sw = this.curSwing;
+    const half = Phaser.Math.DegToRad(sw.arcDeg / 2);
+    const lead = sa - half + 2 * half * Math.min(1, prog * 1.3);
+    const trail = this.weaponId === 'tome' ? 120 : 70;
+    const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(trail));
+    const outer = sw.rangePx * this.stats.rangeMult;
+    const finisher = this.weaponId === 'quill' && this.comboStep === 2;
+    let inner = this.tuning.player.size / 2 + 4, fill = 0xfff6d8, edge = 0xffffff, lw = 3;
+    if (this.weaponId === 'quill') { inner = outer - (finisher ? 22 : 12); fill = finisher ? 0xffe9a8 : 0xbfe8ff; edge = finisher ? 0xfff2c0 : 0xe8f8ff; lw = finisher ? 4 : 2; }
+    if (this.weaponId === 'tome') { fill = 0xd9a441; edge = 0x6b3d12; lw = 6; }
+    sg.fillStyle(fill, (this.weaponId === 'tome' ? 0.6 : 0.75) * alpha);
+    sg.beginPath();
+    sg.arc(this.px, this.py, outer, tail, lead, false);
+    sg.arc(this.px, this.py, inner, lead, tail, true);
+    sg.closePath();
+    sg.fillPath();
+    sg.lineStyle(lw, edge, alpha);
+    sg.beginPath();
+    sg.arc(this.px, this.py, outer, tail, lead, false);
+    sg.strokePath();
+    if (finisher) {
+      sg.lineStyle(2, 0xffffff, alpha);
       sg.beginPath();
-      sg.arc(this.px, this.py, outer, tail, lead, false);
-      sg.arc(this.px, this.py, inner, lead, tail, true);
-      sg.closePath();
-      sg.fillPath();
-      sg.lineStyle(3, 0xffffff, alpha);
-      sg.beginPath();
-      sg.arc(this.px, this.py, outer, tail, lead, false);
+      sg.arc(this.px, this.py, outer + 6, tail, lead, false);
       sg.strokePath();
+    }
+    if (this.weaponId === 'tome') {
+      // the book itself at the leading edge
+      const bx = this.px + Math.cos(lead) * (outer - 12), by = this.py + Math.sin(lead) * (outer - 12);
+      sg.fillStyle(0x7a3e1a, alpha).fillRect(bx - 9, by - 11, 18, 22);
+      sg.lineStyle(2, 0xf0c060, alpha).strokeRect(bx - 9, by - 11, 18, 22);
+    }
+  }
+
+  /** Small weapon glyphs for pedestals / ground drops. */
+  private drawWeaponGlyph(g: Phaser.GameObjects.Graphics, id: WeaponId, x: number, y: number): void {
+    if (id === 'quill') {
+      g.lineStyle(3, 0xe8f4ff, 1).lineBetween(x - 9, y + 9, x + 8, y - 8);
+      g.fillStyle(0xbfe8ff, 1).fillTriangle(x + 9, y - 10, x + 1, y - 4, x + 5, y - 1);
+    } else if (id === 'tome') {
+      g.fillStyle(0x7a3e1a, 1).fillRect(x - 10, y - 12, 20, 24);
+      g.lineStyle(2, 0xf0c060, 1).strokeRect(x - 10, y - 12, 20, 24);
+      g.fillStyle(0xf4ecd0, 1).fillRect(x + 6, y - 10, 3, 20);
+    } else {
+      g.fillStyle(0x2b1b55, 1).fillRect(x - 3, y - 11, 6, 18);
+      g.fillStyle(0x9fe8ff, 1).fillTriangle(x - 3, y + 7, x + 3, y + 7, x, y + 13);
+      g.fillStyle(0xb89cff, 1).fillRect(x - 3, y - 11, 6, 3);
+    }
+  }
+
+  /** Per-frame world FX: ink traps, enemy statuses, player-bolt trails, shield ring, pickups. */
+  private drawFx(): void {
+    const g = this.fxGfx.clear();
+    const ignite = this.stats.synergies.includes('ignite_trap');
+    for (const tr of this.traps) {
+      const k = Math.max(0, tr.left / tr.total);
+      g.fillStyle(0x1a0f2e, 0.55 + 0.25 * k).fillEllipse(tr.x, tr.y, tr.r * 2, tr.r * 1.5);
+      g.lineStyle(2, ignite ? 0xff8a00 : 0x6b4ad8, 0.5 + 0.5 * k).strokeEllipse(tr.x, tr.y, tr.r * 2, tr.r * 1.5);
+    }
+    const now = this.time.now;
+    for (const e of this.enemies) {
+      const h = e.def.size / 2;
+      if (e.soakLeft > 0) {
+        // ink-soak: dark blue drips under the enemy
+        for (let i = 0; i < 3; i++) {
+          const dx = -h + 4 + i * (h - 2), drop = ((now / 6 + i * 13) % 12);
+          g.fillStyle(0x2a6cff, 0.85).fillRect(e.x + dx, e.y + h + drop * 0.4, 3, 4 + drop * 0.3);
+        }
+      }
+      if (e.burnLeft > 0) {
+        // burn: flickering flames above the enemy
+        for (let i = 0; i < 3; i++) {
+          const fx = e.x - h + 4 + i * (h - 2), fl = 6 + 4 * Math.abs(Math.sin(now / 70 + i * 2));
+          g.fillStyle(i === 1 ? 0xffd34a : 0xff6a00, 0.95).fillTriangle(fx - 4, e.y - h, fx + 4, e.y - h, fx, e.y - h - fl);
+        }
+      }
+    }
+    for (const b of this.playerBolts) {
+      const sp = Math.hypot(b.vx, b.vy) || 1;
+      g.lineStyle(3, 0x6b4ad8, 0.55).lineBetween(b.x, b.y, b.x - (b.vx / sp) * 16, b.y - (b.vy / sp) * 16);
+    }
+    if (this.shield > 0 && !this.dead) {
+      g.lineStyle(2, 0x7fe8ff, 0.5 + 0.3 * Math.sin(now / 160)).strokeCircle(this.px, this.py, 17);
+    }
+    const p = this.pickupGfx.clear();
+    const bob = Math.sin(now / 220) * 3;
+    for (const d of this.drops) {
+      if (d.roomId !== this.roomId || this.mode !== 'dungeon') continue;
+      const c = cardById(d.cardId);
+      const col = c ? RARITY_COLOR[c.rarity] : 0xffffff;
+      p.fillStyle(col, 0.18).fillCircle(d.x, d.y + bob, 16);
+      p.fillStyle(0xf4ecd0, 1).fillRect(d.x - 7, d.y - 9 + bob, 14, 18);
+      p.lineStyle(2, col, 1).strokeRect(d.x - 7, d.y - 9 + bob, 14, 18);
+    }
+    for (const w of this.groundWeapons) {
+      if (w.roomId !== this.roomId) continue;
+      p.fillStyle(0xf4d35e, 0.16 + 0.08 * Math.sin(now / 200)).fillCircle(w.x, w.y, 18);
+      this.drawWeaponGlyph(p, w.weapon, w.x, w.y + bob);
+    }
+    for (const ped of this.pedestalsHere()) {
+      const on = ped.weapon === this.weaponId;
+      p.fillStyle(0x6f6b7e, 1).fillRect(ped.x - 14, ped.y + 4, 28, 10);
+      p.fillStyle(on ? 0x2ef2c0 : 0xf4d35e, on ? 0.3 : 0.14).fillCircle(ped.x, ped.y - 4, 16);
+      this.drawWeaponGlyph(p, ped.weapon, ped.x, ped.y - 4 + (on ? 0 : bob));
     }
   }
 
@@ -913,6 +1621,7 @@ export class GameScene extends Phaser.Scene {
       .then((nt) => {
         this.tuning = nt;
         this.enemyChase = nt.enemy.chase;
+        this.curSwing = this.weaponStats(this.weaponId);
         this.rebuildHearts();
         this.playerRect.setSize(nt.player.size, nt.player.size);
         for (const e of this.enemies) { e.def = nt.enemyTypes[e.type] ?? e.def; e.rect.setSize(e.def.size, e.def.size); }
@@ -929,9 +1638,10 @@ export class GameScene extends Phaser.Scene {
   private rebuildHearts(): void {
     this.hearts.forEach((h) => h.destroy());
     this.hearts = [];
-    for (let i = 0; i < this.tuning.player.maxHp; i++) {
+    for (let i = 0; i < this.maxHp(); i++) {
       this.hearts.push(this.add.rectangle(46 + i * 20, 16, 14, 14, 0xd0463c).setStrokeStyle(2, 0x2a0d0a).setDepth(20));
     }
+    this.hudText?.setX(Math.max(150, 46 + this.maxHp() * 20 + 4));
   }
 
   // ------------------------------------------------------------------ drawing
@@ -986,6 +1696,9 @@ export class GameScene extends Phaser.Scene {
       p2.lineStyle(2, 0xc9a24a, 1);
       p2.lineBetween(cx - 14, cy - 24, cx + 14, cy - 24);
       this.signLabels.push(this.add.text(cx, cy + 2, '萬\n卷\n迷\n城', { fontFamily: FONT, fontSize: '12px', color: '#2a2438', align: 'center', lineSpacing: -1 }).setOrigin(0.5).setDepth(1));
+    }
+    for (const ped of this.pedestalsHere()) {
+      this.signLabels.push(this.add.text(ped.x, ped.y + 24, this.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3));
     }
     // props: treasure page + exit stairs
     if (this.mode === 'dungeon') {
@@ -1134,20 +1847,25 @@ export class GameScene extends Phaser.Scene {
     this.debugText.setVisible(this.debugOn && !this.dead);
 
     this.drawAimAndSlash();
+    this.drawFx();
 
     for (const e of this.enemies) {
       e.rect.setPosition(e.x, e.y);
       e.rect.setAlpha(e.spawnLeft > 0 ? 0.35 : 1);
       const base = Phaser.Display.Color.HexStringToColor(e.def.color).color;
       e.rect.setFillStyle(e.flashLeft > 0 ? 0xffffff : e.windupLeft > 0 ? 0xe8c0ff : base);
+      e.rect.setStrokeStyle(e.burnLeft > 0 || e.soakLeft > 0 ? 3 : 2, e.burnLeft > 0 ? 0xff8a00 : e.soakLeft > 0 ? 0x2a6cff : 0x2a0d0a);
     }
     for (const b of this.bolts) b.obj.setPosition(b.x, b.y);
+    for (const b of this.playerBolts) b.obj.setPosition(b.x, b.y);
 
     this.hearts.forEach((h, i) => h.setFillStyle(i < this.hp ? 0xd0463c : 0x3a2a2a));
     const cdFrac = this.cooldownLeft > 0 ? this.cooldownLeft / this.tuning.dodge.cooldownMs : 0;
     this.cdBar.setPosition(this.px, this.py - this.tuning.player.size / 2 - 8).setSize(24 * cdFrac, 3).setVisible(cdFrac > 0);
 
-    this.hudText.setText(this.mode === 'dungeon' ? `第 ${this.floor} 層    書頁 ${this.pages}` : 'FEEL TEST ROOM');
+    this.hudText.setText(this.mode === 'dungeon'
+      ? `第 ${this.floor} 層   書頁 ${this.pages}   墨錠 ${this.gold}   ${this.weaponName(this.weaponId)}`
+      : `FEEL TEST ROOM   ${this.weaponName(this.weaponId)}`);
     this.banner.setVisible(this.bannerLeft > 0 && !this.dead && !(this.leftStartOnce === false && this.mode === 'dungeon'));
 
     if (this.debugOn) {
@@ -1159,12 +1877,13 @@ export class GameScene extends Phaser.Scene {
           ? `seed ${this.seed}  floor ${this.floor}  room #${this.roomId} ${room!.type} (${this.template.id})`
           : `mode feel  room ${this.template.id}`,
         `enemies ${this.enemies.length}  doors ${this.doorsLocked ? 'LOCKED' : 'open'}  cleared ${this.cleared.size}/${this.mode === 'dungeon' ? this.layout.rooms.length : 0}`,
-        `pos ${this.px.toFixed(0)},${this.py.toFixed(0)}  vel ${this.vx.toFixed(0)},${this.vy.toFixed(0)}  hp ${this.hp}/${t.player.maxHp}`,
+        `pos ${this.px.toFixed(0)},${this.py.toFixed(0)}  vel ${this.vx.toFixed(0)},${this.vy.toFixed(0)}  hp ${this.hp}/${this.maxHp()}`,
         `dodge t=${this.dodgeT.toFixed(0)}ms cd=${this.cooldownLeft.toFixed(0)}ms  atk cd=${this.attackCd.toFixed(0)}ms`,
         `[player] speed ${t.player.maxSpeed} accel ${t.player.accel} fric ${t.player.friction}`,
         `[dodge] dist ${t.dodge.distance} dur ${t.dodge.durationMs} iframe ${t.dodge.iFrameStartMs}-${t.dodge.iFrameEndMs} cd ${t.dodge.cooldownMs} buf ${t.dodge.inputBufferMs}`,
         `[hit] inv ${t.hit.invulnMs} kb ${t.hit.knockbackSpeed} stun ${t.hit.stunMs}`,
-        `[attack] dmg ${t.attack.damage} range ${t.attack.rangePx} arc ${t.attack.arcDeg} cd ${t.attack.cooldownMs} hitstop ${t.attack.hitStopMs} aim ${Math.round(Phaser.Math.RadToDeg(Math.atan2(this.aim.y, this.aim.x)))}°`,
+        `[weapon] ${this.weaponId} dmg ${this.curSwing.damage} range ${this.curSwing.rangePx} arc ${this.curSwing.arcDeg} cd ${this.curSwing.cooldownMs} hitstop ${this.curSwing.hitStopMs} combo ${this.comboStep} aim ${Math.round(Phaser.Math.RadToDeg(Math.atan2(this.aim.y, this.aim.x)))}°`,
+        `[cards] ${[...this.owned].map(([id, n]) => `${id}x${n}`).join(' ') || '-'}  syn ${this.stats.synergies.join(',') || '-'}`,
         `[enemy] chase ${this.enemyChase} kb ${t.enemy.knockbackSpeed} backoff ${t.enemy.backoffMs} sep ${t.enemy.separationPx}`,
         `R = reload tuning.json  (dead: ENTER/SPACE restart)`,
       ]);
@@ -1182,7 +1901,7 @@ export class GameScene extends Phaser.Scene {
       fps: this.game.loop.actualFps,
       time: performance.now(),
       player: {
-        x: this.px, y: this.py, vx: this.vx, vy: this.vy, hp: this.hp, maxHp: this.tuning.player.maxHp,
+        x: this.px, y: this.py, vx: this.vx, vy: this.vy, hp: this.hp, maxHp: this.maxHp(),
         state: this.state, invulnerable: this.isInvulnerable(), dead: this.dead, stunLeftMs: this.stunLeft, facing: { ...this.facing },
       },
       dodge: { elapsedMs: this.dodgeT, cooldownLeftMs: this.cooldownLeft, inIFrameWindow: this.inIFrameWindow() },
@@ -1212,6 +1931,23 @@ export class GameScene extends Phaser.Scene {
         openDoors: this.doorsLocked ? [] : this.roomDoors(), lockedDoors: this.doorsLocked ? this.roomDoors() : [],
         doorHintArrow: this.doorHintArrow,
       },
+      paused: this.isPaused(),
+      weapon: {
+        id: this.weaponId, name: this.weaponName(this.weaponId), kind: this.weaponId === 'pen' ? 'ranged' : 'melee', comboStep: this.comboStep,
+        swing: { ...this.curSwing }, playerBolts: this.playerBolts.map((b) => ({ x: b.x, y: b.y, dist: b.dist })),
+      },
+      cards: {
+        owned: [...this.owned].map(([id, count]) => ({ id, count })), synergies: [...this.stats.synergies], stats: { ...this.stats, synergies: [...this.stats.synergies] },
+        choice: { open: this.choice.open, source: this.choice.source, offers: [...this.choice.offers], history: this.choiceHistory.map((h) => ({ ...h, offers: [...h.offers] })) },
+        drops: this.drops.filter((d) => d.roomId === this.roomId).map((d) => ({ x: d.x, y: d.y, cardId: d.cardId })),
+        groundWeapons: this.groundWeapons.filter((w) => w.roomId === this.roomId).map((w) => ({ x: w.x, y: w.y, weapon: w.weapon })),
+        pedestals: this.pedestalsHere(),
+        tabOpen: this.tabOpen, codexOpen: this.codexOpen,
+        codex: { collected: CARDS.filter((c) => this.codex.has(c.id)).map((c) => c.id), total: CARDS.length, shown: this.codexOpen ? CARDS.map((c) => (this.codex.has(c.id) ? c.name : '？？？')) : [] },
+        gold: this.gold, kills: this.kills, shield: this.shield, dodgeCharges: this.dodgeCharges, maxDodgeCharges: this.stats.dodgeCharges,
+        traps: this.traps.map((t) => ({ x: t.x, y: t.y, r: t.r, leftMs: t.left })),
+      },
+      status: this.enemies.map((e) => ({ id: e.id, burnMs: e.burnLeft, soakMs: e.soakLeft })),
       tuning: this.tuning,
     };
   }

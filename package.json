@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "playtest": "vite build && node scripts/playtest.mjs && node scripts/playtest-dungeon.mjs && node scripts/viewport-check.mjs && node scripts/playtest-aim.mjs"
+    "playtest": "vite build && node scripts/playtest.mjs && node scripts/playtest-dungeon.mjs && node scripts/viewport-check.mjs && node scripts/playtest-aim.mjs && node scripts/playtest-cards.mjs"
   },
   "dependencies": {
     "phaser": "4.2.1"

@@ -1,0 +1,30 @@
+{
+  "format": "wanjuan-cards-v1",
+  "cards": [
+    { "id": "sharp_edge", "name": "鋒利頁緣", "icon": "刃", "rarity": "common", "tags": ["damage"], "desc": "所有攻擊傷害 +25%", "effect": { "dmgPct": 25 } },
+    { "id": "speed_read", "name": "速讀", "icon": "速", "rarity": "common", "tags": ["speed"], "desc": "攻擊速度 +18%（冷卻縮短）", "effect": { "atkSpeedPct": 18 } },
+    { "id": "hard_spine", "name": "硬殼書背", "icon": "殼", "rarity": "common", "tags": ["defense"], "desc": "最大生命 +1，並立即回復 1", "effect": { "maxHp": 1 } },
+    { "id": "light_paper", "name": "輕盈紙張", "icon": "輕", "rarity": "common", "tags": ["speed"], "desc": "移動速度 +12%", "effect": { "moveSpeedPct": 12 } },
+    { "id": "ink_soak", "name": "墨漬沾染", "icon": "漬", "rarity": "common", "tags": ["ink", "status"], "desc": "命中使敵人「浸墨」：移動減速 40%，持續 2 秒", "effect": { "soak": { "slowPct": 40, "durationMs": 2000 } } },
+    { "id": "bookworm_luck", "name": "書蟲的運氣", "icon": "蟲", "rarity": "common", "tags": ["loot"], "desc": "擊倒敵人多掉 1 墨錠；戰鬥房掉落書頁機率 +12%", "effect": { "goldBonus": 1, "dropBonus": 0.12 } },
+    { "id": "paper_cut", "name": "紙割", "icon": "割", "rarity": "common", "tags": ["crit"], "desc": "暴擊率 +12%（暴擊造成 2 倍傷害）", "effect": { "critChance": 0.12 } },
+    { "id": "thorn_bookmark", "name": "荊棘書籤", "icon": "棘", "rarity": "common", "tags": ["defense", "thorns"], "desc": "被敵人碰到時，對它反彈 1 傷害", "effect": { "thorns": 1 } },
+    { "id": "ember_footnote", "name": "餘燼註腳", "icon": "燼", "rarity": "rare", "tags": ["fire", "status"], "desc": "命中使敵人「燃燒」：每秒 1 傷害，持續 2.5 秒（墨水彈也算）", "effect": { "burn": { "dps": 1, "durationMs": 2500 } } },
+    { "id": "ink_trap", "name": "墨水陷阱", "icon": "池", "rarity": "rare", "tags": ["ink", "dodge"], "desc": "翻滾起點留下墨池 2.5 秒，池中敵人每 0.5 秒受 1 傷害", "effect": { "trap": { "dmg": 1, "radius": 30, "durationMs": 2500, "tickMs": 500 } } },
+    { "id": "double_binding", "name": "雙頁裝訂", "icon": "雙", "rarity": "rare", "tags": ["dodge"], "desc": "翻滾次數 +1（冷卻時逐次回充）", "effect": { "dodgeCharges": 1 } },
+    { "id": "dust_jacket", "name": "書衣護盾", "icon": "衣", "rarity": "rare", "tags": ["defense", "shield"], "desc": "每進入一個房間，抵擋 1 次傷害", "effect": { "shieldPerRoom": 1 } },
+    { "id": "piercing_mark", "name": "貫穿書籤", "icon": "貫", "rarity": "rare", "tags": ["ranged", "range"], "desc": "墨水彈多貫穿 1 個敵人；近戰範圍 +15%", "effect": { "pierce": 1, "rangePct": 15 } },
+    { "id": "pressed_flower", "name": "夾頁押花", "icon": "花", "rarity": "rare", "tags": ["heal"], "desc": "每擊倒 6 個敵人回復 1 生命（疊加時每張少 2 個，最少 2 個）", "effect": { "healEveryKills": 6 } },
+    { "id": "chain_cite", "name": "連鎖引用", "icon": "引", "rarity": "rare", "tags": ["ink", "aoe"], "desc": "擊倒敵人時爆出墨花，對 64px 內其他敵人造成 1 傷害", "effect": { "chainKill": { "dmg": 1, "radius": 64 } } },
+    { "id": "book_burning", "name": "焚書之火", "icon": "焚", "rarity": "legendary", "tags": ["fire", "status"], "desc": "命中使敵人燃燒 1.5 秒；所有燃燒傷害 ×2；燃燒中的敵人倒下時火焰延燒到附近敵人", "effect": { "burn": { "dps": 1, "durationMs": 1500 }, "burnMult": 2, "burnSpread": 80 } },
+    { "id": "myriad_volumes", "name": "萬卷之力", "icon": "萬", "rarity": "legendary", "tags": ["damage"], "desc": "每持有 1 張書頁卡（含本卡），傷害 +6%", "effect": { "perCardDmgPct": 6 } },
+    { "id": "time_bookmark", "name": "時停書籤", "icon": "停", "rarity": "legendary", "tags": ["dodge", "crit"], "desc": "翻滾無敵時間 +0.1 秒；翻滾後的下一擊必定暴擊", "effect": { "iframeBonusMs": 100, "critAfterDodge": true } },
+    { "id": "ink_sea", "name": "墨海", "icon": "海", "rarity": "legendary", "tags": ["ink", "status"], "desc": "命中使敵人浸墨；浸墨的敵人受到傷害 +50%；墨池範圍 ×1.5", "effect": { "soak": { "slowPct": 25, "durationMs": 1500 }, "soakDmgPct": 50, "trapRadiusMult": 1.5 } }
+  ],
+  "synergies": [
+    { "id": "ignite_trap", "name": "燃墨陷阱", "requires": [["ink_trap"], ["ember_footnote", "book_burning"]], "desc": "墨池會點燃踩進來的敵人，墨池傷害 +50%" },
+    { "id": "wet_ink", "name": "濕墨助燃", "requires": [["ink_soak", "ink_sea"], ["ember_footnote", "book_burning"]], "desc": "浸墨中的敵人受到的燃燒傷害 ×1.5" },
+    { "id": "fatal_note", "name": "致命註記", "requires": [["paper_cut"], ["time_bookmark"]], "desc": "暴擊傷害變成 3 倍（原本 2 倍）" },
+    { "id": "thorn_jacket", "name": "荊棘書衣", "requires": [["thorn_bookmark"], ["dust_jacket"]], "desc": "護盾擋下攻擊時，對攻擊者反彈 3 倍荊棘傷害" }
+  ]
+}

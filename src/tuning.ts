@@ -70,6 +70,16 @@ export interface Tuning {
     hpPerFloor: number; damagePerFloor: number; speedPerFloor: number; cooldownPerFloor: number; minCooldownMult: number;
     extraEnemiesPerFloor: number; maxEnemies: number; minExtraDistancePx: number;
   };
+  stamina: {
+    max: number; regenPerSec: number; regenDelayMs: number; idleRegenMult: number; walkDrainPerSec: number;
+    exhaustedBelow: number; exhaustRecover: number; exhaustedMoveMult: number; exhaustedTrickle: number;
+    costs: Record<'practice' | 'quill' | 'quillFinisher' | 'tome' | 'pen' | 'dodge' | 'thrust' | 'slam' | 'spread', number>;
+  };
+  items: {
+    backpackSlots: number; stackCap: number; useCooldownMs: number; pickupRadiusPx: number;
+    clearDropChance: number; guardianDropChance: number; enemyDropChance: number; lyingChanceCombat: number; lyingChanceTreasure: number;
+    types: Record<string, { amount: number; weight: number; minFloor: number }>;
+  };
   weapons: { startWeapon: WeaponId; quill: WeaponDef; tome: WeaponDef; pen: WeaponDef };
   cards: {
     combatDropChance: number; offerWeights: Record<'common' | 'rare' | 'legendary', number>; guardianWeights: Record<'common' | 'rare' | 'legendary', number>;

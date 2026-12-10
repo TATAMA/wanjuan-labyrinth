@@ -48,9 +48,10 @@
       "tags": [
         "speed"
       ],
-      "desc": "移動速度 +12%",
+      "desc": "移動速度 +12%；體力消耗 −10%",
       "effect": {
-        "moveSpeedPct": 12
+        "moveSpeedPct": 12,
+        "staminaCostPct": -10
       }
     },
     {

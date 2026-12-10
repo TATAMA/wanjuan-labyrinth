@@ -38,9 +38,12 @@ for (const weapon of ['quill', 'tome', 'pen']) {
           const before = window.__GAME_STATE__;
           const n = before.enemies.length, hp = before.enemies.reduce((a, e) => a + e.maxHp, 0), dmg0 = before.run.damageTaken;
           const types = before.enemies.map((e) => e.type);
+          const ex0 = before.stamina.exhaustedMs, den0 = before.stamina.denied, use0 = before.items.uses;
           const sim = g.simulate(120000, 'cleared');
           const after = window.__GAME_STATE__;
-          out.push({ type: r.type, n, hp, types, sec: sim.elapsedMs / 1000, cleared: sim.cleared, left: after.enemies.map((e) => `${e.type}@${Math.round(e.x)},${Math.round(e.y)}/${e.hp}`), pl: [Math.round(after.player.x), Math.round(after.player.y)], dmg: after.run.damageTaken - dmg0 });
+          const ex = after.stamina.exhaustedMs - ex0, den = after.stamina.denied - den0, uses = after.items.uses - use0;
+          if (sim.cleared) g.simulate(2500, 'dead'); // walk over the loot / catch a breath before the next room
+          out.push({ type: r.type, n, hp, types, sec: sim.elapsedMs / 1000, cleared: sim.cleared, left: after.enemies.map((e) => `${e.type}@${Math.round(e.x)},${Math.round(e.y)}/${e.hp}`), pl: [Math.round(after.player.x), Math.round(after.player.y)], ex, den, uses, items: window.__GAME_STATE__.items.slotsUsed, dmg: after.run.damageTaken - dmg0 });
         }
         g.bot(false);
         return out;
@@ -55,11 +58,12 @@ const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const fmt = (n, d = 1) => n.toFixed(d);
 const lines = [];
 const table = (title, filt) => {
-  lines.push(`\n### ${title}\n`, '| floor | rooms | enemies/room | enemy HP/room | time-to-clear (s) | damage taken/room | rooms with dmg | not cleared in 120s |', '|---|---|---|---|---|---|---|---|');
+  lines.push(`\n### ${title}\n`, '| floor | rooms | enemies/room | enemy HP/room | time-to-clear (s) | damage taken/room | rooms with dmg | exhausted (% of time) | rooms exhausted | refused attacks/room | items used/room | not cleared in 120s |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (let f = 1; f <= 5; f++) {
     const r = rows.filter((x) => x.floor === f && filt(x));
     if (!r.length) continue;
-    lines.push(`| ${f} | ${r.length} | ${fmt(avg(r.map((x) => x.n)))} | ${fmt(avg(r.map((x) => x.hp)))} | ${fmt(avg(r.map((x) => x.sec)))} | ${fmt(avg(r.map((x) => x.dmg)), 2)} | ${fmt((100 * r.filter((x) => x.dmg > 0).length) / r.length, 0)}% | ${r.filter((x) => !x.cleared).length} |`);
+    const rc = r.filter((x) => x.cleared); // stamina columns: cleared rooms only (the bot walking into a wall for 120s would skew them)
+    lines.push(`| ${f} | ${r.length} | ${fmt(avg(r.map((x) => x.n)))} | ${fmt(avg(r.map((x) => x.hp)))} | ${fmt(avg(r.map((x) => x.sec)))} | ${fmt(avg(r.map((x) => x.dmg)), 2)} | ${fmt((100 * r.filter((x) => x.dmg > 0).length) / r.length, 0)}% | ${fmt((100 * rc.reduce((a, x) => a + x.ex, 0)) / Math.max(1, rc.reduce((a, x) => a + x.sec * 1000, 0)))}% | ${fmt((100 * rc.filter((x) => x.ex > 0).length) / Math.max(1, rc.length), 0)}% | ${fmt(avg(rc.map((x) => x.den)), 2)} | ${fmt(avg(r.map((x) => x.uses)), 2)} | ${r.filter((x) => !x.cleared).length} |`);
   }
 };
 table('Combat rooms (all weapons)', (x) => x.type === 'combat');

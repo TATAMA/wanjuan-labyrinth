@@ -12,7 +12,7 @@ export interface CardEffect {
   trap?: { dmg: number; radius: number; durationMs: number; tickMs: number };
   healEveryKills?: number; thorns?: number; shieldPerRoom?: number; goldBonus?: number; dropBonus?: number;
   perCardDmgPct?: number; burnMult?: number; burnSpread?: number; iframeBonusMs?: number; critAfterDodge?: boolean;
-  soakDmgPct?: number; trapRadiusMult?: number; chainKill?: { dmg: number; radius: number };
+  soakDmgPct?: number; trapRadiusMult?: number; chainKill?: { dmg: number; radius: number }; staminaCostPct?: number;
 }
 
 export interface CardDef { id: string; name: string; icon: string; rarity: Rarity; tags: string[]; desc: string; effect: CardEffect }
@@ -63,7 +63,7 @@ export interface CardStats {
   soakSlow: number; soakMs: number; soakDmgMult: number;
   trapDmg: number; trapRadius: number; trapMs: number; trapTick: number;
   healEvery: number; thorns: number; shieldPerRoom: number; goldBonus: number; dropBonus: number;
-  iframeBonusMs: number; critAfterDodge: boolean; chainDmg: number; chainRadius: number;
+  iframeBonusMs: number; critAfterDodge: boolean; chainDmg: number; chainRadius: number; staminaCostMult: number;
   synergies: string[];
 }
 
@@ -77,9 +77,9 @@ export function computeStats(owned: Map<string, number>): CardStats {
     dmgMult: 1, atkSpeedMult: 1, crit: 0, critMult: 2, maxHpAdd: 0, moveMult: 1, dodgeCharges: 1, rangeMult: 1, pierce: 0,
     burnDps: 0, burnMs: 0, burnMult: 1, burnSpread: 0, soakSlow: 0, soakMs: 0, soakDmgMult: 1,
     trapDmg: 0, trapRadius: 0, trapMs: 0, trapTick: 500, healEvery: 0, thorns: 0, shieldPerRoom: 0, goldBonus: 0, dropBonus: 0,
-    iframeBonusMs: 0, critAfterDodge: false, chainDmg: 0, chainRadius: 0, synergies: [],
+    iframeBonusMs: 0, critAfterDodge: false, chainDmg: 0, chainRadius: 0, staminaCostMult: 1, synergies: [],
   };
-  let dmgPct = 0, perCard = 0, totalCards = 0, trapRadiusMult = 1;
+  let dmgPct = 0, perCard = 0, totalCards = 0, trapRadiusMult = 1, staminaPct = 0;
   for (const [id, n] of owned) {
     const c = cardById(id);
     if (!c || n <= 0) continue;
@@ -91,6 +91,7 @@ export function computeStats(owned: Map<string, number>): CardStats {
     s.crit += (e.critChance ?? 0) * n;
     s.maxHpAdd += (e.maxHp ?? 0) * n;
     s.moveMult += ((e.moveSpeedPct ?? 0) / 100) * n;
+    staminaPct += (e.staminaCostPct ?? 0) * n;
     s.dodgeCharges += (e.dodgeCharges ?? 0) * n;
     s.rangeMult += ((e.rangePct ?? 0) / 100) * n;
     s.pierce += (e.pierce ?? 0) * n;
@@ -113,6 +114,7 @@ export function computeStats(owned: Map<string, number>): CardStats {
   s.dmgMult = 1 + (dmgPct + perCard * totalCards) / 100;
   s.trapRadius *= trapRadiusMult;
   s.crit = Math.min(1, s.crit);
+  s.staminaCostMult = Math.max(0.5, 1 + staminaPct / 100);
   s.synergies = activeSynergies(owned);
   if (s.synergies.includes('fatal_note')) s.critMult = 3;
   if (s.synergies.includes('ignite_trap')) s.trapDmg *= 1.5;

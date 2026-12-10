@@ -10,8 +10,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const f = (n) => Number(n).toFixed(1);
 const wrapDeg = (d) => { while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
 
-const server = await preview({ preview: { port: 4196, open: false } });
-const base = server.resolvedUrls.local[0];
+const LIVE = process.argv.includes('--live');
+const server = LIVE ? null : await preview({ preview: { port: 4196, open: false } });
+const base = LIVE ? (process.env.LIVE_URL ?? 'https://tatama.github.io/wanjuan-labyrinth/') : server.resolvedUrls.local[0];
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const VIEWPORTS = [[1366, 768], [1920, 1080], [915, 412]];
 // enemy offsets from the player (px), various angles incl. non-8-direction ones
@@ -154,7 +155,7 @@ try {
   check('aim playtest ran without exception', false, String(err?.stack ?? err));
 } finally {
   await browser.close();
-  await server.close();
+  if (server) await server.close();
 }
 const passed = results.filter(Boolean).length;
 console.log(`\n${passed}/${results.length} aim checks passed. Screenshots in ${OUT}/`);

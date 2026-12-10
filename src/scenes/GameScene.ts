@@ -39,11 +39,14 @@ export interface GameState {
   ready: boolean;
   mode: Mode;
   frame: number;
+  simSteps: number;
   fps: number;
   time: number;
   player: { x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; state: PState; invulnerable: boolean; dead: boolean; stunLeftMs: number; facing: { x: number; y: number } };
   dodge: { elapsedMs: number; cooldownLeftMs: number; inIFrameWindow: boolean };
-  attack: { activeMs: number; cooldownLeftMs: number; swings: number };
+  attack: { activeMs: number; cooldownLeftMs: number; swings: number; hits: number };
+  aim: { angleRad: number; angleDeg: number; source: 'mouse' | 'movement'; cursorWorld: { x: number; y: number } | null; mouseDown: boolean; contextMenuPrevented: number };
+  dodgeDir: { x: number; y: number };
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
   enemies: Array<{ id: number; type: string; x: number; y: number; hp: number; active: boolean }>;
@@ -75,6 +78,8 @@ declare global {
       setHp(hp: number): void;
       exitTile(): { x: number; y: number } | null;
       pageTile(): { x: number; y: number } | null;
+      spawnEnemy(type: string, x: number, y: number): void;
+      clearEnemies(): void;
     };
   }
 }
@@ -106,6 +111,19 @@ export class GameScene extends Phaser.Scene {
   private attackHit = new Set<number>();
   private attackDir = { x: 1, y: 0 };
   private swings = 0;
+  private attackHits = 0;
+  private attackSwing = 0;       // ms left of the visible swing effect
+  private attackSwingTotal = 1;
+  // mouse aiming
+  private mouseSeen = false;
+  private cursorWorld: { x: number; y: number } | null = null;
+  private mouseDown = false;
+  private aim = { x: 1, y: 0 };
+  private hitStopLeft = 0;
+  private contextMenuPrevented = 0;
+  private aimGfx!: Phaser.GameObjects.Graphics;
+  private slashGfx!: Phaser.GameObjects.Graphics;
+  private simSteps = 0;
 
   // enemies
   private enemies: Enemy[] = [];
@@ -136,7 +154,6 @@ export class GameScene extends Phaser.Scene {
   private propGfx!: Phaser.GameObjects.Graphics;
   private minimap!: Phaser.GameObjects.Graphics;
   private playerRect!: Phaser.GameObjects.Rectangle;
-  private slash!: Phaser.GameObjects.Arc;
   private hearts: Phaser.GameObjects.Rectangle[] = [];
   private cdBar!: Phaser.GameObjects.Rectangle;
   private hudText!: Phaser.GameObjects.Text;
@@ -176,7 +193,8 @@ export class GameScene extends Phaser.Scene {
     this.propGfx = this.add.graphics().setDepth(1);
     this.doorGfx = this.add.graphics().setDepth(2);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
-    this.slash = this.add.circle(0, 0, this.tuning.attack.radiusPx, 0xf4ecd0, 0.55).setDepth(7).setVisible(false);
+    this.aimGfx = this.add.graphics().setDepth(7);
+    this.slashGfx = this.add.graphics().setDepth(8);
     this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7);
 
     this.add.text(12, 8, 'HP', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
@@ -192,7 +210,7 @@ export class GameScene extends Phaser.Scene {
 
     const hintBg = this.add.rectangle(0, 0, 470, 140, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
     const hintTitle = this.add.text(0, -52, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -8, 'WASD / 方向鍵   移動\nSpace / Shift   翻滾（有無敵幀）\nJ / Z   攻擊          F3   除錯面板', { fontFamily: FONT, fontSize: '16px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -8, 'WASD / 方向鍵   移動\n滑鼠瞄準   左鍵攻擊（按住連擊）\nSpace / Shift   翻滾（有無敵幀）\nJ / Z   攻擊（鍵盤）   F3   除錯面板', { fontFamily: FONT, fontSize: '16px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 50, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 146, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
 
@@ -217,6 +235,27 @@ export class GameScene extends Phaser.Scene {
     const queueAttack = (e: KeyboardEvent) => { if (!e.repeat && !this.dead) this.attackBuffer = buf(); };
     kb.on('keydown-J', queueAttack);
     kb.on('keydown-Z', queueAttack);
+    // mouse: moving = aim (full 360°); left button = attack; holding it repeats at the cooldown (tuning.attack.holdRepeat)
+    const readCursor = (p: Phaser.Input.Pointer) => {
+      const w = this.cameras.main.getWorldPoint(p.x, p.y);
+      this.cursorWorld = { x: w.x, y: w.y };
+      this.mouseSeen = true;
+    };
+    this.input.on('pointermove', readCursor);
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      readCursor(p);
+      if (p.button !== 0) return;
+      this.mouseDown = true;
+      if (!this.dead) this.attackBuffer = buf();
+    });
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => { if (p.button === 0) this.mouseDown = false; });
+    this.input.on('pointerupoutside', () => { this.mouseDown = false; });
+    this.input.on('gameout', () => { this.mouseDown = false; });
+    const canvas = this.game.canvas;
+    canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); this.contextMenuPrevented++; }, true);
+    canvas.style.touchAction = 'none';
+    canvas.style.userSelect = 'none';
+
     const toggleDebug = (e: KeyboardEvent) => { if (e.repeat) return; this.debugOn = !this.debugOn; };
     kb.on('keydown-F3', toggleDebug);
     kb.on('keydown-BACKTICK', toggleDebug);
@@ -234,6 +273,8 @@ export class GameScene extends Phaser.Scene {
       validateTemplates: () => TEMPLATES.map((t) => ({ id: t.id, errors: validateTemplate(t) })),
       gotoRoom: (id, fromDir) => { if (this.mode === 'dungeon' && this.layout.rooms[id]) this.enterRoom(id, fromDir ?? this.anyDoorDir(id)); },
       killAllEnemies: () => { for (const e of [...this.enemies]) this.damageEnemy(e, 999, 0, 0); },
+      spawnEnemy: (type: string, x: number, y: number) => this.spawnEnemy(type, x, y, 0),
+      clearEnemies: () => this.clearEnemies(),
       setHp: (hp) => { this.hp = Math.max(1, Math.min(this.tuning.player.maxHp, hp)); },
       exitTile: () => this.findMarker('X'),
       pageTile: () => this.findMarker('T'),
@@ -543,6 +584,16 @@ export class GameScene extends Phaser.Scene {
     this.attackCd = Math.max(0, this.attackCd - dtMs);
     this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
 
+    // hit-stop: briefly freeze the simulation after a melee hit so it feels punchy
+    if (this.hitStopLeft > 0 && !this.dead) {
+      this.hitStopLeft = Math.max(0, this.hitStopLeft - deltaMs);
+      this.attackSwing = Math.max(0, this.attackSwing - deltaMs * 0.35); // swing lingers during the freeze
+      this.render();
+      this.publish(false);
+      return;
+    }
+    this.simSteps++;
+
     if (this.dead) {
       this.state = 'dead';
       this.dodgeBuffer = 0;
@@ -555,26 +606,23 @@ export class GameScene extends Phaser.Scene {
     const dir = this.inputDir();
     if (dir.x !== 0 || dir.y !== 0) this.facing = dir;
 
-    // ---- dodge start
+    this.updateAim();
+
+    // ---- dodge start (movement direction; if standing still, toward the cursor)
     if (this.dodgeBuffer > 0 && this.dodgeT < 0 && this.cooldownLeft <= 0 && this.stunLeft <= 0 && this.hp > 0) {
       this.dodgeT = 0;
-      this.dodgeDir = dir.x !== 0 || dir.y !== 0 ? dir : this.facing;
+      this.dodgeDir = dir.x !== 0 || dir.y !== 0 ? dir : (this.mouseSeen ? { ...this.aim } : this.facing);
       this.state = 'dodge';
       this.dodgeBuffer = 0;
       this.attackActive = 0;
     }
     this.dodgeBuffer = Math.max(0, this.dodgeBuffer - dtMs);
 
-    // ---- attack start (not during dodge / stun)
-    if (this.attackBuffer > 0 && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0) {
-      this.attackActive = t.attack.activeMs;
-      this.attackCd = t.attack.cooldownMs;
-      this.attackDir = { ...this.facing };
-      this.attackHit.clear();
-      this.attackBuffer = 0;
-      this.swings++;
-    }
+    // ---- attack start: left mouse (auto-repeat while held) or J / Z, aimed at the cursor
+    const heldRepeat = this.mouseDown && t.attack.holdRepeat;
+    if ((this.attackBuffer > 0 || heldRepeat) && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0) this.startAttack();
     this.attackBuffer = Math.max(0, this.attackBuffer - dtMs);
+    this.attackSwing = Math.max(0, this.attackSwing - dtMs);
 
     // ---- movement (M0)
     if (this.dodgeT >= 0) {
@@ -607,16 +655,24 @@ export class GameScene extends Phaser.Scene {
       this.movePlayer(this.vx * dt, this.vy * dt);
     }
 
-    // ---- attack hits
+    // ---- attack hit window: sector in front of the player (rangePx, arcDeg) centred on the aim direction
     if (this.attackActive > 0) {
-      const ax = this.px + this.attackDir.x * t.attack.reachPx, ay = this.py + this.attackDir.y * t.attack.reachPx;
+      const half = Phaser.Math.DegToRad(t.attack.arcDeg / 2);
+      const aimA = Math.atan2(this.attackDir.y, this.attackDir.x);
       for (const e of [...this.enemies]) {
         if (this.attackHit.has(e.id) || e.spawnLeft > 0) continue;
-        if (Math.hypot(e.x - ax, e.y - ay) < t.attack.radiusPx + e.def.size / 2) {
-          this.attackHit.add(e.id);
-          const n = this.awayFromPlayer(e);
-          this.damageEnemy(e, t.attack.damage, n.x, n.y);
-        }
+        const dx = e.x - this.px, dy = e.y - this.py;
+        const d = Math.hypot(dx, dy);
+        const er = e.def.size / 2;
+        if (d > t.attack.rangePx + er) continue;
+        const diff = Math.abs(Phaser.Math.Angle.Wrap(Math.atan2(dy, dx) - aimA));
+        const slack = d > er ? Math.asin(Math.min(1, er / d)) : Math.PI; // the enemy's body width counts
+        if (diff > half + slack) continue;
+        this.attackHit.add(e.id);
+        this.attackHits++;
+        this.damageEnemy(e, t.attack.damage, this.attackDir.x, this.attackDir.y); // knockback along the aim
+        this.hitStopLeft = Math.max(this.hitStopLeft, t.attack.hitStopMs);
+        this.spawnHitSpark(e.x, e.y);
       }
       this.attackActive = Math.max(0, this.attackActive - dtMs);
     }
@@ -776,6 +832,80 @@ export class GameScene extends Phaser.Scene {
   private showBanner(text: string): void {
     this.banner.setText(text);
     this.bannerLeft = 1200;
+  }
+
+
+  /** Aim direction: toward the mouse cursor (full 360°) once the mouse has moved; otherwise the last movement direction. */
+  private updateAim(): void {
+    if (this.mouseSeen && this.cursorWorld) {
+      const dx = this.cursorWorld.x - this.px, dy = this.cursorWorld.y - this.py;
+      const d = Math.hypot(dx, dy);
+      if (d > 4) this.aim = { x: dx / d, y: dy / d };
+    } else {
+      this.aim = { ...this.facing };
+    }
+  }
+
+  private startAttack(): void {
+    const t = this.tuning;
+    this.updateAim();
+    this.attackActive = t.attack.activeMs;
+    this.attackSwing = t.attack.swingMs;
+    this.attackSwingTotal = Math.max(1, t.attack.swingMs);
+    this.attackCd = t.attack.cooldownMs;
+    this.attackDir = { ...this.aim };
+    this.attackHit.clear();
+    this.attackBuffer = 0;
+    this.swings++;
+  }
+
+  private spawnHitSpark(x: number, y: number): void {
+    const spark = this.add.star(x, y, 6, 4, 12, 0xfff3b0, 1).setDepth(9);
+    this.tweens.add({ targets: spark, scale: 2.2, alpha: 0, angle: 40, duration: 180, onComplete: () => spark.destroy() });
+  }
+
+  /** Aim indicator (always while alive): small arc + arrow around the player pointing at the cursor. Swing: crescent sweeping through the attack arc. */
+  private drawAimAndSlash(): void {
+    const g = this.aimGfx.clear();
+    const sg = this.slashGfx.clear();
+    if (this.dead) return;
+    const t = this.tuning.attack;
+    const a = Math.atan2(this.aim.y, this.aim.x);
+    const r = this.tuning.player.size / 2 + 12;
+    const ready = this.attackCd <= 0;
+    const col = ready ? 0x7fffd4 : 0x5a7a72;
+    const span = Phaser.Math.DegToRad(34);
+    g.lineStyle(3, col, ready ? 0.95 : 0.6);
+    g.beginPath();
+    g.arc(this.px, this.py, r, a - span, a + span, false);
+    g.strokePath();
+    const tip = r + 10;
+    g.fillStyle(col, ready ? 0.95 : 0.6);
+    g.fillTriangle(
+      this.px + Math.cos(a) * tip, this.py + Math.sin(a) * tip,
+      this.px + Math.cos(a - 0.24) * (r + 1), this.py + Math.sin(a - 0.24) * (r + 1),
+      this.px + Math.cos(a + 0.24) * (r + 1), this.py + Math.sin(a + 0.24) * (r + 1),
+    );
+
+    if (this.attackSwing > 0) {
+      const prog = 1 - this.attackSwing / this.attackSwingTotal; // 0 -> 1
+      const sa = Math.atan2(this.attackDir.y, this.attackDir.x);
+      const half = Phaser.Math.DegToRad(t.arcDeg / 2);
+      const lead = sa - half + 2 * half * Math.min(1, prog * 1.3);
+      const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(70));
+      const alpha = prog < 0.7 ? 1 : 1 - (prog - 0.7) / 0.3;
+      const inner = this.tuning.player.size / 2 + 4, outer = t.rangePx;
+      sg.fillStyle(0xfff6d8, 0.75 * alpha);
+      sg.beginPath();
+      sg.arc(this.px, this.py, outer, tail, lead, false);
+      sg.arc(this.px, this.py, inner, lead, tail, true);
+      sg.closePath();
+      sg.fillPath();
+      sg.lineStyle(3, 0xffffff, alpha);
+      sg.beginPath();
+      sg.arc(this.px, this.py, outer, tail, lead, false);
+      sg.strokePath();
+    }
   }
 
   private reloadTuning(): void {
@@ -1003,10 +1133,7 @@ export class GameScene extends Phaser.Scene {
     this.deathOverlay.setVisible(this.dead);
     this.debugText.setVisible(this.debugOn && !this.dead);
 
-    const at = this.tuning.attack;
-    this.slash.setVisible(this.attackActive > 0 && !this.dead)
-      .setPosition(this.px + this.attackDir.x * at.reachPx, this.py + this.attackDir.y * at.reachPx)
-      .setRadius(at.radiusPx);
+    this.drawAimAndSlash();
 
     for (const e of this.enemies) {
       e.rect.setPosition(e.x, e.y);
@@ -1037,7 +1164,7 @@ export class GameScene extends Phaser.Scene {
         `[player] speed ${t.player.maxSpeed} accel ${t.player.accel} fric ${t.player.friction}`,
         `[dodge] dist ${t.dodge.distance} dur ${t.dodge.durationMs} iframe ${t.dodge.iFrameStartMs}-${t.dodge.iFrameEndMs} cd ${t.dodge.cooldownMs} buf ${t.dodge.inputBufferMs}`,
         `[hit] inv ${t.hit.invulnMs} kb ${t.hit.knockbackSpeed} stun ${t.hit.stunMs}`,
-        `[attack] dmg ${t.attack.damage} reach ${t.attack.reachPx} r ${t.attack.radiusPx} cd ${t.attack.cooldownMs}`,
+        `[attack] dmg ${t.attack.damage} range ${t.attack.rangePx} arc ${t.attack.arcDeg} cd ${t.attack.cooldownMs} hitstop ${t.attack.hitStopMs} aim ${Math.round(Phaser.Math.RadToDeg(Math.atan2(this.aim.y, this.aim.x)))}°`,
         `[enemy] chase ${this.enemyChase} kb ${t.enemy.knockbackSpeed} backoff ${t.enemy.backoffMs} sep ${t.enemy.separationPx}`,
         `R = reload tuning.json  (dead: ENTER/SPACE restart)`,
       ]);
@@ -1051,6 +1178,7 @@ export class GameScene extends Phaser.Scene {
       ready: ready || (window.__GAME_STATE__?.ready ?? false),
       mode: this.mode,
       frame: this.frameCount,
+      simSteps: this.simSteps,
       fps: this.game.loop.actualFps,
       time: performance.now(),
       player: {
@@ -1058,7 +1186,13 @@ export class GameScene extends Phaser.Scene {
         state: this.state, invulnerable: this.isInvulnerable(), dead: this.dead, stunLeftMs: this.stunLeft, facing: { ...this.facing },
       },
       dodge: { elapsedMs: this.dodgeT, cooldownLeftMs: this.cooldownLeft, inIFrameWindow: this.inIFrameWindow() },
-      attack: { activeMs: this.attackActive, cooldownLeftMs: this.attackCd, swings: this.swings },
+      attack: { activeMs: this.attackActive, cooldownLeftMs: this.attackCd, swings: this.swings, hits: this.attackHits },
+      aim: {
+        angleRad: Math.atan2(this.aim.y, this.aim.x), angleDeg: Phaser.Math.RadToDeg(Math.atan2(this.aim.y, this.aim.x)),
+        source: this.mouseSeen ? 'mouse' : 'movement', cursorWorld: this.cursorWorld ? { ...this.cursorWorld } : null,
+        mouseDown: this.mouseDown, contextMenuPrevented: this.contextMenuPrevented,
+      },
+      dodgeDir: { ...this.dodgeDir },
       enemy: e0 ? { x: e0.x, y: e0.y, chase: this.enemyChase, backoffLeftMs: e0.backoffLeft } : { x: -1, y: -1, chase: this.enemyChase, backoffLeftMs: 0 },
       enemies: this.enemies.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, hp: e.hp, active: e.spawnLeft <= 0 })),
       bolts: this.bolts.length,

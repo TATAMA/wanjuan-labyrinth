@@ -22,7 +22,7 @@ export interface Tuning {
   hit: { invulnMs: number; knockbackSpeed: number; stunMs: number };
   /** Shared enemy settings (M0). size/speed/contactDamage are the M0 inkblot values. */
   enemy: { size: number; chase: boolean; speed: number; contactDamage: number; knockbackSpeed: number; backoffMs: number; separationPx: number };
-  attack: { damage: number; reachPx: number; radiusPx: number; activeMs: number; cooldownMs: number; knockbackSpeed: number; enemyStunMs: number };
+  attack: { damage: number; reachPx: number; radiusPx: number; activeMs: number; cooldownMs: number; knockbackSpeed: number; enemyStunMs: number; rangePx: number; arcDeg: number; swingMs: number; hitStopMs: number; holdRepeat: boolean };
   enemyTypes: Record<string, EnemyType>;
   dungeon: { enemySpawnDelayMs: number; pathRepathMs: number };
 }

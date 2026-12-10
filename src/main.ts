@@ -9,6 +9,7 @@ new Phaser.Game({
   height: 480,
   backgroundColor: '#14101c',
   pixelArt: true,
+  disableContextMenu: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [BootScene, GameScene],
 });

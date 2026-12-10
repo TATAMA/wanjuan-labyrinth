@@ -1,4 +1,4 @@
-export type EnemyBehavior = 'chase' | 'ranged';
+export type EnemyBehavior = 'chase' | 'ranged' | 'spitter' | 'charger' | 'bomber' | 'turret' | 'guardian';
 
 export interface EnemyType {
   label: string;
@@ -14,11 +14,29 @@ export interface EnemyType {
   boltSpeed?: number;
   boltDamage?: number;
   boltRadius?: number;
+  armor?: boolean;
+  // spitter
+  fan?: number; fanDeg?: number;
+  // charger / guardian charge
+  dashSpeed?: number; dashMaxPx?: number; recoverMs?: number; triggerRangePx?: number; chargeRecoverMs?: number;
+  // bomber
+  fuseMs?: number; blastRadiusPx?: number; blastDamage?: number;
+  // guardian / boss
+  pauseMs?: number; slamRadiusPx?: number; slamWindupMs?: number; slamDamage?: number;
+  ringCount?: number; ringWindupMs?: number; ringBoltSpeed?: number;
+  phase2Hp?: number; phase2RingExtra?: number; phase2PauseMult?: number;
 }
 
 export interface SwingStats {
   damage: number; rangePx: number; arcDeg: number; cooldownMs: number; activeMs: number; swingMs: number;
   hitStopMs: number; knockbackSpeed: number; enemyStunMs: number;
+}
+
+export interface SecondaryDef {
+  name: string; cooldownMs: number; damage: number; knockbackSpeed: number; enemyStunMs: number; hitStopMs: number;
+  dashPx?: number; durationMs?: number; widthPx?: number;                                             // quill thrust
+  chargeMs?: number; minPower?: number; radiusPx?: number; minRadiusPx?: number; moveMult?: number; shake?: number; // tome slam
+  pellets?: number; spreadDeg?: number; rangePx?: number; boltSpeed?: number;                          // pen spread
 }
 
 export interface WeaponDef extends SwingStats {
@@ -29,6 +47,7 @@ export interface WeaponDef extends SwingStats {
   combo?: { hits: number; windowMs: number; finisher: SwingStats };
   boltSpeed?: number;
   boltRadius?: number;
+  secondary: SecondaryDef;
 }
 
 export type WeaponId = 'quill' | 'tome' | 'pen';
@@ -42,7 +61,15 @@ export interface Tuning {
   enemy: { size: number; chase: boolean; speed: number; contactDamage: number; knockbackSpeed: number; backoffMs: number; separationPx: number };
   attack: { damage: number; reachPx: number; radiusPx: number; activeMs: number; cooldownMs: number; knockbackSpeed: number; enemyStunMs: number; rangePx: number; arcDeg: number; swingMs: number; hitStopMs: number; holdRepeat: boolean };
   enemyTypes: Record<string, EnemyType>;
-  dungeon: { enemySpawnDelayMs: number; pathRepathMs: number };
+  dungeon: {
+    enemySpawnDelayMs: number; pathRepathMs: number;
+    spawnTable: Record<'c' | 'r' | 'h' | 'extra', Array<{ type: string; from: number; weight: number }>>;
+  };
+  run: { floors: number; healOnFloorClear: number; treasureTonicChance: number; tonicHeal: number; tonicGold: number };
+  scaling: {
+    hpPerFloor: number; damagePerFloor: number; speedPerFloor: number; cooldownPerFloor: number; minCooldownMult: number;
+    extraEnemiesPerFloor: number; maxEnemies: number; minExtraDistancePx: number;
+  };
   weapons: { startWeapon: WeaponId; quill: WeaponDef; tome: WeaponDef; pen: WeaponDef };
   cards: {
     combatDropChance: number; offerWeights: Record<'common' | 'rare' | 'legendary', number>; guardianWeights: Record<'common' | 'rare' | 'legendary', number>;

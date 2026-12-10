@@ -1,0 +1,72 @@
+// Headless balance sim for 萬卷迷城: an auto-fighting bot (220ms reaction dodges, no secondary attacks, no card choices) clears rooms
+// in god mode so we can measure time-to-clear and damage taken per floor. Numbers are a *sanity check*, not a difficulty promise:
+// the bot dodges worse than a good player but never uses the secondary attack.
+//   node scripts/balance-sim.mjs [--seeds=6] [--cards=2]   (cards = page cards owned per floor already cleared)
+import { chromium } from 'playwright';
+import { preview } from 'vite';
+import { writeFileSync, mkdirSync } from 'node:fs';
+
+const arg = (k, d) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? Number(a.split('=')[1]) : d; };
+const SEEDS = arg('seeds', 6), CPF = arg('cards', 2);
+const server = await preview({ preview: { port: 4197, open: false } });
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
+const page = await (await browser.newContext({ viewport: { width: 1000, height: 600 } })).newPage();
+const base = server.resolvedUrls.local[0];
+const POOL = ['sharp_edge', 'speed_read', 'hard_spine', 'light_paper', 'ink_soak', 'paper_cut', 'thorn_bookmark', 'ember_footnote', 'double_binding', 'dust_jacket', 'piercing_mark', 'pressed_flower', 'chain_cite'];
+const rows = [];
+for (const weapon of ['quill', 'tome', 'pen']) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    await page.goto(`${base}?seed=${seed}&weapon=${weapon}`);
+    await page.waitForFunction(() => window.__GAME_STATE__?.ready === true);
+    await page.evaluate(() => { window.__OWN__ = 0; });
+    for (let floor = 1; floor <= 5; floor++) {
+      const res = await page.evaluate(async ([floor, seed, cpf, pool]) => {
+        const g = window.__GAME_TEST__;
+        g.setFloor(floor);
+        let x = (seed * 2654435761 + floor * 977) >>> 0;
+        const rnd = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 2 ** 32; };
+        const want = Math.round((floor - 1) * cpf);
+        while (window.__OWN__ < want) { g.giveCard(pool[Math.floor(rnd() * pool.length)]); window.__OWN__++; }
+        await new Promise((r) => setTimeout(r, 60));
+        g.god(true); g.bot(true);
+        const out = [];
+        const all = window.__GAME_STATE__.dungeon.rooms;
+        const rooms = [...all.filter((r) => r.type === 'combat').slice(0, 4), ...all.filter((r) => r.type === 'exit')];
+        for (const r of rooms) {
+          g.gotoRoom(r.id);
+          await new Promise((rr) => setTimeout(rr, 50));
+          const before = window.__GAME_STATE__;
+          const n = before.enemies.length, hp = before.enemies.reduce((a, e) => a + e.maxHp, 0), dmg0 = before.run.damageTaken;
+          const types = before.enemies.map((e) => e.type);
+          const sim = g.simulate(120000, 'cleared');
+          const after = window.__GAME_STATE__;
+          out.push({ type: r.type, n, hp, types, sec: sim.elapsedMs / 1000, cleared: sim.cleared, left: after.enemies.map((e) => `${e.type}@${Math.round(e.x)},${Math.round(e.y)}/${e.hp}`), pl: [Math.round(after.player.x), Math.round(after.player.y)], dmg: after.run.damageTaken - dmg0 });
+        }
+        g.bot(false);
+        return out;
+      }, [floor, seed, CPF, POOL]);
+      for (const r of res) rows.push({ weapon, seed, floor, ...r });
+      await page.keyboard.press('Digit1');
+    }
+  }
+}
+await browser.close(); await server.close();
+const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const fmt = (n, d = 1) => n.toFixed(d);
+const lines = [];
+const table = (title, filt) => {
+  lines.push(`\n### ${title}\n`, '| floor | rooms | enemies/room | enemy HP/room | time-to-clear (s) | damage taken/room | rooms with dmg | not cleared in 120s |', '|---|---|---|---|---|---|---|---|');
+  for (let f = 1; f <= 5; f++) {
+    const r = rows.filter((x) => x.floor === f && filt(x));
+    if (!r.length) continue;
+    lines.push(`| ${f} | ${r.length} | ${fmt(avg(r.map((x) => x.n)))} | ${fmt(avg(r.map((x) => x.hp)))} | ${fmt(avg(r.map((x) => x.sec)))} | ${fmt(avg(r.map((x) => x.dmg)), 2)} | ${fmt((100 * r.filter((x) => x.dmg > 0).length) / r.length, 0)}% | ${r.filter((x) => !x.cleared).length} |`);
+  }
+};
+table('Combat rooms (all weapons)', (x) => x.type === 'combat');
+for (const w of ['quill', 'tome', 'pen']) table(`Combat rooms — ${w}`, (x) => x.type === 'combat' && x.weapon === w);
+table('Guardian / 館長 rooms (all weapons)', (x) => x.type === 'exit');
+const md = lines.join('\n');
+console.log(md);
+mkdirSync('playtest-output', { recursive: true });
+writeFileSync('playtest-output/balance-sim.md', `cards per floor cleared: ${CPF}, seeds: ${SEEDS}\n${md}\n`);
+writeFileSync('playtest-output/balance-sim.json', JSON.stringify(rows));

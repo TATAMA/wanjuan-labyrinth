@@ -283,6 +283,7 @@ try {
   const tr0 = s.dungeon.rooms.find((r) => r.type === 'treasure');
   async function treasureOffer(seed) {
     await load(`seed=${seed}`);
+    await H((g) => g.forceTonic(false)); // M2.5: ~20% of treasure rooms hold a tonic instead of a card; force the card here
     const st = await S();
     const t = st.dungeon.rooms.find((r) => r.type === 'treasure');
     await H((g, id) => g.gotoRoom(id), t.id);
@@ -345,8 +346,11 @@ try {
   check('TAB opens the run-cards panel (paused) and TAB closes it', tab.cards.tabOpen && tab.paused && !tab2.cards.tabOpen && !tab2.paused);
 
   // combat room page drop (seeded) + pickup
-  let dropOk = false, dropDetail = 'no combat drop on this floor';
-  for (const r of s.dungeon.rooms.filter((q) => q.type === 'combat')) {
+  let dropOk = false, dropDetail = 'no combat drop in seeds 1..60';
+  for (let sd = 1; sd <= 60 && !dropOk && dropDetail.startsWith('no'); sd++) {
+   await load(`seed=${sd}`);
+   s = await S();
+   for (const r of s.dungeon.rooms.filter((q) => q.type === 'combat')) {
     await H((g, id) => g.gotoRoom(id), r.id);
     await sleep(40);
     await H((g) => g.killAllEnemies());
@@ -360,9 +364,10 @@ try {
       const st2 = await S();
       const n1 = st2.cards.owned.reduce((a, c) => a + c.count, 0);
       dropOk = n1 === n0 + 1 && st2.cards.owned.some((c) => c.id === d.cardId) && st2.cards.drops.length === 0;
-      dropDetail = `room ${r.id} dropped ${d.cardId}`;
+      dropDetail = `seed ${sd} room ${r.id} dropped ${d.cardId}`;
       break;
     }
+   }
   }
   check('cleared combat room can drop a page card; walking over it takes it', dropOk, dropDetail);
 

@@ -38,7 +38,18 @@ interface Enemy {
   // statuses from page cards
   burnLeft: number; burnTick: number; burnDps: number;
   soakLeft: number;
+  // enemy AI state machine (spitter / charger / bomber / turret / guardian)
+  st: 'move' | 'wind' | 'act' | 'rec'; stT: number;
+  dx: number; dy: number;      // locked attack direction
+  tx: number; ty: number;      // locked target point (slam)
+  pat: number; combo: number; phase2: boolean;
+  maxHp: number; dmg: number; spd: number; cdm: number;
+  tele: Tele | null;
 }
+
+/** Attack telegraph shown before a dangerous move: red lines (dash / shots) or a red circle (blast / slam). k = 0..1 progress. */
+interface Tele { kind: 'lines' | 'circle'; x: number; y: number; angles: number[]; len: number; w: number; r: number; k: number; total: number }
+interface Ring { x: number; y: number; r0: number; r1: number; born: number; ms: number; color: number }
 
 interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; obj: Phaser.GameObjects.Arc }
 /** Player ink bolt (墨水筆). Hits the first enemy it touches; pierce lets it continue. */
@@ -47,6 +58,7 @@ interface Trap { x: number; y: number; r: number; left: number; tick: number; to
 interface CardDrop { roomId: number; x: number; y: number; cardId: string }
 interface GroundWeapon { roomId: number; x: number; y: number; weapon: WeaponId; armed: boolean }
 type WeaponSlot = WeaponId | 'practice';
+type SecKind = 'thrust' | 'slam' | 'spread';
 type ChoiceSource = 'treasure' | 'guardian' | 'test';
 const PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
   { weapon: 'quill', c: 14, r: 11 }, { weapon: 'tome', c: 16, r: 11 }, { weapon: 'pen', c: 18, r: 11 },
@@ -66,7 +78,7 @@ export interface GameState {
   dodgeDir: { x: number; y: number };
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
-  enemies: Array<{ id: number; type: string; x: number; y: number; hp: number; active: boolean }>;
+  enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number } | null; phase2: boolean }>;
   bolts: number;
   room: { width: number; height: number; tile: number };
   dungeon: {
@@ -75,7 +87,9 @@ export interface GameState {
     roomCount: number; rooms: Array<{ id: number; gx: number; gy: number; type: RoomType; templateId: string; doors: Record<Dir, number> }>;
     transitions: number;
   };
-  ui: { heartsFilled: number; deathOverlayVisible: boolean; minimapRooms: number; startHintVisible: boolean; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
+  run: { floors: number; floor: number; won: boolean; timeMs: number; kills: number; damageTaken: number; hitsTaken: number };
+  secondary: { name: string; kind: SecKind; state: 'none' | 'charge' | 'thrust'; cooldownLeftMs: number; chargeFrac: number; uses: number };
+  ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
   paused: boolean;
   weapon: { id: WeaponSlot; name: string; kind: 'melee' | 'ranged'; comboStep: number; swing: SwingStats; playerBolts: Array<{ x: number; y: number; dist: number }> };
   cards: {
@@ -116,6 +130,12 @@ declare global {
       resetCards(): void;
       allCards(): Array<{ id: string; name: string; rarity: string; desc: string; tags: string[] }>;
       rollOffer(seed: number, floor: number, roomId: number, source: string): string[];
+      setFloor(n: number): void;
+      god(on: boolean): void;
+      bot(on: boolean): void;
+      simulate(maxMs: number, until?: 'cleared' | 'dead' | 'won'): { elapsedMs: number; cleared: boolean };
+      spawnTyped(type: string, x: number, y: number): void;
+      forceTonic(v: boolean | null): void;
     };
   }
 }
@@ -191,6 +211,30 @@ export class GameScene extends Phaser.Scene {
   private drops: CardDrop[] = [];
   private groundWeapons: GroundWeapon[] = [];
   private lastKill = { x: 400, y: 240 };
+  // run structure (M2.5)
+  private runFloors = 5;
+  private won = false;
+  private runMs = 0;
+  private damageTaken = 0;
+  private hitsTaken = 0;
+  private godMode = false;
+  private botOn = false;
+  private botDir = { x: 0, y: 0 };
+  private botReact = 0;
+  private tonicForce: boolean | null = null;
+  private victoryUi!: Phaser.GameObjects.Container;
+  private victoryText!: Phaser.GameObjects.Text;
+  private secHud!: Phaser.GameObjects.Text;
+  // secondary attack (right click / K)
+  private rightDown = false;
+  private keyK = false;
+  private secBuffer = 0;
+  private secCd = 0;
+  private secUses = 0;
+  private sec = { state: 'none' as 'none' | 'charge' | 'thrust', t: 0, dx: 1, dy: 0, sx: 0, sy: 0, power: 1, hit: new Set<number>() };
+  private rings: Ring[] = [];
+  private quiet = false;
+  private fanFx: { a: number; spread: number; len: number; born: number } | null = null;
   private fxGfx!: Phaser.GameObjects.Graphics;
   private pickupGfx!: Phaser.GameObjects.Graphics;
   private cardIcons: Phaser.GameObjects.GameObject[] = [];
@@ -263,6 +307,9 @@ export class GameScene extends Phaser.Scene {
     const wq = qs.get('weapon');
     if (wq && (WEAPON_IDS as string[]).includes(wq)) this.urlWeapon = wq as WeaponId;
     this.codex = loadCodex();
+    this.runFloors = this.tuning.run.floors;
+    const fl = Number(qs.get('floors'));
+    if (Number.isInteger(fl) && fl >= 1 && fl <= 20) this.runFloors = fl;
 
     this.roomGfx = this.add.graphics().setDepth(0);
     this.propGfx = this.add.graphics().setDepth(1);
@@ -284,10 +331,17 @@ export class GameScene extends Phaser.Scene {
     const ovSub = this.add.text(400, 250, 'YOU DIED', { fontFamily: 'monospace', fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
     const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: 'monospace', fontSize: '16px', color: '#cfc3a0' }).setOrigin(0.5);
     this.deathOverlay = this.add.container(0, 0, [ovBg, ovTitle, ovSub, ovHint]).setDepth(45).setVisible(false);
+    const vBg = this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.82);
+    const vTitle = this.add.text(400, 130, '通關！', { fontFamily: FONT, fontSize: '52px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
+    const vSub = this.add.text(400, 188, '館長倒下了，你帶著書頁走出了萬卷迷城', { fontFamily: FONT, fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
+    this.victoryText = this.add.text(400, 270, '', { fontFamily: FONT, fontSize: '17px', color: '#cfc3a0', align: 'center', lineSpacing: 6 }).setOrigin(0.5);
+    const vHint = this.add.text(400, 380, 'Enter / Space：再來一局（圖鑑會保留）', { fontFamily: FONT, fontSize: '17px', color: '#7fffd4' }).setOrigin(0.5);
+    this.victoryUi = this.add.container(0, 0, [vBg, vTitle, vSub, this.victoryText, vHint]).setDepth(46).setVisible(false);
+    this.secHud = this.add.text(792, 474, '', { fontFamily: FONT, fontSize: '13px', color: '#e8d9a8', backgroundColor: '#14101ccc' }).setOrigin(1, 1).setPadding(4, 1, 4, 1).setDepth(20);
 
     const hintBg = this.add.rectangle(0, 0, 500, 164, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
     const hintTitle = this.add.text(0, -64, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n踩上右下的台座換武器    TAB 本局卡片    C 圖鑑\nF3   除錯面板', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    C 圖鑑    F3 除錯面板', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 62, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
@@ -307,7 +361,7 @@ export class GameScene extends Phaser.Scene {
     const buf = () => Math.max(this.tuning.dodge.inputBufferMs, 1);
     kb.on('keydown-SPACE', (e: KeyboardEvent) => {
       if (e.repeat || this.isPaused()) return;
-      if (this.dead) { this.restart(); return; }
+      if (this.dead || this.won) { this.restart(); return; }
       this.dodgeBuffer = buf();
     });
     kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.dead && !this.isPaused()) this.dodgeBuffer = buf(); });
@@ -319,6 +373,8 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-TAB', (e: KeyboardEvent) => { e.preventDefault(); if (!e.repeat) this.togglePanel('tab'); });
     kb.on('keydown-C', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('codex'); });
     kb.on('keydown-ESC', () => { if (this.tabOpen || this.codexOpen) this.togglePanel(null); });
+    kb.on('keydown-K', (e: KeyboardEvent) => { if (!e.repeat && !this.dead && !this.isPaused()) { this.keyK = true; this.secBuffer = buf(); } });
+    kb.on('keyup-K', () => { this.keyK = false; });
     kb.on('keydown-J', queueAttack);
     kb.on('keydown-Z', queueAttack);
     // mouse: moving = aim (full 360°); left button = attack; holding it repeats at the cooldown (tuning.attack.holdRepeat)
@@ -338,13 +394,14 @@ export class GameScene extends Phaser.Scene {
         }
         return;
       }
+      if (p.button === 2) { if (!this.dead) { this.rightDown = true; this.secBuffer = buf(); } return; }
       if (p.button !== 0) return;
       this.mouseDown = true;
       if (!this.dead) this.attackBuffer = buf();
     });
-    this.input.on('pointerup', (p: Phaser.Input.Pointer) => { if (p.button === 0) this.mouseDown = false; });
-    this.input.on('pointerupoutside', () => { this.mouseDown = false; });
-    this.input.on('gameout', () => { this.mouseDown = false; });
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => { if (p.button === 0) this.mouseDown = false; if (p.button === 2) this.rightDown = false; });
+    this.input.on('pointerupoutside', () => { this.mouseDown = false; this.rightDown = false; });
+    this.input.on('gameout', () => { this.mouseDown = false; this.rightDown = false; });
     const canvas = this.game.canvas;
     canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); this.contextMenuPrevented++; }, true);
     canvas.style.touchAction = 'none';
@@ -354,7 +411,7 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-F3', toggleDebug);
     kb.on('keydown-BACKTICK', toggleDebug);
     kb.on('keydown-R', (e: KeyboardEvent) => { if (!e.repeat) this.reloadTuning(); });
-    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (!e.repeat && this.dead) this.restart(); });
+    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (!e.repeat && (this.dead || this.won)) this.restart(); });
     kb.addCapture('ENTER');
 
     window.__GAME_TEST__ = {
@@ -370,6 +427,12 @@ export class GameScene extends Phaser.Scene {
       spawnEnemy: (type: string, x: number, y: number) => this.spawnEnemy(type, x, y, 0),
       clearEnemies: () => this.clearEnemies(),
       setHp: (hp) => { this.hp = Math.max(1, Math.min(this.maxHp(), hp)); },
+      setFloor: (n) => { if (this.mode === 'dungeon') { this.closeChoiceUi(); this.resetPlayerTimers(); this.startFloor(Math.max(1, n)); } },
+      god: (on) => { this.godMode = on; },
+      bot: (on) => { this.botOn = on; if (!on) { this.botDir = { x: 0, y: 0 }; this.mouseDown = false; } },
+      simulate: (maxMs, until = 'cleared') => this.simulate(maxMs, until),
+      spawnTyped: (type, x, y) => this.spawnEnemy(type, x, y, 0),
+      forceTonic: (v) => { this.tonicForce = v; },
       giveCard: (id) => this.giveCard(id, false),
       setWeapon: (id) => { if ((WEAPON_IDS as string[]).includes(id) || id === 'practice') this.setWeapon(id as WeaponSlot, false); },
       openChoice: (offers) => this.openChoice('test', offers ?? rollOffer(this.seed, this.floor, this.roomId, 'test', this.tuning.cards.offerWeights)),
@@ -393,6 +456,9 @@ export class GameScene extends Phaser.Scene {
     const t = this.tuning;
     this.closeChoiceUi();
     this.togglePanel(null);
+    this.won = false; this.runMs = 0; this.damageTaken = 0; this.hitsTaken = 0;
+    this.secCd = 0; this.secBuffer = 0; this.secUses = 0; this.sec.state = 'none'; this.rightDown = false; this.keyK = false;
+    this.rings = []; this.fanFx = null;
     this.owned.clear();
     this.stats = computeStats(this.owned);
     this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
@@ -411,6 +477,7 @@ export class GameScene extends Phaser.Scene {
       this.setupFeelRoom();
     } else {
       this.leftStartOnce = false;
+      this.floor = 1;
     this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
       this.pages = 0;
       this.startFloor(1);
@@ -420,6 +487,7 @@ export class GameScene extends Phaser.Scene {
   private resetPlayerTimers(): void {
     this.dodgeT = -1; this.cooldownLeft = 0; this.hitInvulnLeft = 0; this.stunLeft = 0; this.dodgeBuffer = 0;
     this.attackBuffer = 0; this.attackActive = 0; this.attackCd = 0; this.attackHit.clear();
+    this.sec.state = 'none'; this.secBuffer = 0;
     this.dodgeCharges = this.stats.dodgeCharges; this.comboStep = -1; this.sinceSwing = 1e9; this.hitStopLeft = 0;
   }
 
@@ -483,9 +551,7 @@ export class GameScene extends Phaser.Scene {
       this.px = 12.5 * TILE; this.py = 7.5 * TILE;
     }
     if (!this.cleared.has(id)) {
-      const spawns = markers(this.template).filter((m) => 'crh'.includes(m.ch));
-      for (const m of spawns) this.spawnEnemy(this.markerType(m.ch), (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, this.tuning.dungeon.enemySpawnDelayMs);
-      if (spawns.length === 0) this.cleared.add(id);
+      if (this.spawnRoomEnemies(id) === 0) this.cleared.add(id);
     }
     this.doorsLocked = this.enemies.length > 0;
     this.flowTile = { c: -1, r: -1 };
@@ -496,6 +562,54 @@ export class GameScene extends Phaser.Scene {
 
   private markerType(ch: string): string {
     return ch === 'r' ? 'scribe' : ch === 'h' ? 'tome' : 'inkblot';
+  }
+
+  /** Per-floor multipliers (all in tuning.scaling). Windups are never scaled, so telegraphs stay equally readable. */
+  private floorMult(): { hp: number; dmg: number; spd: number; cd: number } {
+    const s = this.tuning.scaling, f = Math.max(0, this.floor - 1);
+    return { hp: 1 + s.hpPerFloor * f, dmg: 1 + s.damagePerFloor * f, spd: 1 + s.speedPerFloor * f, cd: Math.max(s.minCooldownMult, 1 - s.cooldownPerFloor * f) };
+  }
+
+  private dmgOf(base: number): number {
+    return base <= 0 ? 0 : Math.max(1, Math.min(base + 1, Math.round(base * this.floorMult().dmg)));
+  }
+
+  private pickSpawn(ch: 'c' | 'r' | 'h' | 'extra', rng: () => number): string {
+    const rows = this.tuning.dungeon.spawnTable[ch].filter((r) => r.from <= this.floor);
+    const total = rows.reduce((a, r) => a + r.weight, 0);
+    let x = rng() * total;
+    for (const r of rows) { x -= r.weight; if (x < 0) return r.type; }
+    return rows[rows.length - 1].type;
+  }
+
+  /** Spawn a room's enemies from its markers (type picked by floor + seed), plus floor-scaled extras in combat rooms. Returns the count. */
+  private spawnRoomEnemies(id: number): number {
+    const node = this.layout.rooms[id];
+    const delay = this.tuning.dungeon.enemySpawnDelayMs;
+    const rng = rewardRng(this.seed, this.floor, id, 'spawns');
+    const isBoss = node.type === 'exit' && this.floor >= this.runFloors;
+    let n = 0;
+    for (const m of markers(this.template).filter((k) => 'crh'.includes(k.ch))) {
+      const type = m.ch === 'h' && node.type === 'exit' ? (isBoss ? 'boss' : 'guardian') : this.pickSpawn(m.ch as 'c' | 'r' | 'h', rng);
+      if (isBoss && m.ch !== 'h') continue; // the final guardian fights alone
+      this.spawnEnemy(type, (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, delay);
+      n++;
+    }
+    if (node.type === 'combat') {
+      const sc = this.tuning.scaling;
+      let extra = Math.floor(sc.extraEnemiesPerFloor * (this.floor - 1) + rng());
+      extra = Math.min(extra, Math.max(0, sc.maxEnemies - n));
+      for (let tries = 0; extra > 0 && tries < 60; tries++) {
+        const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
+        if (this.grid[r][c] !== FLOOR) continue;
+        const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
+        if (Math.hypot(x - this.px, y - this.py) < sc.minExtraDistancePx) continue;
+        if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
+        this.spawnEnemy(this.pickSpawn('extra', rng), x, y, delay);
+        extra--; n++;
+      }
+    }
+    return n;
   }
 
   private buildGrid(t: Template, doors: Record<Dir, number>): number[][] {
@@ -515,10 +629,15 @@ export class GameScene extends Phaser.Scene {
     const def = this.tuning.enemyTypes[type] ?? this.tuning.enemyTypes.inkblot;
     const color = Phaser.Display.Color.HexStringToColor(def.color).color;
     const rect = this.add.rectangle(x, y, def.size, def.size, color).setStrokeStyle(2, 0x2a0d0a).setDepth(5);
+    const m = this.floorMult();
+    const hp = Math.max(1, Math.round(def.hp * m.hp));
+    rect.setStrokeStyle(def.behavior === 'guardian' ? 4 : 2, def.behavior === 'guardian' ? 0xf4d35e : 0x2a0d0a);
     this.enemies.push({
-      id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp: def.hp,
+      id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp,
       backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, rect,
       burnLeft: 0, burnTick: 0, burnDps: 0, soakLeft: 0,
+      st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
+      maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null,
     });
   }
 
@@ -538,9 +657,11 @@ export class GameScene extends Phaser.Scene {
     const sw = this.curSwing;
     e.hp -= dmg;
     e.flashLeft = 90;
-    const st = stun ?? sw.enemyStunMs;
-    if (st > 0) { e.stunLeft = Math.max(e.stunLeft, st); e.windupLeft = 0; }
-    const k = kb ?? sw.knockbackSpeed;
+    let st = stun ?? sw.enemyStunMs;
+    let k = kb ?? sw.knockbackSpeed;
+    if (e.def.armor) { st = 0; k *= 0.2; }          // guardians don't flinch
+    if (e.def.behavior === 'turret') k = 0;
+    if (st > 0) { e.stunLeft = Math.max(e.stunLeft, st); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null; } // a hit interrupts a wind-up
     if (k > 0) { e.vx = nx * k; e.vy = ny * k; }
     if (e.hp <= 1e-6) {
       e.rect.destroy();
@@ -614,7 +735,22 @@ export class GameScene extends Phaser.Scene {
     this.showBanner(type === 'exit' ? '樓梯打開了' : '房間已清除');
     this.drawRoom();
     this.drawMinimap();
-    if (type === 'exit') this.openChoice('guardian', rollOffer(this.seed, this.floor, this.roomId, 'guardian', this.tuning.cards.guardianWeights));
+    if (type === 'exit') {
+      if (this.floor >= this.runFloors) { this.victory(); return; }
+      const heal = this.tuning.run.healOnFloorClear;
+      if (heal > 0 && this.hp < this.maxHp()) { this.hp = Math.min(this.maxHp(), this.hp + heal); this.floatText(this.px, this.py - 24, `+${heal} 生命`, '#7fff8a'); }
+      this.openChoice('guardian', rollOffer(this.seed, this.floor, this.roomId, 'guardian', this.tuning.cards.guardianWeights));
+    }
+  }
+
+  private victory(): void {
+    this.won = true;
+    this.mouseDown = false; this.rightDown = false; this.attackBuffer = 0; this.sec.state = 'none';
+    this.bolts.forEach((b) => b.obj.destroy()); this.bolts = [];
+    const sec = Math.floor(this.runMs / 1000);
+    const cards = [...this.owned.values()].reduce((a, n) => a + n, 0);
+    this.victoryText.setText(`通關 ${this.runFloors} 層    用時 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒\n擊倒 ${this.kills} 個敵人    書頁 ${this.pages}    墨錠 ${this.gold}\n書頁卡 ${cards} 張    武器：${this.weaponName(this.weaponId)}    受傷 ${this.hitsTaken} 次`);
+    this.showBanner('通關！');
   }
 
   // ------------------------------------------------------------------ collision helpers
@@ -697,6 +833,7 @@ export class GameScene extends Phaser.Scene {
   // ------------------------------------------------------------------ player state helpers
 
   private inputDir(): { x: number; y: number } {
+    if (this.botOn) return { ...this.botDir };
     const k = this.keys;
     let x = 0, y = 0;
     if (k.a.isDown || k.left.isDown) x -= 1;
@@ -737,6 +874,8 @@ export class GameScene extends Phaser.Scene {
       return true;
     }
     this.hp = Math.max(0, this.hp - dmg);
+    this.damageTaken += dmg; this.hitsTaken++;
+    if (this.godMode) this.hp = this.maxHp();
     this.hitInvulnLeft = t.hit.invulnMs;
     this.stunLeft = t.hit.stunMs;
     if (this.dodgeT >= 0) { this.dodgeT = -1; if (this.cooldownLeft <= 0) this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
@@ -745,12 +884,15 @@ export class GameScene extends Phaser.Scene {
     const n = d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
     this.vx = n.x * t.hit.knockbackSpeed; this.vy = n.y * t.hit.knockbackSpeed;
     if (enemy) {
-      enemy.vx = -n.x * t.enemy.knockbackSpeed; enemy.vy = -n.y * t.enemy.knockbackSpeed;
-      enemy.backoffLeft = t.enemy.backoffMs;
+      if (!enemy.def.armor && enemy.def.behavior !== 'turret') {
+        enemy.vx = -n.x * t.enemy.knockbackSpeed; enemy.vy = -n.y * t.enemy.knockbackSpeed;
+        enemy.backoffLeft = t.enemy.backoffMs;
+      }
+      if (enemy.st === 'act') this.setSt(enemy, 'rec');   // a dash that connected ends in recovery
     }
     this.state = 'hurt';
     if (this.hp <= 0) this.die(enemy);
-    else if (enemy) this.separateEnemy(enemy);
+    else if (enemy && !enemy.def.armor) this.separateEnemy(enemy);
     return true;
   }
 
@@ -777,6 +919,12 @@ export class GameScene extends Phaser.Scene {
     const t = this.tuning;
     this.frameCount++;
 
+    // victory screen: the world freezes
+    if (this.won) {
+      this.renderUi(); this.render(); this.publish(false);
+      return;
+    }
+
     // card choice / TAB / codex panels pause the whole simulation
     if (this.isPaused()) {
       this.renderUi();
@@ -793,6 +941,8 @@ export class GameScene extends Phaser.Scene {
     this.hitInvulnLeft = Math.max(0, this.hitInvulnLeft - dtMs);
     this.stunLeft = Math.max(0, this.stunLeft - dtMs);
     this.attackCd = Math.max(0, this.attackCd - dtMs);
+    this.secCd = Math.max(0, this.secCd - dtMs);
+    this.secBuffer = Math.max(0, this.secBuffer - dtMs);
     this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
 
     // hit-stop: briefly freeze the simulation after a melee hit so it feels punchy
@@ -805,6 +955,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.simSteps++;
+    if (!this.dead) this.runMs += dtMs;
 
     if (this.dead) {
       this.state = 'dead';
@@ -815,6 +966,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    if (this.botOn) this.botControl(dtMs);
     const dir = this.inputDir();
     if (dir.x !== 0 || dir.y !== 0) this.facing = dir;
 
@@ -828,6 +980,7 @@ export class GameScene extends Phaser.Scene {
       this.state = 'dodge';
       this.dodgeBuffer = 0;
       this.attackActive = 0;
+      this.sec.state = 'none'; // dodging cancels a charge / thrust
       const s = this.stats;
       if (s.trapDmg > 0) this.traps.push({ x: this.px, y: this.py, r: s.trapRadius, left: s.trapMs, total: s.trapMs, tick: 0 }); // 墨水陷阱
       if (s.critAfterDodge) this.critReady = true; // 時停書籤
@@ -837,7 +990,8 @@ export class GameScene extends Phaser.Scene {
     // ---- attack start: left mouse (auto-repeat while held) or J / Z, aimed at the cursor
     this.sinceSwing += dtMs;
     const heldRepeat = this.mouseDown && t.attack.holdRepeat;
-    if ((this.attackBuffer > 0 || heldRepeat) && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0) this.startAttack();
+    this.updateSecondary(dtMs);
+    if ((this.attackBuffer > 0 || heldRepeat) && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0 && this.sec.state === 'none') this.startAttack();
     this.attackBuffer = Math.max(0, this.attackBuffer - dtMs);
     this.attackSwing = Math.max(0, this.attackSwing - dtMs);
 
@@ -854,13 +1008,24 @@ export class GameScene extends Phaser.Scene {
         this.vx *= 0.2; this.vy *= 0.2;
         this.state = 'idle';
       }
+    } else if (this.sec.state === 'thrust') {
+      // 突刺: a fast straight lunge, hitting everything on the line
+      const sd = this.secDef();
+      const speed = (sd.dashPx ?? 96) / ((sd.durationMs ?? 150) / 1000);
+      const step = Math.min(dtMs, (sd.durationMs ?? 150) - this.sec.t);
+      this.vx = this.sec.dx * speed; this.vy = this.sec.dy * speed;
+      this.movePlayer(this.vx * step / 1000, this.vy * step / 1000);
+      this.sec.t += dtMs;
+      this.thrustHits();
+      if (this.sec.t >= (sd.durationMs ?? 150)) { this.sec.state = 'none'; this.vx *= 0.2; this.vy *= 0.2; }
     } else if (this.stunLeft > 0) {
       this.state = 'hurt';
       this.applyFriction(t.player.friction * dt);
       this.movePlayer(this.vx * dt, this.vy * dt);
     } else {
       if (dir.x !== 0 || dir.y !== 0) {
-        const maxSp = t.player.maxSpeed * this.stats.moveMult;
+        const slow = this.sec.state === 'charge' ? (this.secDef().moveMult ?? 0.4) : 1;
+        const maxSp = t.player.maxSpeed * this.stats.moveMult * slow;
         this.vx += dir.x * t.player.accel * this.stats.moveMult * dt;
         this.vy += dir.y * t.player.accel * this.stats.moveMult * dt;
         const sp = Math.hypot(this.vx, this.vy);
@@ -910,8 +1075,8 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.enemies) {
       if (e.spawnLeft > 0) continue;
       const reach = (t.player.size + e.def.size) / 2;
-      if (Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
-        if (this.hurtPlayer(e.x, e.y, e.def.contactDamage, e)) {
+      if (e.dmg > 0 && Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
+        if (this.hurtPlayer(e.x, e.y, e.dmg, e)) {
           if (this.stats.thorns > 0 && !this.dead) {
             // 荊棘書籤 (x3 with 荊棘書衣 when the shield blocked it)
             const mult = this.lastHitBlocked && this.stats.synergies.includes('thorn_jacket') ? 3 : 1;
@@ -966,6 +1131,8 @@ export class GameScene extends Phaser.Scene {
       e.fireCd = Math.max(0, e.fireCd - dtMs);
 
       if (e.backoffLeft > 0 || e.stunLeft > 0) {
+        if (e.st !== 'move' && !e.def.armor) this.setSt(e, 'move');
+        e.tele = null;
         this.moveEnemy(e, e.vx * dt, e.vy * dt);
         const sp = Math.hypot(e.vx, e.vy);
         const dec = 900 * dt;
@@ -976,10 +1143,15 @@ export class GameScene extends Phaser.Scene {
 
       const dist = Math.hypot(this.px - e.x, this.py - e.y);
       const los = this.clearLine(e.x, e.y, this.px, this.py, e.def.size / 2);
-      if (e.def.behavior === 'ranged') {
+      if (e.def.behavior !== 'chase' && e.def.behavior !== 'ranged') {
+        this.updateAi(e, dtMs, dist, los);
+      } else if (e.def.behavior === 'ranged') {
         if (e.windupLeft > 0) {
           e.windupLeft -= dtMs;
-          if (e.windupLeft <= 0) { e.windupLeft = 0; this.fireBolt(e); }
+          const total = e.def.windupMs ?? 300;
+          const l = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+          e.tele = { kind: 'lines', x: e.x, y: e.y, angles: [Math.atan2(this.py - e.y, this.px - e.x)], len: Math.min(240, l), w: 2, r: 0, k: 1 - e.windupLeft / total, total };
+          if (e.windupLeft <= 0) { e.windupLeft = 0; e.tele = null; this.fireBolt(e); }
           continue;
         }
         const pref = e.def.preferredRangePx ?? 160;
@@ -990,6 +1162,7 @@ export class GameScene extends Phaser.Scene {
           this.stepToward(e, los, this.enemySpeed(e) * dt);
         }
         if (los && e.fireCd <= 0 && dist < pref + 140) e.windupLeft = e.def.windupMs ?? 300;
+
       } else {
         this.stepToward(e, los, this.enemySpeed(e) * dt);
       }
@@ -999,6 +1172,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < this.enemies.length; i++) {
       for (let j = i + 1; j < this.enemies.length; j++) {
         const a = this.enemies[i], b = this.enemies[j];
+        if (a.def.speed === 0 || b.def.speed === 0 || a.st === 'act' || b.st === 'act') continue;
         const min = (a.def.size + b.def.size) / 2;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d = Math.hypot(dx, dy);
@@ -1035,8 +1209,178 @@ export class GameScene extends Phaser.Scene {
     const sp = e.def.boltSpeed ?? 200;
     const r = e.def.boltRadius ?? 5;
     const obj = this.add.circle(e.x, e.y, r, 0x1a0f2e).setStrokeStyle(2, 0xb48cd8).setDepth(8);
-    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: e.def.boltDamage ?? 1, obj });
-    e.fireCd = e.def.fireCooldownMs ?? 1500;
+    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.dmgOf(e.def.boltDamage ?? 1), obj });
+    e.fireCd = (e.def.fireCooldownMs ?? 1500) * e.cdm;
+  }
+
+  private enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8): void {
+    const obj = this.add.circle(x, y, r, 0x1a0f2e).setStrokeStyle(2, stroke).setDepth(8);
+    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg, obj });
+  }
+
+  private setSt(e: Enemy, st: Enemy['st']): void {
+    e.st = st; e.stT = 0;
+    if (st === 'move' || st === 'rec') e.tele = null;
+  }
+
+  private teleLines(e: Enemy, angles: number[], len: number, w: number, total: number): void {
+    e.tele = { kind: 'lines', x: e.x, y: e.y, angles, len, w, r: 0, k: 0, total };
+  }
+
+  private teleCircle(e: Enemy, x: number, y: number, r: number, total: number): void {
+    e.tele = { kind: 'circle', x, y, angles: [], len: 0, w: 0, r, k: 0, total };
+  }
+
+  /** Straight dash used by chargers and the guardian. Returns true when the dash is over. */
+  private dashStep(e: Enemy, dt: number, maxPx: number): boolean {
+    const sp = (e.def.dashSpeed ?? 400) * dt;
+    const bx = e.x, by = e.y;
+    this.moveEnemy(e, e.dx * sp, e.dy * sp);
+    const moved = Math.hypot(e.x - bx, e.y - by);
+    e.vx = e.vy = 0;
+    e.combo += moved; // distance travelled while dashing
+    return moved < sp * 0.4 || e.combo >= maxPx;
+  }
+
+  /** New enemy behaviours. Every dangerous move: visible red telegraph (>= 600 ms), locked direction, then a recovery window. */
+  private updateAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
+    const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
+    e.stT += dtMs;
+    if (e.tele) e.tele.k = Math.min(1, e.stT / Math.max(1, e.tele.total));
+    const aimAt = () => { const l = Math.hypot(this.px - e.x, this.py - e.y) || 1; e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l; };
+    switch (d.behavior) {
+      case 'spitter': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 650)) {
+            const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = Phaser.Math.DegToRad(d.fanDeg ?? 24);
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8);
+            e.fireCd = (d.fireCooldownMs ?? 2300) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        const pref = d.preferredRangePx ?? 150;
+        if (los && dist < pref - 40) { const n = this.awayFromPlayer(e); this.moveEnemy(e, n.x * sp * dt, n.y * sp * dt); }
+        else if (!los || dist > pref + 40) this.stepToward(e, los, sp * dt);
+        if (los && e.fireCd <= 0 && dist < pref + 120) {
+          aimAt(); this.setSt(e, 'wind');
+          const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = Phaser.Math.DegToRad(d.fanDeg ?? 24);
+          this.teleLines(e, Array.from({ length: n }, (_, i) => a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0)), 280, 3, d.windupMs ?? 650);
+        }
+        return;
+      }
+      case 'turret': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) {
+            e.pat++;
+            const a0 = Math.atan2(e.dy, e.dx);
+            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070);
+            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070);
+            e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        if (los && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind');
+          const a0 = Math.atan2(e.dy, e.dx);
+          this.teleLines(e, (e.pat + 1) % 3 === 0 ? Array.from({ length: 8 }, (_, i) => a0 + (i * Math.PI) / 4) : [a0], (e.pat + 1) % 3 === 0 ? 120 : 420, 3, d.windupMs ?? 750);
+        }
+        return;
+      }
+      case 'charger': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) { this.setSt(e, 'act'); e.tele = null; e.combo = 0; }
+          return;
+        }
+        if (e.st === 'act') { if (this.dashStep(e, dt, d.dashMaxPx ?? 300)) { this.setSt(e, 'rec'); } return; }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 1000)) { e.fireCd = (d.fireCooldownMs ?? 1200) * e.cdm; this.setSt(e, 'move'); } return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 250) && dist > 60 && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 300, d.size, d.windupMs ?? 750);
+        }
+        return;
+      }
+      case 'bomber': {
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          if (e.stT >= (d.fuseMs ?? 800)) {
+            const r = d.blastRadiusPx ?? 58;
+            this.fxRing(e.x, e.y, 8, r, 260, 0xffa030);
+            this.fxBurst(e.x, e.y, r, 0xff7a1a);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.dmgOf(d.blastDamage ?? 1), null);
+            this.damageEnemy(e, 9999, 0, 0, 0, 0);
+          }
+          return;
+        }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 54)) { this.setSt(e, 'wind'); this.teleCircle(e, e.x, e.y, d.blastRadiusPx ?? 58, d.fuseMs ?? 800); }
+        return;
+      }
+      case 'guardian': { this.guardianAi(e, dtMs, dist, los); return; }
+      default: return;
+    }
+  }
+
+  private guardPatterns(e: Enemy): Array<'slam' | 'ring' | 'charge'> {
+    if (e.type === 'boss') return ['slam', 'ring', 'charge'];
+    if (this.floor <= 1) return ['slam'];
+    if (this.floor === 2) return ['slam', 'ring'];
+    return ['slam', 'ring', 'charge'];
+  }
+
+  private guardianAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
+    const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
+    if (!e.phase2 && d.phase2Hp && e.hp <= e.maxHp * d.phase2Hp) { e.phase2 = true; this.fxRing(e.x, e.y, 10, 120, 400, 0xff3a5a); this.showBanner('館長發怒了'); }
+    const mult = e.phase2 ? (d.phase2PauseMult ?? 0.6) : 1;
+    const startSlam = (windup: number) => {
+      // target is locked at the wind-up start: a visible circle you can simply walk out of
+      e.tx = this.px; e.ty = this.py;
+      this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.slamRadiusPx ?? 66, windup);
+    };
+    if (e.st === 'wind') {
+      const total = e.tele?.total ?? 800;
+      if (e.stT < total) return;
+      const pat = this.guardPatterns(e)[(e.pat - 1 + 30) % this.guardPatterns(e).length];
+      if (pat === 'slam') {
+        const r = d.slamRadiusPx ?? 66;
+        this.fxRing(e.tx, e.ty, 6, r, 260, 0xff5a3a);
+        this.fxBurst(e.tx, e.ty, r, 0xff3a2a);
+        this.cameras.main.shake(120, 0.006);
+        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.dmgOf(d.slamDamage ?? 1), null);
+        e.combo = 0;
+        if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(650, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
+        e.dy = 0; this.setSt(e, 'rec'); return;
+      }
+      if (pat === 'ring') {
+        const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0);
+        const off = (e.pat % 2) * (Math.PI / n);
+        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a);
+        this.fxRing(e.x, e.y, 10, 60, 240, 0xff7a9a);
+        this.setSt(e, 'rec'); return;
+      }
+      this.setSt(e, 'act'); e.combo = 0; return; // charge
+    }
+    if (e.st === 'act') { if (this.dashStep(e, dt, d.dashMaxPx ?? 280)) { this.setSt(e, 'rec'); e.ty = -1; } return; } // ty = -1: recovering from a charge (longer)
+    if (e.st === 'rec') {
+      if (e.stT >= (e.ty === -1 ? (d.chargeRecoverMs ?? 900) : (d.recoverMs ?? 600))) { e.ty = 0; this.setSt(e, 'move'); }
+      return;
+    }
+    // move: chase until the pause is over, then pick the next pattern (fixed order, so it can be learned)
+    this.stepToward(e, los, sp * dt);
+    if (e.stT >= (d.pauseMs ?? 1400) * e.cdm * mult && (los || dist < 200)) {
+      const pats = this.guardPatterns(e);
+      const pat = pats[e.pat % pats.length];
+      e.pat++;
+      const l = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+      e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l;
+      if (pat === 'slam') startSlam(d.slamWindupMs ?? 900);
+      else if (pat === 'ring') {
+        this.setSt(e, 'wind');
+        const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0), off = (e.pat % 2) * (Math.PI / n);
+        e.tele = { kind: 'lines', x: e.x, y: e.y, angles: Array.from({ length: n }, (_, i) => off + (i * 2 * Math.PI) / n), len: 110, w: 3, r: 0, k: 0, total: d.ringWindupMs ?? 750 };
+      } else { this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 280, d.size, d.windupMs ?? 800); }
+    }
   }
 
   private updateBolts(dt: number): void {
@@ -1071,6 +1415,16 @@ export class GameScene extends Phaser.Scene {
         this.showBanner('書頁 +1');
         this.drawRoom();
         this.drawMinimap();
+        const run = this.tuning.run;
+        const tonic = this.tonicForce ?? rewardRng(this.seed, this.floor, this.roomId, 'treasure-kind')() < run.treasureTonicChance;
+        if (tonic) {
+          // some treasure rooms hold a restorative instead of a card
+          this.hp = Math.min(this.maxHp(), this.hp + run.tonicHeal);
+          this.gold += run.tonicGold;
+          this.showBanner(`墨水補劑：生命 +${run.tonicHeal}，墨錠 +${run.tonicGold}`);
+          this.floatText(this.px, this.py - 24, `+${run.tonicHeal} 生命`, '#7fff8a');
+          return;
+        }
         this.openChoice('treasure', rollOffer(this.seed, this.floor, this.roomId, 'treasure', this.tuning.cards.offerWeights));
         return;
       }
@@ -1160,12 +1514,177 @@ export class GameScene extends Phaser.Scene {
     if (announce) this.showBanner(`裝備：${this.weaponName(id)}`);
   }
 
+  // ------------------------------------------------------------------ secondary attacks (right click / K)
+
+  private secKind(): SecKind {
+    return this.weaponId === 'tome' ? 'slam' : this.weaponId === 'pen' ? 'spread' : 'thrust';
+  }
+
+  private secDef() {
+    return this.tuning.weapons[this.weaponId === 'practice' ? 'quill' : this.weaponId].secondary;
+  }
+
+  private secSwing(): SwingStats {
+    const s = this.secDef();
+    return { damage: s.damage, rangePx: s.rangePx ?? 0, arcDeg: 0, cooldownMs: s.cooldownMs, activeMs: 0, swingMs: 0, hitStopMs: s.hitStopMs, knockbackSpeed: s.knockbackSpeed, enemyStunMs: s.enemyStunMs };
+  }
+
+  private updateSecondary(dtMs: number): void {
+    const sd = this.secDef(), kind = this.secKind();
+    const held = this.rightDown || this.keyK;
+    const free = this.dodgeT < 0 && this.stunLeft <= 0;
+    if (this.sec.state === 'charge') {
+      if (!free) { this.sec.state = 'none'; return; }       // hurt / dodge cancels the charge
+      this.sec.t += dtMs;
+      if (!held || this.sec.t >= (sd.chargeMs ?? 700)) this.releaseSlam();
+      return;
+    }
+    if (this.sec.state === 'thrust') return;
+    if (this.secBuffer <= 0 || this.secCd > 0 || !free) return;
+    this.updateAim();
+    this.secBuffer = 0;
+    this.attackActive = 0; this.attackSwing = 0; this.attackBuffer = 0;
+    this.attackCd = Math.max(this.attackCd, 200);
+    this.swingCrit = this.critReady; this.critReady = false;
+    if (kind === 'slam') { this.sec.state = 'charge'; this.sec.t = 0; return; }
+    this.secCd = sd.cooldownMs; this.secUses++;
+    if (kind === 'thrust') {
+      this.sec = { state: 'thrust', t: 0, dx: this.aim.x, dy: this.aim.y, sx: this.px, sy: this.py, power: 1, hit: new Set() };
+      this.attackDir = { ...this.aim };
+      return;
+    }
+    // spread: a fan of short-range ink pellets
+    const n = sd.pellets ?? 5, spread = Phaser.Math.DegToRad(sd.spreadDeg ?? 46), a0 = Math.atan2(this.aim.y, this.aim.x);
+    const sw = this.secSwing();
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (i - (n - 1) / 2) * (n > 1 ? spread / (n - 1) : 0);
+      const sx = this.px + Math.cos(a) * 14, sy = this.py + Math.sin(a) * 14, sp = sd.boltSpeed ?? 460;
+      const obj = this.add.circle(sx, sy, 4, 0x2b1b55).setStrokeStyle(2, 0xb89cff).setDepth(8);
+      this.playerBolts.push({ x: sx, y: sy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 4, dist: 0, maxDist: sd.rangePx ?? 230, pierce: this.stats.pierce, hit: new Set(), sw, obj });
+    }
+    this.fanFx = { a: a0, spread, len: sd.rangePx ?? 230, born: this.time.now };
+    this.attackDir = { ...this.aim };
+    this.attackSwing = 90; this.attackSwingTotal = 90;
+  }
+
+  private thrustHits(): void {
+    const sd = this.secDef(), sw = this.secSwing();
+    const { dx, dy } = this.sec;
+    const cur = (this.px - this.sec.sx) * dx + (this.py - this.sec.sy) * dy;
+    for (const e of [...this.enemies]) {
+      if (this.sec.hit.has(e.id) || e.spawnLeft > 0) continue;
+      const rx = e.x - this.sec.sx, ry = e.y - this.sec.sy;
+      const along = rx * dx + ry * dy, perp = Math.abs(rx * dy - ry * dx);
+      if (along < -6 || along > cur + 24 + e.def.size / 2 || perp > (sd.widthPx ?? 24) / 2 + e.def.size / 2) continue;
+      this.sec.hit.add(e.id);
+      this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, sw.damage, dx, dy, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+  }
+
+  /** 重壓: release the charge. Power (damage and radius) scales with how long it was held. */
+  private releaseSlam(): void {
+    const sd = this.secDef();
+    const power = Phaser.Math.Clamp(this.sec.t / (sd.chargeMs ?? 700), sd.minPower ?? 0.35, 1);
+    const radius = Phaser.Math.Linear(sd.minRadiusPx ?? 56, sd.radiusPx ?? 104, power);
+    const dmg = Math.max(1, Math.round(sd.damage * power));
+    this.sec.state = 'none';
+    this.secCd = sd.cooldownMs; this.secUses++;
+    this.fxRing(this.px, this.py, 10, radius, 300, 0xf0c060);
+    this.fxBurst(this.px, this.py, radius, 0xd9a441);
+    this.cameras.main.shake(140, (sd.shake ?? 0.01) * (0.4 + 0.6 * power));
+    this.attackCd = Math.max(this.attackCd, 300);
+    // the shockwave also wipes enemy projectiles
+    for (const b of [...this.bolts]) if (Math.hypot(b.x - this.px, b.y - this.py) < radius) { b.obj.destroy(); this.bolts = this.bolts.filter((q) => q !== b); }
+    const sw: SwingStats = { ...this.secSwing(), knockbackSpeed: sd.knockbackSpeed * (0.5 + 0.5 * power), enemyStunMs: sd.enemyStunMs * power };
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0) continue;
+      const rx = e.x - this.px, ry = e.y - this.py, d = Math.hypot(rx, ry);
+      if (d > radius + e.def.size / 2) continue;
+      this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, dmg, d > 0.5 ? rx / d : this.aim.x, d > 0.5 ? ry / d : this.aim.y, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sd.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+    this.sec.power = power;
+  }
+
+  private fxRing(x: number, y: number, r0: number, r1: number, ms: number, color: number): void {
+    this.rings.push({ x, y, r0, r1, born: this.time.now, ms, color });
+  }
+
+  // ------------------------------------------------------------------ headless bot + fast simulation (balance sims / tests)
+
+  private botControl(dtMs: number): void {
+    let best: Enemy | null = null, bd = Infinity;
+    for (const e of this.enemies) if (e.spawnLeft <= 0) { const d = Math.hypot(e.x - this.px, e.y - this.py); if (d < bd) { bd = d; best = e; } }
+    this.botDir = { x: 0, y: 0 };
+    if (!best) { this.mouseDown = false; return; }
+    this.cursorWorld = { x: best.x, y: best.y }; this.mouseSeen = true; this.mouseDown = true;
+    const pen = this.weaponId === 'pen';
+    const want = pen ? 150 : this.curSwing.rangePx * 0.6;
+    const toward = { x: (best.x - this.px) / (bd || 1), y: (best.y - this.py) / (bd || 1) };
+    if (bd > want + 10) this.botDir = toward;
+    else if (pen && bd < want - 40) this.botDir = { x: -toward.x, y: -toward.y };
+    // threats: telegraphed attacks + incoming bolts, with a human-ish reaction delay
+    let evade: { x: number; y: number } | null = null;
+    const px = this.px, py = this.py;
+    for (const e of this.enemies) {
+      const t = e.tele; if (!t || evade) continue;
+      if (t.kind === 'circle') {
+        const d = Math.hypot(px - t.x, py - t.y);
+        if (d < t.r + 16) evade = { x: (px - t.x) / (d || 1), y: (py - t.y) / (d || 1) };
+      } else {
+        for (const a of t.angles) {
+          const ux = Math.cos(a), uy = Math.sin(a);
+          const along = (px - t.x) * ux + (py - t.y) * uy, perp = (px - t.x) * uy - (py - t.y) * ux;
+          if (along > -10 && along < t.len + 20 && Math.abs(perp) < t.w / 2 + 18) { const s = perp >= 0 ? 1 : -1; evade = { x: uy * s, y: -ux * s }; break; }
+        }
+      }
+    }
+    for (const b of this.bolts) {
+      if (evade) break;
+      const sp = Math.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
+      const along = (px - b.x) * ux + (py - b.y) * uy, perp = (px - b.x) * uy - (py - b.y) * ux;
+      if (along > 0 && along < 110 && Math.abs(perp) < 20) { const s = perp >= 0 ? 1 : -1; evade = { x: uy * s, y: -ux * s }; }
+    }
+    if (evade) {
+      this.botReact += dtMs;
+      if (this.botReact >= 220) {
+        this.botDir = evade; // walk out of the danger; roll too when a charge is ready
+        if (this.dodgeCharges > 0 && this.dodgeT < 0) this.dodgeBuffer = Math.max(1, this.tuning.dodge.inputBufferMs);
+      }
+    } else this.botReact = 0;
+  }
+
+  /** Step the simulation without rendering (balance sims). Stops when the room is cleared / the player dies / the run is won. */
+  private simulate(maxMs: number, until: 'cleared' | 'dead' | 'won'): { elapsedMs: number; cleared: boolean } {
+    this.quiet = true;
+    const step = 1000 / 60;
+    let t = 0;
+    const roomId = this.roomId;
+    while (t < maxMs) {
+      this.update(0, step);
+      t += step;
+      if (until === 'cleared' && this.mode === 'dungeon' && this.cleared.has(roomId)) break;
+      if (until === 'cleared' && this.mode !== 'dungeon' && this.enemies.length === 0) break;
+      if (this.dead || (until === 'won' && this.won)) break;
+    }
+    this.quiet = false;
+    this.render(); this.publish(false);
+    return { elapsedMs: t, cleared: this.mode === 'dungeon' ? this.cleared.has(roomId) : this.enemies.length === 0 };
+  }
+
   private maxHp(): number {
     return this.tuning.player.maxHp + this.stats.maxHpAdd;
   }
 
   private enemySpeed(e: Enemy): number {
-    return e.def.speed * (e.soakLeft > 0 ? 1 - this.stats.soakSlow : 1);
+    return e.def.speed * e.spd * (e.soakLeft > 0 ? 1 - this.stats.soakSlow : 1);
   }
 
   // ------------------------------------------------------------------ page cards (M2)
@@ -1333,6 +1852,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Per-frame UI that also runs while paused: hover highlight on choice cards, HUD tooltips. */
   private renderUi(): void {
+    if (this.quiet) return;
     const w = this.cursorWorld;
     this.choiceCards.forEach((c) => {
       const hover = !!w && w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h;
@@ -1472,7 +1992,7 @@ export class GameScene extends Phaser.Scene {
   private drawAimAndSlash(): void {
     const g = this.aimGfx.clear();
     const sg = this.slashGfx.clear();
-    if (this.dead) return;
+    if (this.dead || this.won) return;
     const a = Math.atan2(this.aim.y, this.aim.x);
     const r = this.tuning.player.size / 2 + 12;
     const ready = this.attackCd <= 0;
@@ -1592,6 +2112,56 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.shield > 0 && !this.dead) {
       g.lineStyle(2, 0x7fe8ff, 0.5 + 0.3 * Math.sin(now / 160)).strokeCircle(this.px, this.py, 17);
+    }
+    // enemy telegraphs: red, fill grows until the attack lands
+    for (const e of this.enemies) {
+      const t = e.tele;
+      if (!t) continue;
+      const k = Math.min(1, t.k);
+      if (t.kind === 'circle') {
+        g.fillStyle(0xff3a2a, 0.12 + 0.28 * k).fillCircle(t.x, t.y, t.r * (0.35 + 0.65 * k));
+        g.lineStyle(3, 0xff4a3d, 0.6 + 0.4 * k).strokeCircle(t.x, t.y, t.r);
+      } else {
+        for (const a of t.angles) {
+          const ux = Math.cos(a), uy = Math.sin(a), x0 = e.x, y0 = e.y;
+          g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.28).lineBetween(x0, y0, x0 + ux * t.len, y0 + uy * t.len);
+          g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.5 + 0.5 * k).lineBetween(x0, y0, x0 + ux * t.len * k, y0 + uy * t.len * k);
+        }
+      }
+    }
+    for (const e of this.enemies) {
+      if (e.def.behavior !== 'guardian' || e.spawnLeft > 0) continue;
+      const w = 64, f = Math.max(0, e.hp / e.maxHp);
+      g.fillStyle(0x000000, 0.7).fillRect(e.x - w / 2 - 1, e.y - e.def.size / 2 - 12, w + 2, 7);
+      g.fillStyle(e.phase2 ? 0xff3a5a : 0xd0463c, 1).fillRect(e.x - w / 2, e.y - e.def.size / 2 - 11, w * f, 5);
+    }
+    // expanding rings (slam shockwaves, blasts)
+    this.rings = this.rings.filter((r) => now - r.born < r.ms);
+    for (const r of this.rings) {
+      const k = (now - r.born) / r.ms, rad = r.r0 + (r.r1 - r.r0) * k;
+      g.lineStyle(4, r.color, 1 - k).strokeCircle(r.x, r.y, rad);
+      g.fillStyle(r.color, 0.18 * (1 - k)).fillCircle(r.x, r.y, rad);
+    }
+    // player secondary FX
+    if (this.sec.state === 'charge' && !this.dead) {
+      const sd = this.secDef(), f = Math.min(1, this.sec.t / (sd.chargeMs ?? 700));
+      const rad = Phaser.Math.Linear(sd.minRadiusPx ?? 56, sd.radiusPx ?? 104, Math.max(sd.minPower ?? 0.35, f));
+      const full = f >= 1;
+      g.lineStyle(full ? 4 : 2, full ? 0xffe28a : 0xd9a441, 0.9).strokeCircle(this.px, this.py, rad);
+      g.fillStyle(0xd9a441, 0.1 + 0.2 * f).fillCircle(this.px, this.py, rad * f);
+    }
+    if (this.sec.state === 'thrust') {
+      const ux = this.sec.dx, uy = this.sec.dy;
+      g.lineStyle(7, 0xe8f8ff, 0.85).lineBetween(this.sec.sx, this.sec.sy, this.px + ux * 16, this.py + uy * 16);
+      g.fillStyle(0xffffff, 1).fillTriangle(this.px + ux * 26, this.py + uy * 26, this.px + ux * 8 - uy * 7, this.py + uy * 8 + ux * 7, this.px + ux * 8 + uy * 7, this.py + uy * 8 - ux * 7);
+    }
+    if (this.fanFx) {
+      const k = (now - this.fanFx.born) / 160;
+      if (k >= 1) this.fanFx = null;
+      else {
+        const f = this.fanFx;
+        g.fillStyle(0x9fe8ff, 0.35 * (1 - k)).beginPath().moveTo(this.px, this.py).arc(this.px, this.py, f.len * (0.35 + 0.4 * k), f.a - f.spread / 2, f.a + f.spread / 2, false).closePath().fillPath();
+      }
     }
     const p = this.pickupGfx.clear();
     const bob = Math.sin(now / 220) * 3;
@@ -1835,6 +2405,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private render(): void {
+    if (this.quiet) return;
     this.doorPulse = this.time.now;
     this.drawDoors();
     this.hintBox.setVisible(this.startHintVisible());
@@ -1844,6 +2415,7 @@ export class GameScene extends Phaser.Scene {
     this.playerRect.setFillStyle(this.dead ? 0x1a1224 : this.state === 'dodge' ? 0x6ec1e4 : this.state === 'hurt' ? 0xff8a7a : 0xe8d9a8);
     this.playerRect.setAngle(this.dead ? 45 : 0);
     this.deathOverlay.setVisible(this.dead);
+    this.victoryUi.setVisible(this.won);
     this.debugText.setVisible(this.debugOn && !this.dead);
 
     this.drawAimAndSlash();
@@ -1853,8 +2425,10 @@ export class GameScene extends Phaser.Scene {
       e.rect.setPosition(e.x, e.y);
       e.rect.setAlpha(e.spawnLeft > 0 ? 0.35 : 1);
       const base = Phaser.Display.Color.HexStringToColor(e.def.color).color;
-      e.rect.setFillStyle(e.flashLeft > 0 ? 0xffffff : e.windupLeft > 0 ? 0xe8c0ff : base);
-      e.rect.setStrokeStyle(e.burnLeft > 0 || e.soakLeft > 0 ? 3 : 2, e.burnLeft > 0 ? 0xff8a00 : e.soakLeft > 0 ? 0x2a6cff : 0x2a0d0a);
+      const winding = e.windupLeft > 0 || (e.st === 'wind' && Math.floor(e.stT / 90) % 2 === 0);
+      e.rect.setFillStyle(e.flashLeft > 0 ? 0xffffff : winding ? 0xffd0a0 : e.st === 'rec' && e.def.behavior === 'charger' ? 0x806040 : base);
+      const boss = e.def.behavior === 'guardian';
+      e.rect.setStrokeStyle(e.burnLeft > 0 || e.soakLeft > 0 ? 3 : boss ? 4 : 2, e.burnLeft > 0 ? 0xff8a00 : e.soakLeft > 0 ? 0x2a6cff : e.phase2 ? 0xff3a5a : boss ? 0xf4d35e : 0x2a0d0a);
     }
     for (const b of this.bolts) b.obj.setPosition(b.x, b.y);
     for (const b of this.playerBolts) b.obj.setPosition(b.x, b.y);
@@ -1864,8 +2438,10 @@ export class GameScene extends Phaser.Scene {
     this.cdBar.setPosition(this.px, this.py - this.tuning.player.size / 2 - 8).setSize(24 * cdFrac, 3).setVisible(cdFrac > 0);
 
     this.hudText.setText(this.mode === 'dungeon'
-      ? `第 ${this.floor} 層   書頁 ${this.pages}   墨錠 ${this.gold}   ${this.weaponName(this.weaponId)}`
+      ? `第 ${this.floor} / ${this.runFloors} 層   書頁 ${this.pages}   墨錠 ${this.gold}   ${this.weaponName(this.weaponId)}`
       : `FEEL TEST ROOM   ${this.weaponName(this.weaponId)}`);
+    const sd = this.secDef();
+    this.secHud.setText(`右鍵／K：${sd.name} ${this.secCd > 0 ? (this.secCd / 1000).toFixed(1) + 's' : '就緒'}`).setColor(this.secCd > 0 ? '#8a7a9a' : '#7fffd4');
     this.banner.setVisible(this.bannerLeft > 0 && !this.dead && !(this.leftStartOnce === false && this.mode === 'dungeon'));
 
     if (this.debugOn) {
@@ -1891,6 +2467,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private publish(ready: boolean): void {
+    if (this.quiet) return;
     const e0 = this.enemies[0];
     const dungeon = this.mode === 'dungeon' && this.layout;
     window.__GAME_STATE__ = {
@@ -1913,7 +2490,10 @@ export class GameScene extends Phaser.Scene {
       },
       dodgeDir: { ...this.dodgeDir },
       enemy: e0 ? { x: e0.x, y: e0.y, chase: this.enemyChase, backoffLeftMs: e0.backoffLeft } : { x: -1, y: -1, chase: this.enemyChase, backoffLeftMs: 0 },
-      enemies: this.enemies.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, hp: e.hp, active: e.spawnLeft <= 0 })),
+      enemies: this.enemies.map((e) => ({
+        id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
+        state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k } : null, phase2: e.phase2,
+      })),
       bolts: this.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
       dungeon: {
@@ -1926,12 +2506,17 @@ export class GameScene extends Phaser.Scene {
         transitions: this.transitions,
       },
       ui: {
-        heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, minimapRooms: this.minimapRooms,
+        heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, victoryVisible: this.won, minimapRooms: this.minimapRooms,
         startHintVisible: this.startHintVisible(),
         openDoors: this.doorsLocked ? [] : this.roomDoors(), lockedDoors: this.doorsLocked ? this.roomDoors() : [],
         doorHintArrow: this.doorHintArrow,
       },
       paused: this.isPaused(),
+      run: { floors: this.runFloors, floor: this.floor, won: this.won, timeMs: this.runMs, kills: this.kills, damageTaken: this.damageTaken, hitsTaken: this.hitsTaken },
+      secondary: {
+        name: this.secDef().name, kind: this.secKind(), state: this.sec.state, cooldownLeftMs: this.secCd,
+        chargeFrac: this.sec.state === 'charge' ? Math.min(1, this.sec.t / (this.secDef().chargeMs ?? 700)) : 0, uses: this.secUses,
+      },
       weapon: {
         id: this.weaponId, name: this.weaponName(this.weaponId), kind: this.weaponId === 'pen' ? 'ranged' : 'melee', comboStep: this.comboStep,
         swing: { ...this.curSwing }, playerBolts: this.playerBolts.map((b) => ({ x: b.x, y: b.y, dist: b.dist })),

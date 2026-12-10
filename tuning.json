@@ -23,6 +23,9 @@
     "size": 24,
     "chase": true,
     "speed": 70,
-    "contactDamage": 1
+    "contactDamage": 1,
+    "knockbackSpeed": 320,
+    "backoffMs": 450,
+    "separationPx": 44
   }
 }

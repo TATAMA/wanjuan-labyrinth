@@ -15,9 +15,12 @@
 | `W A S D` / 方向鍵 | 八方向移動 |
 | `Space` / `Shift` | 翻滾（有無敵幀與冷卻） |
 | `F3` 或 `` ` `` | 開關除錯面板（FPS、玩家狀態、目前手感參數） |
-| `R` | 重新載入 `tuning.json`（不用重開頁面） |
+| `R` | 重新載入 `tuning.json`（不用重開頁面；不會重新開始遊戲） |
+| `Enter` / `Space` | **死亡畫面時**重新開始（重置 HP、位置、冷卻）；活著時 `Space` 仍是翻滾 |
 
-紅色方塊是會追人的墨漬怪，碰到會扣血；翻滾的前段無敵，所以可以穿過去，後段收招就會吃到傷害。
+紅色方塊是會追人的墨漬怪，碰到會扣血；翻滾的前段無敵，所以可以穿過去，後段收招就會吃到傷害。被撞到時玩家會被擊退，墨漬怪也會被彈開並後退一小段時間（`enemy.knockbackSpeed` / `backoffMs` / `separationPx`），不會一直黏在玩家身上。
+
+HP 歸零時進入死亡狀態：畫面變暗、顯示「SWALLOWED BY INK / YOU DIED」，玩家變成深色菱形，墨漬怪停止追擊。按 `Enter` 或 `Space` 重新開始。
 
 ## 本機執行
 
@@ -53,6 +56,9 @@ npm run typecheck   # TypeScript 型別檢查
 | | `chase` | true | 是否追人 |
 | | `speed` | 70 | 追人速度 |
 | | `contactDamage` | 1 | 接觸傷害 |
+| | `knockbackSpeed` | 320 | 撞到玩家後，墨漬怪被彈開的速度 |
+| | `backoffMs` | 450 | 彈開後墨漬怪停止追擊的時間 |
+| | `separationPx` | 44 | 撞到玩家後，墨漬怪中心至少離玩家多遠 |
 
 ## 自動試玩（Playwright）
 

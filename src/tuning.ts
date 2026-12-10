@@ -2,7 +2,7 @@ export interface Tuning {
   player: { size: number; maxHp: number; maxSpeed: number; accel: number; friction: number };
   dodge: { distance: number; durationMs: number; iFrameStartMs: number; iFrameEndMs: number; cooldownMs: number; inputBufferMs: number };
   hit: { invulnMs: number; knockbackSpeed: number; stunMs: number };
-  enemy: { size: number; chase: boolean; speed: number; contactDamage: number };
+  enemy: { size: number; chase: boolean; speed: number; contactDamage: number; knockbackSpeed: number; backoffMs: number; separationPx: number };
 }
 
 export async function loadTuning(): Promise<Tuning> {

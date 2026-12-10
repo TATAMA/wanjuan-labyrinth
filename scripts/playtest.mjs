@@ -171,7 +171,111 @@ try {
   // ---- 6. no-dodge vs dodge, same overlap: summary comparison
   check('i-frame result differs from no-dodge control', hpInWindow > sHit.player.hp, `with dodge: ${hpInWindow}, without: ${sHit.player.hp}`);
 
-  // ---- 7. death & fps
+
+  // ---- 8. death: stand still, let the chasing enemy hit until HP 0, then watch what happens
+  await resetRun();
+  await T(() => { window.__GAME_TEST__.setEnemyChase(true); window.__GAME_TEST__.teleportPlayer(300, 176); window.__GAME_TEST__.teleportEnemy(600, 176); });
+  await page.evaluate(() => {
+    window.__DEATHLOG__ = [];
+    const loop = () => {
+      const s = window.__GAME_STATE__;
+      window.__DEATHLOG__.push({ t: s.time, hp: s.player.hp, st: s.player.state, d: Math.hypot(s.enemy.x - s.player.x, s.enemy.y - s.player.y), stun: s.player.stunLeftMs });
+      if (window.__DEATHLOG__.length < 900) requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+  await page.waitForFunction(() => window.__GAME_STATE__.player.hp <= 0, null, { polling: 'raf', timeout: 20000 });
+  await sleep(1500);
+  const sDead = await S();
+  await shot('06-death');
+  const sep = Math.max(tun.enemy.separationPx ?? 0, (tun.player.size + tun.enemy.size) / 2);
+  const dDead = Math.hypot(sDead.enemy.x - sDead.player.x, sDead.enemy.y - sDead.player.y);
+  check('death: HP 0 enters a dead state', sDead.player.dead === true && sDead.player.state === 'dead', `state=${sDead.player.state} dead=${sDead.player.dead}`);
+  check('death: overlay is visible', sDead.ui?.deathOverlayVisible === true, `overlay=${sDead.ui?.deathOverlayVisible}`);
+  check('death: HP display shows 0 hearts', sDead.ui?.heartsFilled === 0 && sDead.player.hp === 0, `hearts=${sDead.ui?.heartsFilled}`);
+  await sleep(1000);
+  const sDead2 = await S();
+  const dDead2 = Math.hypot(sDead2.enemy.x - sDead2.player.x, sDead2.enemy.y - sDead2.player.y);
+  check('death: enemy frozen and not overlapping the player', Math.abs(dDead2 - dDead) < 1 && dDead2 >= sep - 0.5 && dDead2 > (tun.player.size + tun.enemy.size) / 2 - 0.5, `dist ${f(dDead)} -> ${f(dDead2)} (separation >= ${sep})`);
+  // dead player cannot move or dodge
+  await page.keyboard.press('ShiftLeft'); await sleep(60);
+  await page.keyboard.down('KeyA'); await sleep(300); await page.keyboard.up('KeyA');
+  const sDead3 = await S();
+  check('death: dodge / movement ignored while dead', sDead3.player.dead === true && sDead3.dodge.elapsedMs < 0 && Math.hypot(sDead3.player.x - sDead2.player.x, sDead3.player.y - sDead2.player.y) < 0.5, `state=${sDead3.player.state}`);
+  // enemy never sat on the player for long while alive either
+  const dl = await page.evaluate(() => window.__DEATHLOG__);
+  const overlapThresh = (tun.player.size + tun.enemy.size) / 2 - 2;
+  let run = 0, maxRunMs = 0, prev = null;
+  for (const e of dl) { if (e.d < overlapThresh) { if (prev !== null) run += e.t - prev; maxRunMs = Math.max(maxRunMs, run); } else run = 0; prev = e.t; }
+  check('enemy never overlaps the player for long (push-out after hits)', maxRunMs < 250, `longest overlap streak ${f(maxRunMs)}ms over ${dl.length} frames`);
+  // R while dead only reloads tuning, no restart
+  await page.keyboard.press('KeyR'); await sleep(150);
+  check('R while dead does not restart', (await S()).player.dead === true);
+  // restart with Enter
+  await page.keyboard.press('Enter'); await sleep(150);
+  await T(() => window.__GAME_TEST__.setEnemyChase(false));
+  const sRestart = await S();
+  check('restart (Enter): HP full, alive, overlay hidden', sRestart.player.dead === false && sRestart.player.hp === tun.player.maxHp && sRestart.ui?.deathOverlayVisible === false && sRestart.ui?.heartsFilled === tun.player.maxHp, `hp=${sRestart.player.hp} dead=${sRestart.player.dead}`);
+  check('restart (Enter): positions + cooldowns reset (enemy may have chased ~10px in 150ms)', Math.abs(sRestart.player.x - 96) < 1 && Math.abs(sRestart.enemy.x - 672) < 15 && sRestart.dodge.cooldownLeftMs === 0 && sRestart.dodge.elapsedMs < 0, `player x=${f(sRestart.player.x)} enemy x=${f(sRestart.enemy.x)}`);
+  await page.keyboard.press('ShiftLeft'); await sleep(60);
+  const sDodgeAfter = await S();
+  check('restart (Enter): dodge works again', sDodgeAfter.player.state === 'dodge', `state=${sDodgeAfter.player.state}`);
+  await sleep(900);
+
+  // ---- 9. die again, restart with Space
+  await T(() => { window.__GAME_TEST__.setEnemyChase(false); });
+  for (let i = 0; i < tun.player.maxHp + 1; i++) {
+    await T(() => { const p = window.__GAME_STATE__.player; window.__GAME_TEST__.teleportEnemy(p.x, p.y); });
+    await sleep(tun.hit.invulnMs + 150);
+  }
+  const sDead4 = await S();
+  check('death by rapid repeated teleported hits (HP never below 0)', sDead4.player.dead === true && sDead4.player.hp === 0, `hp=${sDead4.player.hp} dead=${sDead4.player.dead}`);
+  await page.keyboard.press('Space'); await sleep(150);
+  const sRestart2 = await S();
+  check('restart (Space while dead): alive with full HP', sRestart2.player.dead === false && sRestart2.player.hp === tun.player.maxHp && sRestart2.dodge.elapsedMs < 0, `hp=${sRestart2.player.hp} state=${sRestart2.player.state}`);
+
+  // ---- 10. hurt state always times out; dodge works after hurt
+  await resetRun();
+  await T(() => { window.__GAME_TEST__.setEnemyChase(false); window.__GAME_TEST__.teleportEnemy(700, 60); window.__GAME_TEST__.teleportPlayer(300, 240); });
+  await sleep(100);
+  await T(() => { const p = window.__GAME_STATE__.player; window.__GAME_TEST__.teleportEnemy(p.x, p.y); });
+  await sleep(60);
+  const sHurtNow = await S();
+  await sleep(tun.hit.stunMs + 150);
+  const sHurtLater = await S();
+  check('hurt state times out after stunMs', sHurtNow.player.state === 'hurt' && sHurtLater.player.state !== 'hurt' && sHurtLater.player.stunLeftMs === 0, `${sHurtNow.player.state} -> ${sHurtLater.player.state}, stun=${sHurtLater.player.stunLeftMs}`);
+  await page.keyboard.press('ShiftLeft'); await sleep(60);
+  check('dodge works after hurt ends (during post-hit invuln)', (await S()).player.state === 'dodge');
+  await sleep(900);
+  const dSep = await S();
+  const sepMin = Math.max(tun.enemy.separationPx ?? 0, (tun.player.size + tun.enemy.size) / 2);
+  check('enemy pushed away from player after a hit', Math.hypot(dSep.enemy.x - dSep.player.x, dSep.enemy.y - dSep.player.y) >= sepMin - 0.5, `dist=${f(Math.hypot(dSep.enemy.x - dSep.player.x, dSep.enemy.y - dSep.player.y))}`);
+
+  // ---- 11. hit during dodge recovery
+  await resetRun(); await parkEnemy();
+  await T(() => window.__GAME_TEST__.teleportPlayer(300, 240)); await sleep(100);
+  await page.keyboard.down('KeyD'); await page.keyboard.press('Space');
+  await page.waitForFunction((end) => window.__GAME_STATE__.dodge.elapsedMs >= end + 10, tun.dodge.iFrameEndMs, { polling: 'raf', timeout: 2000 });
+  await T(() => { const p = window.__GAME_STATE__.player; window.__GAME_TEST__.teleportEnemy(p.x, p.y); });
+  await sleep(50); await page.keyboard.up('KeyD');
+  const sRec = await S();
+  await sleep(tun.hit.stunMs + tun.dodge.cooldownMs + 200);
+  await page.keyboard.press('ShiftLeft'); await sleep(60);
+  const sRec2 = await S();
+  check('hit during dodge recovery: hurts, cancels the roll, dodge usable after cooldown', sRec.player.hp === tun.player.maxHp - 1 && sRec.dodge.elapsedMs < 0 && sRec2.player.state === 'dodge', `hp=${sRec.player.hp} then state=${sRec2.player.state}`);
+  await sleep(900);
+
+  // ---- 12. dodge pressed at the cooldown edge
+  await resetRun(); await parkEnemy();
+  await page.keyboard.press('Space'); await sleep(40);
+  await page.waitForFunction((cd) => { const c = window.__GAME_STATE__.dodge.cooldownLeftMs; return c > 0 && c < cd * 0.2; }, tun.dodge.cooldownMs, { polling: 'raf', timeout: 3000 });
+  await page.keyboard.press('Space'); // within input buffer before cooldown ends
+  await sleep(tun.dodge.inputBufferMs + 150);
+  const sEdge = await S();
+  check('dodge buffered at cooldown edge fires once cooldown ends', sEdge.dodge.elapsedMs >= 0, `dodge elapsed=${f(sEdge.dodge.elapsedMs)} cd=${f(sEdge.dodge.cooldownLeftMs)}`);
+  await sleep(900);
+
+  // ---- 7. fps
   await resetRun(); await parkEnemy();
   await sleep(1500);
   const sFps = await S();

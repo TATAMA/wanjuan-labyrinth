@@ -1,8 +1,52 @@
 {
   "items": [
-    { "id": "hp_small", "name": "回血墨水", "icon": "墨", "kind": "hp", "color": "#e0504a", "flavor": "裝在小瓶裡的溫墨，傷口喝了會被重新寫好。" },
-    { "id": "hp_large", "name": "濃縮墨水", "icon": "濃", "kind": "hp", "color": "#ff7a6a", "flavor": "熬了整夜的濃墨，很苦，但很有效。" },
-    { "id": "st_small", "name": "提神書籤", "icon": "籤", "kind": "stamina", "color": "#7fd36b", "flavor": "夾著薄荷葉的書籤，聞一下就醒了。" },
-    { "id": "st_large", "name": "濃茶", "icon": "茶", "kind": "stamina", "color": "#4fd8c0", "flavor": "館員泡的濃茶，喝完可以再讀三卷。" }
+    {
+      "id": "hp_small",
+      "name": "回血墨水",
+      "icon": "墨",
+      "kind": "hp",
+      "color": "#e0504a",
+      "flavor": "裝在小瓶裡的溫墨，傷口喝了會被重新寫好。"
+    },
+    {
+      "id": "hp_large",
+      "name": "濃縮墨水",
+      "icon": "濃",
+      "kind": "hp",
+      "color": "#ff7a6a",
+      "flavor": "熬了整夜的濃墨，很苦，但很有效。"
+    },
+    {
+      "id": "st_small",
+      "name": "提神書籤",
+      "icon": "籤",
+      "kind": "stamina",
+      "color": "#7fd36b",
+      "flavor": "夾著薄荷葉的書籤，聞一下就醒了。"
+    },
+    {
+      "id": "st_large",
+      "name": "濃茶",
+      "icon": "茶",
+      "kind": "stamina",
+      "color": "#4fd8c0",
+      "flavor": "館員泡的濃茶，喝完可以再讀三卷。"
+    },
+    {
+      "id": "cleanse_small",
+      "name": "解毒書籤",
+      "icon": "解",
+      "kind": "cleanse",
+      "color": "#9be86a",
+      "flavor": "夾著苦草的書籤，毒、火與傷口都能壓下去。"
+    },
+    {
+      "id": "cleanse_all",
+      "name": "淨化墨水",
+      "icon": "淨",
+      "kind": "cleanse",
+      "color": "#bfe8ff",
+      "flavor": "一滴清墨洗掉所有污漬，之後一小段時間不再沾染。"
+    }
   ]
 }

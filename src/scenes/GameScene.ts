@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
-import { loadTuning, WEAPON_IDS, type EnemyType, type SwingStats, type Tuning, type WeaponId } from '../tuning';
+import { EXTRA_WEAPONS, loadTuning, WEAPON_IDS, type EnemyType, type SecondaryDef, type PuddleDef, type StatusId, type SwingStats, type TrapKind, type Tuning, type WeaponId } from '../tuning';
+import { STATUS_DEFS, StatusSet, statusDef } from '../status';
+import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/traps';
+import weaponDoc from '../data/weapons.json';
 import {
   CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
   type CardStats,
@@ -36,9 +39,9 @@ interface Enemy {
   fireCd: number;
   windupLeft: number;
   rect: Phaser.GameObjects.Rectangle;
-  // statuses from page cards
-  burnLeft: number; burnTick: number; burnDps: number;
-  soakLeft: number;
+  // unified statuses (burn / poison / slow / stun / bleed): from cards, weapons, traps
+  fx: StatusSet;
+  lx: number; ly: number;      // last position (bleed counts distance moved)
   // enemy AI state machine (spitter / charger / bomber / turret / guardian)
   st: 'move' | 'wind' | 'act' | 'rec'; stT: number;
   dx: number; dy: number;      // locked attack direction
@@ -52,19 +55,42 @@ interface Enemy {
 interface Tele { kind: 'lines' | 'circle'; x: number; y: number; angles: number[]; len: number; w: number; r: number; k: number; total: number }
 interface Ring { x: number; y: number; r0: number; r1: number; born: number; ms: number; color: number }
 
-interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; obj: Phaser.GameObjects.Arc }
+interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; obj: Phaser.GameObjects.Arc; fx?: { status: StatusId; ms?: number } }
 /** Player ink bolt (墨水筆). Hits the first enemy it touches; pierce lets it continue. */
 interface PBolt { x: number; y: number; vx: number; vy: number; r: number; dist: number; maxDist: number; pierce: number; hit: Set<number>; sw: SwingStats; obj: Phaser.GameObjects.Arc }
 interface Trap { x: number; y: number; r: number; left: number; tick: number; total: number }
 interface CardDrop { roomId: number; x: number; y: number; cardId: string }
 interface GroundWeapon { roomId: number; x: number; y: number; weapon: WeaponId; armed: boolean }
 type WeaponSlot = WeaponId | 'practice';
-type SecKind = 'thrust' | 'slam' | 'spread';
+type SecKind = 'thrust' | 'slam' | 'spread' | 'lasso' | 'snip' | 'drench' | 'whirl';
+const SEC_KIND: Record<string, SecKind> = { practice: 'thrust', quill: 'thrust', tome: 'slam', pen: 'spread', whip: 'lasso', scissors: 'snip', staff: 'drench', boomerang: 'whirl' };
+/** A trap on the floor of the current room (runtime state of a TrapSpec). Phase times in ms. */
+interface FloorTrap {
+  id: number; kind: TrapKind; c: number; r: number; x: number; y: number; toxic: boolean;
+  phase: 'idle' | 'warn' | 'active' | 'rest'; t: number; idleLen: number;
+  hit: Set<number>; cd: number; lane: { x0: number; y0: number; x1: number; y1: number; dir: number } | null;
+}
+interface Arrow { x: number; y: number; vx: number; vy: number; hit: Set<number> }
+interface Puddle { x: number; y: number; r: number; left: number; total: number; tick: number; def: PuddleDef; big: boolean }
+interface Lob { x0: number; y0: number; x1: number; y1: number; t: number; total: number; rad: number; sw: SwingStats; def: PuddleDef | undefined; big: boolean }
+interface Boom { x: number; y: number; dx: number; dy: number; phase: 'out' | 'back'; dist: number; max: number; hit: Set<number>; sw: SwingStats; spin: number; age: number }
+interface Whirl { left: number; total: number; ang: number; rehit: Map<number, number>; sw: SwingStats; orbit: number; radius: number; rehitMs: number }
+interface SlashFx { a: number; arc: number; r0: number; r1: number; born: number; ms: number; color: number; w: number }
+const WEAPON_INFO = weaponDoc.weapons as Array<{ id: string; icon: string; desc: string; sec: string }>;
+const WEAPONS_KEY = 'wanjuan.weapons.v1';
+const TRAP_INFO: Array<{ kind: TrapKind; name: string; from: number; desc: string }> = [
+  { kind: 'blade', name: '刀頁地刺', from: 2, desc: '地板裂出紅光 0.75 秒後刀頁彈起；翻滾的無敵時間可以穿過。敵人也會被刺傷' },
+  { kind: 'pool', name: '墨池', from: 2, desc: '踩進去會「浸墨」減速；綠色的毒墨池會疊「墨毒」（第 3 層起出現）' },
+  { kind: 'vent', name: '火墨噴口', from: 3, desc: '噴口先亮起並擴大紅圈 0.95 秒，之後噴出火柱：傷害並點燃（翻滾可撲滅）' },
+  { kind: 'plate', name: '壓力板', from: 4, desc: '踩上去（敵人也會）牆上的射口亮起紅色射線，0.75 秒後射出箭，沿整排飛行' },
+];
 type ChoiceSource = 'treasure' | 'guardian' | 'test';
 interface ItemDrop { roomId: number; x: number; y: number; itemId: string }
-const PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
+/** Start room, floor 1: the three core weapons always; two of the four newer ones rotate in per run (seeded), on two more pedestals. */
+const CORE_PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
   { weapon: 'quill', c: 14, r: 11 }, { weapon: 'tome', c: 16, r: 11 }, { weapon: 'pen', c: 18, r: 11 },
 ];
+const EXTRA_PEDESTAL_COLS = [12, 10];
 
 export interface GameState {
   ready: boolean;
@@ -73,7 +99,10 @@ export interface GameState {
   simSteps: number;
   fps: number;
   time: number;
-  player: { x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; state: PState; invulnerable: boolean; dead: boolean; stunLeftMs: number; facing: { x: number; y: number } };
+  player: {
+    x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; state: PState; invulnerable: boolean; dead: boolean; stunLeftMs: number; facing: { x: number; y: number };
+    status: Array<{ id: StatusId; leftMs: number; stacks: number }>; wardMs: number; stunImmuneMs: number; speedMult: number;
+  };
   dodge: { elapsedMs: number; cooldownLeftMs: number; inIFrameWindow: boolean };
   attack: { activeMs: number; cooldownLeftMs: number; swings: number; hits: number };
   aim: { angleRad: number; angleDeg: number; source: 'mouse' | 'movement'; cursorWorld: { x: number; y: number } | null; mouseDown: boolean; contextMenuPrevented: number };
@@ -81,6 +110,12 @@ export interface GameState {
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
   enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number } | null; phase2: boolean }>;
+  floorTraps: Array<{ id: number; kind: TrapKind; c: number; r: number; x: number; y: number; phase: string; t: number; toxic: boolean; lane: { x0: number; y0: number; x1: number; y1: number } | null }>;
+  arrows: Array<{ x: number; y: number }>;
+  weaponFx: {
+    puddles: Array<{ x: number; y: number; r: number; leftMs: number; status: StatusId }>; lobs: Array<{ x: number; y: number; k: number }>;
+    booms: Array<{ x: number; y: number; phase: string }>; whirl: { active: boolean; leftMs: number; books: Array<{ x: number; y: number }> };
+  };
   bolts: number;
   room: { width: number; height: number; tile: number };
   dungeon: {
@@ -89,7 +124,7 @@ export interface GameState {
     roomCount: number; rooms: Array<{ id: number; gx: number; gy: number; type: RoomType; templateId: string; doors: Record<Dir, number> }>;
     transitions: number;
   };
-  run: { floors: number; floor: number; won: boolean; timeMs: number; kills: number; damageTaken: number; hitsTaken: number };
+  run: { floors: number; floor: number; won: boolean; timeMs: number; kills: number; damageTaken: number; hitsTaken: number; trapHits: number; statusDamage: number; statusApplied: number; enemyStatusApplied: number };
   stamina: { value: number; max: number; exhausted: boolean; flashMs: number; denied: number; exhaustedMs: number; spent: number; costMult: number };
   items: {
     backpack: Array<{ id: string; count: number }>; stacks: Array<{ id: string; count: number }>; slotsUsed: number; slots: number; stackCap: number;
@@ -97,18 +132,18 @@ export interface GameState {
     ground: Array<{ x: number; y: number; itemId: string }>; hud: { slotsVisible: number; staminaBarVisible: boolean; staminaFrac: number };
   };
   secondary: { name: string; kind: SecKind; state: 'none' | 'charge' | 'thrust'; cooldownLeftMs: number; chargeFrac: number; uses: number };
-  ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
+  ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; statusChips: string[]; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
   paused: boolean;
-  weapon: { id: WeaponSlot; name: string; kind: 'melee' | 'ranged'; comboStep: number; swing: SwingStats; playerBolts: Array<{ x: number; y: number; dist: number }> };
+  weapon: { id: WeaponSlot; name: string; kind: 'melee' | 'ranged' | 'lob' | 'throw'; comboStep: number; swing: SwingStats; playerBolts: Array<{ x: number; y: number; dist: number }> };
   cards: {
     owned: Array<{ id: string; count: number }>; synergies: string[]; stats: CardStats;
     choice: { open: boolean; source: ChoiceSource | null; offers: string[]; history: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> };
     drops: Array<{ x: number; y: number; cardId: string }>; groundWeapons: Array<{ x: number; y: number; weapon: WeaponId }>;
     pedestals: Array<{ x: number; y: number; weapon: WeaponId }>;
-    tabOpen: boolean; codexOpen: boolean; codex: { collected: string[]; total: number; shown: string[] };
+    tabOpen: boolean; codexOpen: boolean; codex: { collected: string[]; total: number; shown: string[]; page: number; weapons: { collected: string[]; total: number } };
     gold: number; kills: number; shield: number; dodgeCharges: number; maxDodgeCharges: number; traps: Array<{ x: number; y: number; r: number; leftMs: number }>;
   };
-  status: Array<{ id: number; burnMs: number; soakMs: number }>;
+  status: Array<{ id: number; burnMs: number; soakMs: number; list: Array<{ id: StatusId; leftMs: number; stacks: number }> }>;
   tuning: Tuning;
 }
 
@@ -150,6 +185,16 @@ declare global {
       useSlot(i: number): void;
       assignSlot(i: number, id: string | null): void;
       openBag(): void;
+      applyStatus(id: string, ms?: number): void;
+      applyEnemyStatus(i: number, id: string, ms?: number): void;
+      clearStatus(): void;
+      spawnTrap(kind: string, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void;
+      clearTraps(): void;
+      trapPlan(seed: number, floor: number): Array<{ roomId: number; type: string; template: string; traps: TrapSpec[]; errors: string[]; rows: string[]; entries: Array<{ c: number; r: number }> }>;
+      placeEnemy(i: number, x: number, y: number): void;
+      resetCooldowns(): void;
+      setCodexPage(n: number): void;
+      botBlind(on: boolean): void;
     };
   }
 }
@@ -273,6 +318,35 @@ export class GameScene extends Phaser.Scene {
   private hotCount: Phaser.GameObjects.Text[] = [];
   private hotCd: Phaser.GameObjects.Rectangle[] = [];
   private hotFlash: Array<{ ms: number; color: number }> = [{ ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }];
+  // statuses (M2.7)
+  private pst = new StatusSet();
+  private ward = 0;
+  private stunImmune = 0;
+  private dotFlash = 0;
+  private wardMsgCd = 0;
+  private bleedLast = { x: 0, y: 0 };
+  private statusDamage = 0;
+  private statusApplied = 0;
+  private enemyStatusApplied = 0;
+  private botBlind = false;
+  private trapHits = 0;
+  private statusTexts: Phaser.GameObjects.Text[] = [];
+  private statusGfx!: Phaser.GameObjects.Graphics;
+  // floor traps + new weapons (M2.7)
+  private floorTraps: FloorTrap[] = [];
+  private arrows: Arrow[] = [];
+  private trapGfx!: Phaser.GameObjects.Graphics;
+  private nextTrapId = 1;
+  private puddles: Puddle[] = [];
+  private lobs: Lob[] = [];
+  private booms: Boom[] = [];
+  private whirl: Whirl | null = null;
+  private delayed: Array<{ t: number; fn: () => void }> = [];
+  private slashFx: SlashFx[] = [];
+  private extraPed: WeaponId[] = [];
+  private weaponsSeen = new Set<string>();
+  private codexPage = 0;
+  private codexTabs: Array<{ page: number; x: number; y: number; w: number; h: number }> = [];
   // secondary attack (right click / K)
   private rightDown = false;
   private keyK = false;
@@ -355,6 +429,7 @@ export class GameScene extends Phaser.Scene {
     const wq = qs.get('weapon');
     if (wq && (WEAPON_IDS as string[]).includes(wq)) this.urlWeapon = wq as WeaponId;
     this.codex = loadCodex();
+    try { const raw = window.localStorage.getItem(WEAPONS_KEY); const arr = raw ? (JSON.parse(raw) as unknown) : []; if (Array.isArray(arr)) for (const x of arr) if (typeof x === 'string' && (WEAPON_IDS as string[]).includes(x)) this.weaponsSeen.add(x); } catch { /* private mode */ }
     this.runFloors = this.tuning.run.floors;
     const fl = Number(qs.get('floors'));
     if (Number.isInteger(fl) && fl >= 1 && fl <= 20) this.runFloors = fl;
@@ -362,6 +437,8 @@ export class GameScene extends Phaser.Scene {
     this.roomGfx = this.add.graphics().setDepth(0);
     this.propGfx = this.add.graphics().setDepth(1);
     this.doorGfx = this.add.graphics().setDepth(2);
+    this.trapGfx = this.add.graphics().setDepth(2);
+    this.statusGfx = this.add.graphics().setDepth(12);
     this.pickupGfx = this.add.graphics().setDepth(3);
     this.fxGfx = this.add.graphics().setDepth(4);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
@@ -408,7 +485,7 @@ export class GameScene extends Phaser.Scene {
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
       .setPadding(6, 4, 6, 4).setDepth(58).setVisible(false);
 
-    this.debugText = this.add.text(12, 44, '', { fontFamily: 'monospace', fontSize: '11px', color: '#9fffa0', backgroundColor: '#000000' }).setDepth(30).setVisible(false).setResolution(2);
+    this.debugText = this.add.text(12, 62, '', { fontFamily: 'monospace', fontSize: '11px', color: '#9fffa0', backgroundColor: '#000000' }).setDepth(30).setVisible(false).setResolution(2);
 
     const kb = this.input.keyboard!;
     const K = Phaser.Input.Keyboard.KeyCodes;
@@ -436,6 +513,8 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-I', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('bag'); });
     kb.on('keydown-TAB', (e: KeyboardEvent) => { e.preventDefault(); if (!e.repeat) this.togglePanel('tab'); });
     kb.on('keydown-C', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('codex'); });
+    const codexNav = (d: number) => (e: KeyboardEvent) => { if (!e.repeat && this.codexOpen) this.setCodexPage(this.codexPage + d); };
+    kb.on('keydown-LEFT', codexNav(-1)); kb.on('keydown-RIGHT', codexNav(1)); kb.on('keydown-A', codexNav(-1)); kb.on('keydown-D', codexNav(1));
     kb.on('keydown-ESC', () => { if (this.tabOpen || this.codexOpen || this.bagOpen) this.togglePanel(null); });
     kb.on('keydown-K', (e: KeyboardEvent) => { if (!e.repeat && !this.dead && !this.isPaused()) { this.keyK = true; this.secBuffer = buf(); } });
     kb.on('keyup-K', () => { this.keyK = false; });
@@ -452,6 +531,7 @@ export class GameScene extends Phaser.Scene {
       readCursor(p);
       if (this.isPaused()) {
         if (this.bagOpen) { this.bagPointer(p.button); return; }
+        if (this.codexOpen) { this.codexClick(); return; }
         if (p.button === 0 && this.choice.open) {
           const w = this.cursorWorld!;
           const i = this.choiceCards.findIndex((c) => w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h);
@@ -504,6 +584,20 @@ export class GameScene extends Phaser.Scene {
       useSlot: (i) => this.useHotkey(i),
       assignSlot: (i, id) => { this.hotbar[i] = id; },
       openBag: () => this.togglePanel('bag'),
+      applyStatus: (id, ms) => { this.inflictPlayer(id as StatusId, ms); },
+      applyEnemyStatus: (i, id, ms) => { const e = this.enemies[i]; if (e) this.applyEnemyStatus(e, id as StatusId, ms); },
+      clearStatus: () => { this.pst.clear(); this.stunLeft = 0; this.ward = 0; this.stunImmune = 0; },
+      spawnTrap: (kind, c, r, o) => this.spawnTrapAt(kind as TrapKind, c, r, o),
+      clearTraps: () => { this.floorTraps = []; this.arrows = []; },
+      trapPlan: (seed, floor) => generateFloor(seed, floor).rooms.map((rm) => {
+        const t = templateById(rm.templateId)!;
+        const traps = rm.type === 'combat' ? planTraps(seed, floor, rm.id, t, this.tuning.traps) : [];
+        return { roomId: rm.id, type: rm.type, template: t.id, traps, errors: validateTraps(t, traps, this.tuning.traps), rows: t.rows, entries: DIRS.map((d) => entryTile(d)) };
+      }),
+      placeEnemy: (i, x, y) => { const e = this.enemies[i]; if (e) { e.x = x; e.y = y; e.lx = x; e.ly = y; } },
+      resetCooldowns: () => { this.attackCd = 0; this.secCd = 0; this.cooldownLeft = 0; this.dodgeCharges = this.stats.dodgeCharges; },
+      setCodexPage: (n) => this.setCodexPage(n),
+      botBlind: (on) => { this.botBlind = on; },
       giveCard: (id) => this.giveCard(id, false),
       setWeapon: (id) => { if ((WEAPON_IDS as string[]).includes(id) || id === 'practice') this.setWeapon(id as WeaponSlot, false); },
       openChoice: (offers) => this.openChoice('test', offers ?? rollOffer(this.seed, this.floor, this.roomId, 'test', this.tuning.cards.offerWeights)),
@@ -534,6 +628,9 @@ export class GameScene extends Phaser.Scene {
     this.stats = computeStats(this.owned);
     this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
     this.drops = []; this.groundWeapons = []; this.choiceHistory = [];
+    this.pst.clear(); this.ward = 0; this.stunImmune = 0; this.dotFlash = 0; this.statusDamage = 0; this.statusApplied = 0; this.enemyStatusApplied = 0; this.trapHits = 0;
+    this.floorTraps = []; this.arrows = []; this.puddles = []; this.lobs = []; this.booms = []; this.whirl = null; this.delayed = []; this.slashFx = [];
+    this.extraPed = [];
     this.itemDrops = []; this.lying.clear(); this.bag.clear(); this.hotbar = [null, null, null, null]; this.useCd = 0; this.itemUses = 0; this.itemRefused = 0;
     this.bagSel = null; this.stamina = t.stamina.max; this.exhausted = false; this.staminaIdle = 0; this.staminaFlash = 0; this.denyCd = 0;
     this.denied = 0; this.exhaustedMs = 0; this.staminaSpent = 0; this.secPaid = 0; this.syncBag();
@@ -553,6 +650,7 @@ export class GameScene extends Phaser.Scene {
       this.leftStartOnce = false;
       this.floor = 1;
     this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
+      this.extraPed = this.rollPedestalExtras();
       this.pages = 0;
       this.startFloor(1);
     }
@@ -585,6 +683,7 @@ export class GameScene extends Phaser.Scene {
   private startFloor(floor: number): void {
     this.floor = floor;
     this.layout = generateFloor(this.seed, floor);
+    this.pst.clear(); this.ward = 0; this.stunImmune = 0; // a new floor starts clean
     this.cleared.clear();
     this.visited.clear();
     this.collected.clear();
@@ -620,6 +719,7 @@ export class GameScene extends Phaser.Scene {
     this.clearEnemies();
     this.roomKills = 0;
     this.shield = this.stats.shieldPerRoom;
+    this.buildFloorTraps(id);
     if (firstVisit && node.type === 'treasure') this.rollTreasureWeapon(id);
     if (fromDir) {
       const e = entryTile(fromDir);
@@ -679,7 +779,7 @@ export class GameScene extends Phaser.Scene {
       extra = Math.min(extra, Math.max(0, sc.maxEnemies - n));
       for (let tries = 0; extra > 0 && tries < 60; tries++) {
         const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
-        if (this.grid[r][c] !== FLOOR) continue;
+        if (this.grid[r][c] !== FLOOR || this.floorTraps.some((tr) => tr.c === c && tr.r === r)) continue;
         const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
         if (Math.hypot(x - this.px, y - this.py) < sc.minExtraDistancePx) continue;
         if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
@@ -713,7 +813,7 @@ export class GameScene extends Phaser.Scene {
     this.enemies.push({
       id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp,
       backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, rect,
-      burnLeft: 0, burnTick: 0, burnDps: 0, soakLeft: 0,
+      fx: new StatusSet(), lx: x, ly: y,
       st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
       maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null,
     });
@@ -727,6 +827,7 @@ export class GameScene extends Phaser.Scene {
     this.playerBolts.forEach((b) => b.obj.destroy());
     this.playerBolts = [];
     this.traps = [];
+    this.puddles = []; this.lobs = []; this.booms = []; this.whirl = null; this.delayed = []; this.slashFx = []; this.arrows = [];
   }
 
   /** Raw damage + knockback + stun. kb/stun default to the current swing. Handles kills. */
@@ -752,21 +853,62 @@ export class GameScene extends Phaser.Scene {
   /** A weapon hit (melee swing or ink bolt): card multipliers, crit, statuses, then damage. */
   private hitEnemy(e: Enemy, base: number, nx: number, ny: number, sw: SwingStats): void {
     const s = this.stats;
-    let dmg = base * s.dmgMult;
+    let dmg = base * s.dmgMult * this.weakMult();
     const crit = this.swingCrit || (s.crit > 0 && Math.random() < s.crit);
     if (crit) dmg *= s.critMult;
-    if (e.soakLeft > 0) dmg *= s.soakDmgMult;
+    if (e.fx.has('slow')) dmg *= s.soakDmgMult;
     if (s.burnDps > 0) this.applyBurn(e, s.burnDps, s.burnMs);
-    if (s.soakSlow > 0) e.soakLeft = Math.max(e.soakLeft, s.soakMs);
+    if (s.soakSlow > 0) this.applyEnemyStatus(e, 'slow', s.soakMs, s.soakSlow);
+    if (s.venomStacks > 0) this.applyEnemyStatus(e, 'poison', undefined, undefined, s.venomStacks);
+    if (sw.fx && (sw.fx.chance ?? 1) >= Math.random()) this.applyEnemyStatus(e, sw.fx.status, sw.fx.ms, sw.fx.power);
     const ex = e.x, ey = e.y;
     this.damageEnemy(e, dmg, nx, ny, sw.knockbackSpeed, sw.enemyStunMs);
     if (crit) this.floatText(ex, ey - 22, '暴擊', '#ffd34a');
   }
 
   private applyBurn(e: Enemy, dps: number, ms: number): void {
-    if (e.burnLeft <= 0) e.burnTick = this.tuning.cards.burnTickMs;
-    e.burnLeft = Math.max(e.burnLeft, ms);
-    e.burnDps = Math.max(e.burnDps, dps);
+    this.applyEnemyStatus(e, 'burn', ms, dps);
+  }
+
+  /** Put a status on an enemy (cards, weapons, traps). Armoured enemies (guardians, boss) shrug off stun. */
+  private applyEnemyStatus(e: Enemy, id: StatusId, ms?: number, power?: number, stacks = 1): void {
+    if (!this.enemies.includes(e)) return;
+    const T = this.tuning.status.enemy;
+    const fresh = !e.fx.has(id);
+    if (id === 'burn') e.fx.apply('burn', ms ?? 2500, { power: power ?? 1, tickMs: this.tuning.cards.burnTickMs });
+    else if (id === 'poison') e.fx.apply('poison', ms ?? T.poison.durationMs, { power: power ?? T.poison.dps, stacks, maxStacks: T.poison.maxStacks, tickMs: T.poison.tickMs });
+    else if (id === 'slow') e.fx.apply('slow', ms ?? 1500, { power: power ?? T.slow.power });
+    else if (id === 'bleed') { if (fresh) { e.lx = e.x; e.ly = e.y; } e.fx.apply('bleed', ms ?? 3000, { power: 1 }); }
+    else if (id === 'stun') {
+      if (e.def.armor) return;
+      const d = ms ?? 500;
+      e.stunLeft = Math.max(e.stunLeft, d); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null;
+      e.fx.apply('stun', d);
+    } else return;
+    if (fresh) this.enemyStatusApplied++;
+  }
+
+  /** Damage multiplier from the player's own 虛弱 status. */
+  private weakMult(): number { return this.pst.has('weaken') ? this.tuning.status.player.weaken.dmgMult : 1; }
+
+  /** Per-frame status work for one enemy: bleed (distance moved), then the timers with burn / poison ticks. False if it died. */
+  private tickEnemyStatus(e: Enemy, dtMs: number): boolean {
+    if (e.fx.list.length === 0) { e.lx = e.x; e.ly = e.y; return true; }
+    const T = this.tuning.status.enemy;
+    const bl = e.fx.get('bleed');
+    if (bl) {
+      bl.acc += Math.hypot(e.x - e.lx, e.y - e.ly) * T.bleed.dmgPerPx;
+      if (bl.acc >= 0.2) { const d = bl.acc; bl.acc = 0; this.damageEnemy(e, d, 0, 0, 0, 0); if (!this.enemies.includes(e)) return false; }
+    }
+    e.lx = e.x; e.ly = e.y;
+    const bt = this.tuning.cards.burnTickMs;
+    e.fx.update(dtMs, (s) => (s.id === 'burn' ? bt : s.id === 'poison' ? T.poison.tickMs : 0), (s) => {
+      if (s.id === 'burn') {
+        const wet = e.fx.has('slow') && this.stats.synergies.includes('wet_ink') ? 1.5 : 1;
+        this.damageEnemy(e, s.power * (bt / 1000) * this.stats.burnMult * wet, 0, 0, 0, 0);
+      } else if (s.id === 'poison') this.damageEnemy(e, s.power * s.stacks * (T.poison.tickMs / 1000), 0, 0, 0, 0);
+    });
+    return this.enemies.includes(e);
   }
 
   private onEnemyKilled(e: Enemy): void {
@@ -782,8 +924,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
     // 焚書之火: burning enemies pass the fire on
-    if (e.burnLeft > 0 && s.burnSpread > 0) {
-      for (const o of this.enemies) if (Math.hypot(o.x - e.x, o.y - e.y) < s.burnSpread) this.applyBurn(o, Math.max(e.burnDps, 1), Math.max(s.burnMs, 1500));
+    if (e.fx.has('burn') && s.burnSpread > 0) {
+      const dps = Math.max(e.fx.get('burn')?.power ?? 1, 1);
+      for (const o of this.enemies) if (Math.hypot(o.x - e.x, o.y - e.y) < s.burnSpread) this.applyBurn(o, dps, Math.max(s.burnMs, 1500));
     }
     // a few enemies drop a consumable
     if (this.mode === 'dungeon' && e.def.behavior !== 'guardian') {
@@ -942,7 +1085,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Apply a hit to the player from a source point. Returns true if it landed. */
-  private hurtPlayer(srcX: number, srcY: number, dmg: number, enemy: Enemy | null): boolean {
+  private hurtPlayer(srcX: number, srcY: number, dmg: number, enemy: Enemy | null, fx?: { status: StatusId; ms?: number }): boolean {
     this.lastHitBlocked = false;
     if (this.isInvulnerable() || this.hp <= 0 || this.dead) return false;
     const t = this.tuning;
@@ -980,8 +1123,94 @@ export class GameScene extends Phaser.Scene {
     }
     this.state = 'hurt';
     if (this.hp <= 0) this.die(enemy);
-    else if (enemy && !enemy.def.armor) this.separateEnemy(enemy);
+    else {
+      if (enemy && !enemy.def.armor) this.separateEnemy(enemy);
+      if (fx) this.inflictPlayer(fx.status, fx.ms);   // a status only ever comes from a hit that actually landed (not rolled through, not shield-blocked)
+    }
     return true;
+  }
+
+  // ------------------------------------------------------------------ statuses on the player (異常狀態)
+
+  private slowMult(): number { return this.pst.has('slow') ? this.tuning.status.player.slow.speedMult : 1; }
+
+  /** Inflict a status on the player. Honors the 淨化墨水 ward, stun immunity and the 防蠹書套 resist. Returns true if it took hold. */
+  private inflictPlayer(id: StatusId, ms?: number): boolean {
+    if (this.dead || this.won) return false;
+    const T = this.tuning.status.player;
+    if (this.ward > 0) {
+      if (this.wardMsgCd <= 0) { this.wardMsgCd = 700; this.floatText(this.px, this.py - 32, '抵抗', '#bfe8ff'); }
+      return false;
+    }
+    if (id === 'stun' && this.stunImmune > 0) return false;
+    const base: Record<StatusId, number> = { burn: T.burn.durationMs, poison: T.poison.durationMs, slow: T.slow.durationMs, stun: T.stun.durationMs, bleed: T.bleed.durationMs, weaken: T.weaken.durationMs, fatigue: T.fatigue.durationMs };
+    const keep = 1 - this.stats.statusResist;
+    const dur = Math.max(200, (ms ?? base[id]) * keep);
+    const before = this.pst.get(id)?.stacks ?? 0;
+    const r = this.pst.apply(id, dur, {
+      tickMs: id === 'burn' ? T.burn.tickMs : id === 'poison' ? T.poison.tickMs : undefined,
+      maxStacks: id === 'poison' ? T.poison.maxStacks : 1, power: id === 'slow' ? T.slow.speedMult : 0,
+    });
+    let fresh = r.fresh;
+    if (id === 'poison' && !r.fresh && before < T.poison.maxStacks) {   // each extra stack adds a tick's worth of time
+      r.entry.left += T.poison.stackAddMs * keep; r.entry.total = Math.max(r.entry.total, r.entry.left); fresh = true;
+    }
+    if (id === 'stun') {
+      this.stunLeft = Math.max(this.stunLeft, dur);
+      this.stunImmune = dur + T.stun.immuneMs;
+      this.attackActive = 0; this.attackBuffer = 0; this.dodgeBuffer = 0;
+    }
+    if (id === 'bleed' && r.fresh) this.bleedLast = { x: this.px, y: this.py };
+    if (fresh) {
+      const d = statusDef(id);
+      this.statusApplied++;
+      this.floatText(this.px, this.py - 32, d.name + (id === 'poison' ? ` ×${r.entry.stacks}` : ''), d.css);
+      this.fxBurst(this.px, this.py, 16, d.color);
+      this.beep(id === 'stun' ? 330 : id === 'burn' ? 260 : 210, 120, 'sawtooth', 0.04, 140);
+    }
+    return true;
+  }
+
+  /** Damage over time: never lethal (leaves 1 HP) unless tuning.status.player.dotLethal. */
+  private dotHurt(n: number): void {
+    if (this.dead || n <= 0) return;
+    const before = this.hp;
+    this.hp = this.tuning.status.player.dotLethal ? Math.max(0, this.hp - n) : Math.max(1, this.hp - n);
+    const lost = before - this.hp;
+    if (lost > 0) {
+      this.damageTaken += lost; this.statusDamage += lost; this.dotFlash = 200;
+      this.floatText(this.px + 10, this.py - 20, `-${lost}`, '#ff6a5a');
+      this.beep(120, 90, 'square', 0.035, 90);
+    }
+    if (this.godMode) this.hp = this.maxHp();
+    if (this.hp <= 0) this.die(null);
+  }
+
+  private updatePlayerStatus(dtMs: number): void {
+    this.ward = Math.max(0, this.ward - dtMs);
+    this.stunImmune = Math.max(0, this.stunImmune - dtMs);
+    this.dotFlash = Math.max(0, this.dotFlash - dtMs);
+    this.wardMsgCd = Math.max(0, this.wardMsgCd - dtMs);
+    if (this.pst.list.length === 0) { this.bleedLast = { x: this.px, y: this.py }; return; }
+    const T = this.tuning.status.player;
+    const bl = this.pst.get('bleed');
+    if (bl) {
+      bl.acc += Math.hypot(this.px - this.bleedLast.x, this.py - this.bleedLast.y) / T.bleed.pxPerDmg;
+      if (bl.acc >= 1) { bl.acc -= 1; this.dotHurt(1); }
+    }
+    this.bleedLast = { x: this.px, y: this.py };
+    this.pst.update(dtMs, (e) => (e.id === 'burn' ? T.burn.tickMs : e.id === 'poison' ? T.poison.tickMs : 0), (e) => {
+      this.dotHurt(e.id === 'burn' ? T.burn.dmg : T.poison.dmg);
+    });
+  }
+
+  /** 解毒書籤 (dot: burn / poison / bleed) and 淨化墨水 (all of them + a short ward against new statuses). */
+  private cleansePlayer(mode: 'dot' | 'all'): number {
+    const ids: StatusId[] = mode === 'all' ? STATUS_DEFS.map((s) => s.id) : ['burn', 'poison', 'bleed'];
+    const gone = this.pst.clear(ids);
+    if (gone.includes('stun')) this.stunLeft = 0;
+    if (mode === 'all') this.ward = this.tuning.status.player.wardMs;
+    return gone.length;
   }
 
   private die(killer: Enemy | null): void {
@@ -1074,6 +1303,7 @@ export class GameScene extends Phaser.Scene {
       this.dodgeBuffer = 0;
       this.attackActive = 0;
       if (this.sec.state === 'charge') this.refund(this.secPaid); // a cancelled slam charge gives its stamina back
+      if (this.tuning.status.player.burn.douseOnDodge && this.pst.remove('burn')) { this.floatText(this.px, this.py - 30, '撲滅', '#9fe8ff'); this.beep(500, 80, 'triangle', 0.03, 300); } // roll to put the fire out
       this.sec.state = 'none'; // dodging cancels a charge / thrust
       const s = this.stats;
       if (s.trapDmg > 0) this.traps.push({ x: this.px, y: this.py, r: s.trapRadius, left: s.trapMs, total: s.trapMs, tick: 0 }); // 墨水陷阱
@@ -1120,7 +1350,7 @@ export class GameScene extends Phaser.Scene {
     } else {
       if (dir.x !== 0 || dir.y !== 0) {
         const slow = this.sec.state === 'charge' ? (this.secDef().moveMult ?? 0.4) : 1;
-        const maxSp = t.player.maxSpeed * this.stats.moveMult * slow * (this.exhausted ? t.stamina.exhaustedMoveMult : 1);
+        const maxSp = t.player.maxSpeed * this.stats.moveMult * slow * (this.exhausted ? t.stamina.exhaustedMoveMult : 1) * this.slowMult();
         this.vx += dir.x * t.player.accel * this.stats.moveMult * dt;
         this.vy += dir.y * t.player.accel * this.stats.moveMult * dt;
         const sp = Math.hypot(this.vx, this.vy);
@@ -1134,6 +1364,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.updateStamina(dtMs, walking, dir.x === 0 && dir.y === 0);
+    this.updatePlayerStatus(dtMs);
 
     // ---- attack hit window: sector in front of the player (rangePx, arcDeg) centred on the aim direction
     if (this.attackActive > 0) {
@@ -1154,7 +1385,11 @@ export class GameScene extends Phaser.Scene {
         this.attackHit.add(e.id);
         this.attackHits++;
         const sx = e.x, sy = e.y;
-        this.hitEnemy(e, sw.damage, this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
+        const wd = this.weaponId === 'practice' ? null : this.tuning.weapons[this.weaponId];
+        const tip = !!wd?.tipFrac && d > range * wd.tipFrac;     // 書籤鞭: the last stretch of the lash hits harder
+        this.hitEnemy(e, sw.damage * (tip ? (wd?.tipMult ?? 1.5) : 1), this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
+        if (tip) this.floatText(sx, sy - 24, '鞭梢', '#ff9ab8');
+        if (wd?.pullSpeed) this.pullEnemy(e, wd.pullSpeed, 34);
         this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
         this.spawnHitSpark(sx, sy);
         landed = true;
@@ -1164,6 +1399,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.updatePlayerBolts(dt);
+    this.updateDelayed(dtMs);
+    this.updateLobs(dtMs);
+    this.updatePuddles(dtMs);
+    this.updateBooms(dt, dtMs);
+    this.updateWhirl(dtMs);
+    this.updateFloorTraps(dtMs);
     this.updateTraps(dtMs);
     this.updateEnemies(dtMs);
     this.updateBolts(dt);
@@ -1173,7 +1414,7 @@ export class GameScene extends Phaser.Scene {
       if (e.spawnLeft > 0) continue;
       const reach = (t.player.size + e.def.size) / 2;
       if (e.dmg > 0 && Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
-        if (this.hurtPlayer(e.x, e.y, e.dmg, e)) {
+        if (this.hurtPlayer(e.x, e.y, e.dmg, e, this.enemyFx(e, 'contact'))) {
           if (this.stats.thorns > 0 && !this.dead) {
             // 荊棘書籤 (x3 with 荊棘書衣 when the shield blocked it)
             const mult = this.lastHitBlocked && this.stats.synergies.includes('thorn_jacket') ? 3 : 1;
@@ -1209,20 +1450,7 @@ export class GameScene extends Phaser.Scene {
     for (const e of [...this.enemies]) {
       e.flashLeft = Math.max(0, e.flashLeft - dtMs);
       if (e.spawnLeft > 0) { e.spawnLeft = Math.max(0, e.spawnLeft - dtMs); continue; }
-      e.soakLeft = Math.max(0, e.soakLeft - dtMs);
-      if (e.burnLeft > 0) {
-        // burn DoT: ticks every burnTickMs while it lasts
-        const tick = this.tuning.cards.burnTickMs;
-        e.burnTick -= dtMs;
-        e.burnLeft = Math.max(0, e.burnLeft - dtMs);
-        if (e.burnTick <= 0) {
-          e.burnTick += tick;
-          const wet = e.soakLeft > 0 && this.stats.synergies.includes('wet_ink') ? 1.5 : 1;
-          this.damageEnemy(e, e.burnDps * (tick / 1000) * this.stats.burnMult * wet, 0, 0, 0, 0);
-          if (!this.enemies.includes(e)) continue;
-        }
-        if (e.burnLeft <= 0) e.burnDps = 0;
-      }
+      if (!this.tickEnemyStatus(e, dtMs)) continue;   // burn / poison / bleed ticks, timers (and the enemy may have died)
       e.backoffLeft = Math.max(0, e.backoffLeft - dtMs);
       e.stunLeft = Math.max(0, e.stunLeft - dtMs);
       e.fireCd = Math.max(0, e.fireCd - dtMs);
@@ -1301,18 +1529,26 @@ export class GameScene extends Phaser.Scene {
     if (d > 1) this.moveEnemy(e, (dx / d) * Math.min(step, d), (dy / d) * Math.min(step, d));
   }
 
+  /** The status an enemy's attack of this kind inflicts on the player, if its floor has been reached. */
+  private enemyFx(e: Enemy, kind: 'contact' | 'bolt' | 'blast' | 'slam' | 'ring'): { status: StatusId; ms?: number } | undefined {
+    const f = e.def.inflict?.[kind];
+    return f && this.floor >= f.fromFloor ? { status: f.status, ms: f.ms } : undefined;
+  }
+
   private fireBolt(e: Enemy): void {
     const d = Math.hypot(this.px - e.x, this.py - e.y) || 1;
     const sp = e.def.boltSpeed ?? 200;
     const r = e.def.boltRadius ?? 5;
-    const obj = this.add.circle(e.x, e.y, r, 0x1a0f2e).setStrokeStyle(2, 0xb48cd8).setDepth(8);
-    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.dmgOf(e.def.boltDamage ?? 1), obj });
+    const fx = this.enemyFx(e, 'bolt');
+    const stroke = e.def.boltColor ? parseInt(e.def.boltColor.replace('#', ''), 16) : 0xb48cd8;
+    const obj = this.add.circle(e.x, e.y, r, 0x1a0f2e).setStrokeStyle(2, stroke).setDepth(8);
+    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.dmgOf(e.def.boltDamage ?? 1), obj, fx });
     e.fireCd = (e.def.fireCooldownMs ?? 1500) * e.cdm;
   }
 
-  private enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8): void {
+  private enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8, fx?: { status: StatusId; ms?: number }): void {
     const obj = this.add.circle(x, y, r, 0x1a0f2e).setStrokeStyle(2, stroke).setDepth(8);
-    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg, obj });
+    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg, obj, fx });
   }
 
   private setSt(e: Enemy, st: Enemy['st']): void {
@@ -1350,7 +1586,7 @@ export class GameScene extends Phaser.Scene {
         if (e.st === 'wind') {
           if (e.stT >= (d.windupMs ?? 650)) {
             const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = Phaser.Math.DegToRad(d.fanDeg ?? 24);
-            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8);
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8, this.enemyFx(e, 'bolt'));
             e.fireCd = (d.fireCooldownMs ?? 2300) * e.cdm;
             this.setSt(e, 'move');
           }
@@ -1371,8 +1607,8 @@ export class GameScene extends Phaser.Scene {
           if (e.stT >= (d.windupMs ?? 750)) {
             e.pat++;
             const a0 = Math.atan2(e.dy, e.dx);
-            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070);
-            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070);
+            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
+            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
             e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
             this.setSt(e, 'move');
           }
@@ -1405,7 +1641,7 @@ export class GameScene extends Phaser.Scene {
             const r = d.blastRadiusPx ?? 58;
             this.fxRing(e.x, e.y, 8, r, 260, 0xffa030);
             this.fxBurst(e.x, e.y, r, 0xff7a1a);
-            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.dmgOf(d.blastDamage ?? 1), null);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.dmgOf(d.blastDamage ?? 1), null, this.enemyFx(e, 'blast'));
             this.damageEnemy(e, 9999, 0, 0, 0, 0);
           }
           return;
@@ -1444,7 +1680,7 @@ export class GameScene extends Phaser.Scene {
         this.fxRing(e.tx, e.ty, 6, r, 260, 0xff5a3a);
         this.fxBurst(e.tx, e.ty, r, 0xff3a2a);
         this.cameras.main.shake(120, 0.006);
-        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.dmgOf(d.slamDamage ?? 1), null);
+        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.dmgOf(d.slamDamage ?? 1), null, this.enemyFx(e, 'slam'));
         e.combo = 0;
         if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(650, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
         e.dy = 0; this.setSt(e, 'rec'); return;
@@ -1452,7 +1688,7 @@ export class GameScene extends Phaser.Scene {
       if (pat === 'ring') {
         const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0);
         const off = (e.pat % 2) * (Math.PI / n);
-        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a);
+        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a, this.enemyFx(e, 'ring'));
         this.fxRing(e.x, e.y, 10, 60, 240, 0xff7a9a);
         this.setSt(e, 'rec'); return;
       }
@@ -1486,7 +1722,7 @@ export class GameScene extends Phaser.Scene {
       b.x += b.vx * dt; b.y += b.vy * dt;
       let gone = this.solidAt(b.x, b.y);
       if (!gone && Math.abs(b.x - this.px) < half + b.r && Math.abs(b.y - this.py) < half + b.r) {
-        if (this.hurtPlayer(b.x - b.vx * 0.05, b.y - b.vy * 0.05, b.dmg, null)) gone = true;
+        if (this.hurtPlayer(b.x - b.vx * 0.05, b.y - b.vy * 0.05, b.dmg, null, b.fx)) gone = true;
       }
       if (gone) { b.obj.destroy(); this.bolts = this.bolts.filter((k) => k !== b); }
     }
@@ -1563,13 +1799,14 @@ export class GameScene extends Phaser.Scene {
     }
     const finisher = !!w?.combo && step === w.combo.hits - 1;
     const cs = this.tuning.stamina.costs;
-    const cost = this.weaponId === 'quill' ? (finisher ? cs.quillFinisher : cs.quill) : this.weaponId === 'tome' ? cs.tome : this.weaponId === 'pen' ? cs.pen : cs.practice;
+    if (w?.kind === 'throw' && this.booms.length >= (w.maxBooks ?? 2)) return false;   // both books are still in the air: the throw simply waits
+    const cost = this.weaponId === 'quill' ? (finisher ? cs.quillFinisher : cs.quill) : cs[this.weaponId];
     if (!this.spend(cost)) return false;   // can't afford it: feedback (bar flash + 體力不足), the input is NOT silently eaten
     if (w?.combo) {
       this.comboStep = step;
       if (finisher) sw = { ...w.combo.finisher };
     } else {
-      this.comboStep = 0;
+      this.comboStep = this.weaponId === 'scissors' ? (this.comboStep === 0 ? 1 : 0) : 0;   // scissors alternate left / right blade
     }
     this.curSwing = sw;
     this.sinceSwing = 0;
@@ -1590,6 +1827,14 @@ export class GameScene extends Phaser.Scene {
       const sx = this.px + this.aim.x * 14, sy = this.py + this.aim.y * 14;
       const obj = this.add.circle(sx, sy, r, 0x2b1b55).setStrokeStyle(2, 0x9fe8ff).setDepth(8);
       this.playerBolts.push({ x: sx, y: sy, vx: this.aim.x * sp, vy: this.aim.y * sp, r, dist: 0, maxDist: sw.rangePx, pierce: this.stats.pierce, hit: new Set(), sw, obj });
+    } else if (w?.kind === 'lob') {
+      // 卷軸法杖: lob an ink ball to the cursor; it lands after flightMs and leaves a puddle
+      this.attackActive = 0; this.attackSwing = 110; this.attackSwingTotal = 110;
+      this.lobAt(this.lobTarget(w.rangePx), w.flightMs ?? 380, w.impactRadiusPx ?? 34, sw, w.puddle, false);
+    } else if (w?.kind === 'throw') {
+      // 迴旋書: flies out, turns around at max range (or a wall), comes back to the player; hits on both legs
+      this.attackActive = 0; this.attackSwing = 80; this.attackSwingTotal = 80;
+      this.booms.push({ x: this.px + this.aim.x * 14, y: this.py + this.aim.y * 14, dx: this.aim.x, dy: this.aim.y, phase: 'out', dist: 0, max: w.rangePx * this.stats.rangeMult, hit: new Set(), sw, spin: 0, age: 0 });
     } else {
       this.attackActive = sw.activeMs;
       this.attackSwing = sw.swingMs;
@@ -1605,7 +1850,7 @@ export class GameScene extends Phaser.Scene {
       return { damage: a.damage, rangePx: a.rangePx, arcDeg: a.arcDeg, cooldownMs: a.cooldownMs, activeMs: a.activeMs, swingMs: a.swingMs, hitStopMs: a.hitStopMs, knockbackSpeed: a.knockbackSpeed, enemyStunMs: a.enemyStunMs };
     }
     const w = this.tuning.weapons[id];
-    return { damage: w.damage, rangePx: w.rangePx, arcDeg: w.arcDeg, cooldownMs: w.cooldownMs, activeMs: w.activeMs, swingMs: w.swingMs, hitStopMs: w.hitStopMs, knockbackSpeed: w.knockbackSpeed, enemyStunMs: w.enemyStunMs };
+    return { damage: w.damage, rangePx: w.rangePx, arcDeg: w.arcDeg, cooldownMs: w.cooldownMs, activeMs: w.activeMs, swingMs: w.swingMs, hitStopMs: w.hitStopMs, knockbackSpeed: w.knockbackSpeed, enemyStunMs: w.enemyStunMs, fx: w.inflict };
   }
 
   private weaponName(id: WeaponSlot): string {
@@ -1617,13 +1862,18 @@ export class GameScene extends Phaser.Scene {
     this.curSwing = this.weaponStats(id);
     this.comboStep = -1;
     this.sinceSwing = 1e9;
+    this.booms = []; this.whirl = null; this.lobs = [];
+    if (id !== 'practice' && !this.weaponsSeen.has(id)) {
+      this.weaponsSeen.add(id);
+      try { window.localStorage.setItem(WEAPONS_KEY, JSON.stringify([...this.weaponsSeen])); } catch { /* private mode: the weapon codex just won't persist */ }
+    }
     if (announce) this.showBanner(`裝備：${this.weaponName(id)}`);
   }
 
   // ------------------------------------------------------------------ secondary attacks (right click / K)
 
   private secKind(): SecKind {
-    return this.weaponId === 'tome' ? 'slam' : this.weaponId === 'pen' ? 'spread' : 'thrust';
+    return SEC_KIND[this.weaponId] ?? 'thrust';
   }
 
   private secDef() {
@@ -1632,7 +1882,7 @@ export class GameScene extends Phaser.Scene {
 
   private secSwing(): SwingStats {
     const s = this.secDef();
-    return { damage: s.damage, rangePx: s.rangePx ?? 0, arcDeg: 0, cooldownMs: s.cooldownMs, activeMs: 0, swingMs: 0, hitStopMs: s.hitStopMs, knockbackSpeed: s.knockbackSpeed, enemyStunMs: s.enemyStunMs };
+    return { damage: s.damage, rangePx: s.rangePx ?? 0, arcDeg: s.arcDeg ?? 0, cooldownMs: s.cooldownMs, activeMs: 0, swingMs: 0, hitStopMs: s.hitStopMs, knockbackSpeed: s.knockbackSpeed, enemyStunMs: s.enemyStunMs, fx: s.inflict };
   }
 
   private updateSecondary(dtMs: number): void {
@@ -1648,7 +1898,7 @@ export class GameScene extends Phaser.Scene {
     if (this.sec.state === 'thrust') return;
     if (this.secBuffer <= 0 || this.secCd > 0 || !free) return;
     const scs = this.tuning.stamina.costs;
-    const scost = kind === 'thrust' ? scs.thrust : kind === 'slam' ? scs.slam : scs.spread;
+    const scost = scs[kind];
     if (!this.spend(scost)) { this.secBuffer = 0; return; }
     this.secPaid = scost * this.stats.staminaCostMult;
     this.updateAim();
@@ -1663,6 +1913,15 @@ export class GameScene extends Phaser.Scene {
       this.attackDir = { ...this.aim };
       return;
     }
+    this.attackDir = { ...this.aim };
+    if (kind === 'lasso') { this.doLasso(sd); return; }
+    if (kind === 'snip') { this.doSnip(sd); return; }
+    if (kind === 'drench') {
+      this.attackSwing = 110; this.attackSwingTotal = 110;
+      this.lobAt(this.lobTarget(sd.rangePx ?? 210), sd.flightMs ?? 420, sd.impactRadiusPx ?? 48, this.secSwing(), sd.puddle, true);
+      return;
+    }
+    if (kind === 'whirl') { this.startWhirl(sd); return; }
     // spread: a fan of short-range ink pellets
     const n = sd.pellets ?? 5, spread = Phaser.Math.DegToRad(sd.spreadDeg ?? 46), a0 = Math.atan2(this.aim.y, this.aim.x);
     const sw = this.secSwing();
@@ -1675,6 +1934,218 @@ export class GameScene extends Phaser.Scene {
     this.fanFx = { a: a0, spread, len: sd.rangePx ?? 230, born: this.time.now };
     this.attackDir = { ...this.aim };
     this.attackSwing = 90; this.attackSwingTotal = 90;
+  }
+
+  // ------------------------------------------------------------------ new weapons (M2.7): whip, scissors, scroll staff, boomerang book
+
+  private angleOk(e: Enemy, a0: number, halfRad: number): boolean {
+    const dx = e.x - this.px, dy = e.y - this.py, d = Math.hypot(dx, dy), er = e.def.size / 2;
+    const slack = d > er ? Math.asin(Math.min(1, er / d)) : Math.PI;
+    return Math.abs(Phaser.Math.Angle.Wrap(Math.atan2(dy, dx) - a0)) <= halfRad + slack;
+  }
+
+  /** Instant sector hit (secondary attacks). Returns how many enemies it hit. */
+  private sectorHit(sw: SwingStats, dir: { x: number; y: number }, range: number, arcDeg: number, hit: Set<number>): number {
+    const a0 = Math.atan2(dir.y, dir.x), half = Phaser.Math.DegToRad(arcDeg / 2);
+    let n = 0;
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || hit.has(e.id)) continue;
+      const d = Math.hypot(e.x - this.px, e.y - this.py);
+      if (d > range + e.def.size / 2 || !this.angleOk(e, a0, half)) continue;
+      hit.add(e.id); this.attackHits++; n++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, sw.damage, d > 0.5 ? (e.x - this.px) / d : dir.x, d > 0.5 ? (e.y - this.py) / d : dir.y, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+    return n;
+  }
+
+  /** Yank an enemy toward the player (stops pullTo px away). Guardians and turrets don't budge. */
+  private pullEnemy(e: Enemy, maxSpeed: number, stopPx: number): void {
+    if (!this.enemies.includes(e) || e.def.armor || e.def.behavior === 'turret') return;
+    const dx = this.px - e.x, dy = this.py - e.y, d = Math.hypot(dx, dy) || 1;
+    const need = d - stopPx - e.def.size / 2;
+    if (need < 2) return;
+    const v = Math.min(maxSpeed, Math.sqrt(2 * 900 * need));   // enemy knockback decays at 900 px/s^2
+    e.vx = (dx / d) * v; e.vy = (dy / d) * v;
+    e.stunLeft = Math.max(e.stunLeft, (v / 900) * 1000 + 20); e.windupLeft = 0; e.tele = null;
+  }
+
+  private addSlash(a: number, arc: number, r0: number, r1: number, ms: number, color: number, w = 3): void {
+    this.slashFx.push({ a, arc, r0, r1, born: this.time.now, ms, color, w });
+  }
+
+  /** 捲拉: hook up to maxTargets enemies in a narrow cone and drag them to the player. */
+  private doLasso(sd: SecondaryDef): void {
+    const range = (sd.rangePx ?? 150) * this.stats.rangeMult, half = Phaser.Math.DegToRad((sd.arcDeg ?? 56) / 2), a0 = Math.atan2(this.aim.y, this.aim.x);
+    const cand = this.enemies.filter((e) => e.spawnLeft <= 0 && Math.hypot(e.x - this.px, e.y - this.py) <= range + e.def.size / 2 && this.angleOk(e, a0, half))
+      .sort((a, b) => Math.hypot(a.x - this.px, a.y - this.py) - Math.hypot(b.x - this.px, b.y - this.py)).slice(0, sd.maxTargets ?? 3);
+    if (!cand.length) {
+      // whiffed: the stamina comes back and the cooldown is short, so a miss never costs much
+      this.refund(this.secPaid); this.secCd = 450; this.secUses--;
+      this.floatText(this.px, this.py - 26, '落空', '#cfc3a0');
+      this.addSlash(a0, 0, 10, range * 0.55, 160, 0x9a8aa8, 2);
+      return;
+    }
+    const sw = this.secSwing();
+    this.addSlash(a0, 0, 10, Math.min(range, Math.max(...cand.map((e) => Math.hypot(e.x - this.px, e.y - this.py)))), 200, 0xe86a8a, 4);
+    for (const e of cand) {
+      const d = Math.hypot(e.x - this.px, e.y - this.py) || 1, sx = e.x, sy = e.y;
+      this.attackHits++;
+      this.hitEnemy(e, sd.damage, (e.x - this.px) / d, (e.y - this.py) / d, sw);
+      this.pullEnemy(e, sd.pullSpeed ?? 560, sd.pullToPx ?? 40);
+      this.spawnHitSpark(sx, sy);
+    }
+    this.hitStopLeft = Math.max(this.hitStopLeft, sd.hitStopMs);
+  }
+
+  /** 雙剪: two wide crossing cuts, a moment apart (each can hit and re-apply bleed). */
+  private doSnip(sd: SecondaryDef): void {
+    const sw = this.secSwing(), range = (sd.rangePx ?? 60) * this.stats.rangeMult, arc = sd.arcDeg ?? 170;
+    const dir = { ...this.aim }, a0 = Math.atan2(dir.y, dir.x);
+    const cut = (flip: number) => {
+      if (this.dead) return;
+      this.sectorHit(sw, dir, range, arc, new Set());
+      this.addSlash(a0 + flip * 0.55, Phaser.Math.DegToRad(arc * 0.55), range - 18, range, 150, 0xe8f2ff, 4);
+    };
+    cut(-1);
+    this.delayed.push({ t: sd.gapMs ?? 130, fn: () => cut(1) });
+  }
+
+  private updateDelayed(dtMs: number): void {
+    for (const d of [...this.delayed]) {
+      d.t -= dtMs;
+      if (d.t <= 0) { this.delayed = this.delayed.filter((q) => q !== d); d.fn(); }
+    }
+  }
+
+  /** Where a lobbed ink ball lands: the cursor, clamped to range and stopped at the first wall. */
+  private lobTarget(range: number): { x: number; y: number } {
+    const maxR = range * this.stats.rangeMult;
+    let dx = this.aim.x, dy = this.aim.y, d = maxR * 0.7;
+    if (this.mouseSeen && this.cursorWorld) { dx = this.cursorWorld.x - this.px; dy = this.cursorWorld.y - this.py; d = Math.hypot(dx, dy); }
+    if (d < 1) { dx = this.aim.x; dy = this.aim.y; d = 1; }
+    const ux = dx / d, uy = dy / d, lim = Math.min(d, maxR);
+    let t = 0;
+    for (let s = 6; s <= lim; s += 6) { if (this.solidAt(this.px + ux * s, this.py + uy * s)) break; t = s; }
+    return { x: this.px + ux * t, y: this.py + uy * t };
+  }
+
+  private lobAt(tgt: { x: number; y: number }, flightMs: number, rad: number, sw: SwingStats, def: PuddleDef | undefined, big: boolean): void {
+    this.lobs.push({ x0: this.px, y0: this.py, x1: tgt.x, y1: tgt.y, t: 0, total: flightMs, rad, sw, def, big });
+  }
+
+  private updateLobs(dtMs: number): void {
+    for (const l of [...this.lobs]) {
+      l.t += dtMs;
+      if (l.t < l.total) continue;
+      this.lobs = this.lobs.filter((q) => q !== l);
+      this.fxRing(l.x1, l.y1, 6, l.rad, 280, l.big ? 0x7ad33a : 0x58c4a8);
+      this.fxBurst(l.x1, l.y1, l.rad, l.big ? 0x7ad33a : 0x58c4a8);
+      for (const e of [...this.enemies]) {
+        const d = Math.hypot(e.x - l.x1, e.y - l.y1);
+        if (e.spawnLeft > 0 || d > l.rad + e.def.size / 2) continue;
+        this.attackHits++;
+        const sx = e.x, sy = e.y;
+        this.hitEnemy(e, l.sw.damage, d > 0.5 ? (e.x - l.x1) / d : this.aim.x, d > 0.5 ? (e.y - l.y1) / d : this.aim.y, l.sw);
+        this.hitStopLeft = Math.max(this.hitStopLeft, l.sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+      }
+      if (l.def) {
+        this.puddles.push({ x: l.x1, y: l.y1, r: l.def.radiusPx, left: l.def.durationMs, total: l.def.durationMs, tick: 0, def: l.def, big: l.big });
+        const same = this.puddles.filter((p) => p.big === l.big);
+        for (let i = 0; i < same.length - l.def.max; i++) this.puddles = this.puddles.filter((p) => p !== same[i]);
+      }
+    }
+  }
+
+  private updatePuddles(dtMs: number): void {
+    for (const p of [...this.puddles]) {
+      p.left -= dtMs; p.tick -= dtMs;
+      if (p.tick <= 0) {
+        p.tick += p.def.tickMs;
+        for (const e of [...this.enemies]) {
+          if (e.spawnLeft > 0 || Math.hypot(e.x - p.x, e.y - p.y) > p.r + e.def.size / 4) continue;
+          this.applyEnemyStatus(e, p.def.status, p.def.ms, p.def.power > 0 ? p.def.power : undefined);
+          this.damageEnemy(e, p.def.dmg * this.stats.dmgMult * this.weakMult(), 0, 0, 0, 0);
+        }
+      }
+      if (p.left <= 0) this.puddles = this.puddles.filter((q) => q !== p);
+    }
+  }
+
+  private boomHit(b: Boom): void {
+    const half = this.tuning.weapons.boomerang.boltRadius ?? 10;
+    const dir = b.phase === 'out' ? { x: b.dx, y: b.dy } : (() => { const d = Math.hypot(this.px - b.x, this.py - b.y) || 1; return { x: (this.px - b.x) / d, y: (this.py - b.y) / d }; })();
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || b.hit.has(e.id)) continue;
+      if (Math.abs(e.x - b.x) > e.def.size / 2 + half || Math.abs(e.y - b.y) > e.def.size / 2 + half) continue;
+      b.hit.add(e.id); this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, b.sw.damage, dir.x, dir.y, b.sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, b.sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+  }
+
+  private updateBooms(dt: number, dtMs: number): void {
+    const wd = this.tuning.weapons.boomerang;
+    for (const b of [...this.booms]) {
+      b.age += dtMs; b.spin += dt * 16;
+      const sp = (b.phase === 'out' ? wd.outSpeed : wd.backSpeed) ?? 450, total = sp * dt, steps = Math.max(1, Math.ceil(total / 4));
+      let caught = false;
+      for (let i = 0; i < steps && !caught; i++) {
+        const s = total / steps;
+        if (b.phase === 'out') {
+          const nx = b.x + b.dx * s, ny = b.y + b.dy * s;
+          if (this.solidAt(nx, ny) || b.dist >= b.max) { b.phase = 'back'; b.hit.clear(); }
+          else { b.x = nx; b.y = ny; b.dist += s; }
+        } else {
+          const tx = this.px - b.x, ty = this.py - b.y, d = Math.hypot(tx, ty);
+          if (d < 16) { caught = true; break; }
+          b.x += (tx / d) * Math.min(s, d); b.y += (ty / d) * Math.min(s, d);
+        }
+        this.boomHit(b);
+      }
+      if (caught || b.age > 4000) {
+        this.booms = this.booms.filter((q) => q !== b);
+        if (caught && (wd.catchRefund ?? 0) > 0 && this.stamina < this.tuning.stamina.max) {
+          this.stamina = Math.min(this.tuning.stamina.max, this.stamina + (wd.catchRefund ?? 0)); this.updateExhausted();
+          this.fxBurst(this.px, this.py, 14, 0xe8b04a); this.beep(780, 50, 'triangle', 0.03);
+        }
+      }
+    }
+  }
+
+  private startWhirl(sd: SecondaryDef): void {
+    this.whirl = { left: sd.durationMs ?? 2400, total: sd.durationMs ?? 2400, ang: Math.atan2(this.aim.y, this.aim.x), rehit: new Map(), sw: this.secSwing(), orbit: sd.orbitPx ?? 54, radius: sd.hitRadiusPx ?? 16, rehitMs: sd.rehitMs ?? 350 };
+    this.fxRing(this.px, this.py, 8, (sd.orbitPx ?? 54) + 14, 260, 0xe8b04a);
+  }
+
+  private whirlBooks(): Array<{ x: number; y: number }> {
+    const w = this.whirl;
+    return w ? [0, Math.PI].map((o) => ({ x: this.px + Math.cos(w.ang + o) * w.orbit, y: this.py + Math.sin(w.ang + o) * w.orbit })) : [];
+  }
+
+  private updateWhirl(dtMs: number): void {
+    const w = this.whirl;
+    if (!w) return;
+    w.left -= dtMs;
+    w.ang += (this.tuning.weapons.boomerang.secondary.spinRadPerSec ?? 8) * (dtMs / 1000);
+    for (const [id, ms] of [...w.rehit]) { if (ms - dtMs <= 0) w.rehit.delete(id); else w.rehit.set(id, ms - dtMs); }
+    for (const bk of this.whirlBooks()) {
+      for (const b of [...this.bolts]) if (Math.hypot(b.x - bk.x, b.y - bk.y) < w.radius + b.r + 4) { b.obj.destroy(); this.bolts = this.bolts.filter((q) => q !== b); this.fxBurst(b.x, b.y, 10, 0xe8b04a); }
+      for (const e of [...this.enemies]) {
+        if (e.spawnLeft > 0 || w.rehit.has(e.id) || Math.hypot(e.x - bk.x, e.y - bk.y) > w.radius + e.def.size / 2) continue;
+        w.rehit.set(e.id, w.rehitMs); this.attackHits++;
+        const d = Math.hypot(e.x - this.px, e.y - this.py) || 1, sx = e.x, sy = e.y;
+        this.hitEnemy(e, w.sw.damage, (e.x - this.px) / d, (e.y - this.py) / d, w.sw);
+        this.hitStopLeft = Math.max(this.hitStopLeft, w.sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+      }
+    }
+    if (w.left <= 0) this.whirl = null;
   }
 
   private thrustHits(): void {
@@ -1744,7 +2215,7 @@ export class GameScene extends Phaser.Scene {
       this.stamina = Math.max(0, this.stamina - s.walkDrainPerSec * this.stats.staminaCostMult * dt);
       if (this.exhausted) this.stamina = Math.min(s.max, this.stamina + s.exhaustedTrickle * dt); // catching your breath while shuffling along
     } else if (this.staminaIdle >= s.regenDelayMs) {
-      this.stamina = Math.min(s.max, this.stamina + s.regenPerSec * (still ? s.idleRegenMult : 1) * dt);
+      this.stamina = Math.min(s.max, this.stamina + s.regenPerSec * (still ? s.idleRegenMult : 1) * (this.pst.has('fatigue') ? this.tuning.status.player.fatigue.regenMult : 1) * dt);
     }
     this.updateExhausted();
     if (this.exhausted) this.exhaustedMs += dtMs;
@@ -1894,21 +2365,29 @@ export class GameScene extends Phaser.Scene {
     if (this.bag.count(id) <= 0) return refuse('沒有了');
     if (def.kind === 'hp' && this.hp >= this.maxHp()) return refuse('生命已滿');
     if (def.kind === 'stamina' && this.stamina >= this.tuning.stamina.max - 0.5) return refuse('體力已滿');
+    const cleanseIds: StatusId[] = tun.cleanse === 'all' ? STATUS_DEFS.map((s) => s.id) : ['burn', 'poison', 'bleed'];
+    if (def.kind === 'cleanse' && !this.pst.list.some((s) => cleanseIds.includes(s.id))) return refuse('沒有異常狀態');
     this.bag.take(id);
+    let msg = `+${tun.amount} ${def.kind === 'hp' ? '生命' : '體力'}`;
     if (def.kind === 'hp') this.hp = Math.min(this.maxHp(), this.hp + tun.amount);
-    else { this.stamina = Math.min(this.tuning.stamina.max, this.stamina + tun.amount); this.updateExhausted(); }
+    else if (def.kind === 'stamina') { this.stamina = Math.min(this.tuning.stamina.max, this.stamina + tun.amount); this.updateExhausted(); }
+    else { const n = this.cleansePlayer(tun.cleanse ?? 'dot'); msg = tun.cleanse === 'all' ? `淨化 ×${n}` : `解除 ×${n}`; }
     this.useCd = this.tuning.items.useCooldownMs;
     this.itemUses++;
     flash(0x7fff8a);
     this.fxBurst(this.px, this.py, 22, cssToInt(def.color));
-    this.floatText(this.px, this.py - 26, `+${tun.amount} ${def.kind === 'hp' ? '生命' : '體力'}`, def.kind === 'hp' ? '#7fff8a' : '#9fe8ff');
+    this.floatText(this.px, this.py - 26, msg, def.kind === 'hp' ? '#7fff8a' : def.kind === 'stamina' ? '#9fe8ff' : '#bfe8ff');
     this.beep(520, 90, 'triangle', 0.05, 880);
     this.refreshBag();
     return true;
   }
 
   /** Bot helper: use the best-fitting item of a kind. */
-  private useBest(kind: 'hp' | 'stamina'): boolean {
+  private useBest(kind: 'hp' | 'stamina' | 'cleanse'): boolean {
+    if (kind === 'cleanse') {
+      const c = ITEMS.find((d) => d.kind === 'cleanse' && this.bag.count(d.id) > 0);
+      return c ? this.useItem(c.id, this.hotbar.indexOf(c.id)) : false;
+    }
     const need = kind === 'hp' ? this.maxHp() - this.hp : this.tuning.stamina.max - this.stamina;
     const opts = ITEMS.filter((d) => d.kind === kind && this.bag.count(d.id) > 0).map((d) => ({ id: d.id, a: this.tuning.items.types[d.id].amount })).sort((a, b) => a.a - b.a);
     if (!opts.length) return false;
@@ -1969,7 +2448,7 @@ export class GameScene extends Phaser.Scene {
   private itemInfoText(id: string): string {
     const def = itemById(id);
     if (!def) return '';
-    return `${def.icon} ${def.name}    持有 ${this.bag.count(id)}\n${itemEffectText(def, this.tuning.items.types[id].amount)}    ${def.flavor}`;
+    return `${def.icon} ${def.name}    持有 ${this.bag.count(id)}\n${itemEffectText(def, this.tuning.items.types[id].amount, this.tuning.items.types[id].cleanse)}    ${def.flavor}`;
   }
 
   private buildBagPanel(): void {
@@ -2022,6 +2501,16 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(col, 1).fillRect(x - 5 * s, yy - 1 * s, 10 * s, 9 * s);
       g.fillStyle(0xd8d0c0, 1).fillRect(x - 3 * s, yy - 9 * s, 6 * s, 6 * s);
       g.fillStyle(0x8a5a2a, 1).fillRect(x - 3 * s, yy - 11 * s, 6 * s, 3 * s);
+    } else if (def.kind === 'cleanse') {
+      if (id === 'cleanse_small') {
+        g.fillStyle(0xf4ecd0, 1).fillRect(x - 5, yy - 10, 10, 18);                 // a bookmark with a green leaf
+        g.fillStyle(col, 1).fillTriangle(x - 4, yy + 8, x + 4, yy + 8, x, yy + 2).fillCircle(x, yy - 3, 4);
+        g.lineStyle(1, 0x2a5a20, 1).lineBetween(x, yy - 6, x, yy);
+      } else {
+        g.fillStyle(0xe8f4ff, 0.9).fillRect(x - 6, yy - 3, 12, 11).fillRect(x - 3, yy - 8, 6, 5); // a clear vial with a bright drop
+        g.fillStyle(col, 1).fillCircle(x, yy + 3, 3.5);
+        g.lineStyle(1, 0xffffff, 1).lineBetween(x - 9, yy - 8, x - 6, yy - 5).lineBetween(x + 9, yy - 8, x + 6, yy - 5);
+      }
     } else if (!big) {
       g.fillStyle(col, 1).fillRect(x - 4, yy - 10, 8, 17).fillTriangle(x - 4, yy + 7, x + 4, yy + 7, x, yy + 1);
       g.fillStyle(0x1a1420, 1).fillTriangle(x - 4, yy + 7, x + 4, yy + 7, x, yy + 2);
@@ -2043,6 +2532,7 @@ export class GameScene extends Phaser.Scene {
     // quaff like a person would: a stamina item when drained, ink when hurt
     if (this.useCd <= 0) {
       if (this.stamina < 15 && this.useBest('stamina')) { /* done */ } else if (this.hp <= 2 && this.useBest('hp')) { /* done */ }
+      else if (this.hp <= 3 && this.pst.list.some((s) => s.id === 'burn' || s.id === 'poison' || s.id === 'bleed') && this.useBest('cleanse')) { /* done */ }
     }
     if (!best) {
       this.mouseDown = false;
@@ -2052,12 +2542,13 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.cursorWorld = { x: best.x, y: best.y }; this.mouseSeen = true;
-    const pen = this.weaponId === 'pen';
-    this.mouseDown = bd <= (pen ? 280 : this.curSwing.rangePx * this.stats.rangeMult * 1.1 + best.def.size / 2); // like a person: swing when something is in reach
-    const want = pen ? 150 : this.curSwing.rangePx * 0.6;
+    const whip = this.weaponId === 'whip', pen = this.weaponId === 'pen', staff = this.weaponId === 'staff', boom = this.weaponId === 'boomerang', far = pen || staff || boom || whip;
+    const reach = pen ? 280 : whip ? this.curSwing.rangePx * this.stats.rangeMult : staff ? 240 : boom ? 200 * this.stats.rangeMult : this.curSwing.rangePx * this.stats.rangeMult * 1.1 + best.def.size / 2;
+    this.mouseDown = bd <= reach; // like a person: swing when something is in reach
+    const want = pen ? 150 : whip ? this.curSwing.rangePx * this.stats.rangeMult * 0.8 : staff ? 170 : boom ? 140 : this.curSwing.rangePx * (this.weaponId === 'scissors' ? 0.85 : 0.6);
     const toward = { x: (best.x - this.px) / (bd || 1), y: (best.y - this.py) / (bd || 1) };
     if (bd > want + 10) this.botDir = toward;
-    else if (pen && bd < want - 40) this.botDir = { x: -toward.x, y: -toward.y };
+    else if (far && bd < want - 40) this.botDir = { x: -toward.x, y: -toward.y };
     // threats: telegraphed attacks + incoming bolts, with a human-ish reaction delay
     let evade: { x: number; y: number } | null = null;
     const px = this.px, py = this.py;
@@ -2079,6 +2570,25 @@ export class GameScene extends Phaser.Scene {
       const sp = Math.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
       const along = (px - b.x) * ux + (py - b.y) * uy, perp = (px - b.x) * uy - (py - b.y) * ux;
       if (along > 0 && along < 110 && Math.abs(perp) < 20) { const s = perp >= 0 ? 1 : -1; evade = { x: uy * s, y: -ux * s }; }
+    }
+    for (const a of this.botBlind ? [] : this.arrows) {
+      if (evade) break;
+      const ux = Math.sign(a.vx) || 1, along = (px - a.x) * ux, perp = py - a.y;
+      if (along > 0 && along < 150 && Math.abs(perp) < 24) evade = { x: 0, y: perp >= 0 ? 1 : -1 };
+    }
+    // floor traps: step off a tile that is winding up / firing, stay out of an armed arrow lane, and give every trap a wide berth
+    const T = this.tuning.traps;
+    let rx = 0, ry = 0;
+    for (const tr of this.botBlind ? [] : this.floorTraps) {
+      const dx = px - tr.x, dy = py - tr.y, d = Math.hypot(dx, dy) || 1, armed = tr.phase === 'warn' || tr.phase === 'active';
+      if (!evade && armed && (tr.kind === 'blade' || tr.kind === 'vent') && d < (tr.kind === 'vent' ? T.vent.radiusPx + 16 : 34)) evade = { x: dx / d, y: dy / d };
+      if (!evade && armed && tr.kind === 'plate' && tr.lane && Math.abs(py - tr.lane.y0) < 26 && px > Math.min(tr.lane.x0, tr.lane.x1) - 10 && px < Math.max(tr.lane.x0, tr.lane.x1) + 10) evade = { x: 0, y: py >= tr.lane.y0 ? 1 : -1 };
+      const keep = tr.kind === 'vent' ? T.vent.radiusPx + 26 : 52;
+      if (d < keep) { const w = (keep - d) / keep; rx += (dx / d) * w; ry += (dy / d) * w; }
+    }
+    if (!evade && (rx || ry)) {
+      const bx = this.botDir.x + rx * 1.8, by = this.botDir.y + ry * 1.8, bl = Math.hypot(bx, by) || 1;
+      this.botDir = { x: bx / bl, y: by / bl };
     }
     if (evade) {
       this.botReact += dtMs;
@@ -2113,7 +2623,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private enemySpeed(e: Enemy): number {
-    return e.def.speed * e.spd * (e.soakLeft > 0 ? 1 - this.stats.soakSlow : 1);
+    const sl = e.fx.get('slow');
+    return e.def.speed * e.spd * (sl ? 1 - sl.power : 1);
   }
 
   // ------------------------------------------------------------------ page cards (M2)
@@ -2211,7 +2722,7 @@ export class GameScene extends Phaser.Scene {
     this.panelUi = null;
     if (!this.bagOpen) { this.bagSel = null; this.bagDrag = false; this.bagRects = []; this.bagInfo = null; }
     if (this.tabOpen) this.buildTabPanel();
-    if (this.codexOpen) this.buildCodexPanel();
+    if (this.codexOpen) { if (!wasCodex) this.codexPage = 0; this.buildCodexPanel(); }
     if (this.bagOpen) this.buildBagPanel();
     if (this.tabOpen || this.codexOpen || this.bagOpen) { this.mouseDown = false; this.attackBuffer = 0; }
   }
@@ -2241,26 +2752,100 @@ export class GameScene extends Phaser.Scene {
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
   }
 
+  private setCodexPage(n: number): void {
+    const pages = 4;
+    this.codexPage = ((n % pages) + pages) % pages;
+    if (this.codexOpen) { this.panelUi?.destroy(); this.panelUi = null; this.buildCodexPanel(); }
+  }
+
+  private codexClick(): void {
+    const w = this.cursorWorld;
+    const t = w ? this.codexTabs.find((q) => w.x >= q.x && w.x <= q.x + q.w && w.y >= q.y && w.y <= q.y + q.h) : undefined;
+    if (t) this.setCodexPage(t.page);
+  }
+
   private buildCodexPanel(): void {
     const items: Phaser.GameObjects.GameObject[] = [];
     items.push(this.add.rectangle(400, 240, 780, 460, 0x0c0814, 0.96).setStrokeStyle(3, 0xc9a24a));
     const got = CARDS.filter((c) => this.codex.has(c.id)).length;
-    items.push(this.add.text(400, 30, `圖鑑    已收集 ${got} / ${CARDS.length}`, { fontFamily: FONT, fontSize: '22px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
-    const cols = 5, cw = 150, ch = 92;
-    CARDS.forEach((c, i) => {
-      const x = 400 - (cols * cw) / 2 + (i % cols) * cw + 4, y = 52 + Math.floor(i / cols) * ch;
+    const wGot = WEAPON_IDS.filter((w) => this.weaponsSeen.has(w)).length;
+    items.push(this.add.text(30, 14, `圖鑑  卡片 ${got}/${CARDS.length}  武器 ${wGot}/${WEAPON_IDS.length}`, { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
+    const tabs = ['卡片 1/2', '卡片 2/2', '武器', '狀態・陷阱'];
+    this.codexTabs = [];
+    tabs.forEach((label, i) => {
+      const w = 104, x = 784 - (tabs.length - i) * (w + 6) + 6, y = 10, on = i === this.codexPage;
+      items.push(this.add.rectangle(x + w / 2, y + 13, w, 26, on ? 0x2a2040 : 0x15101f, 1).setStrokeStyle(on ? 3 : 2, on ? 0xf4d35e : 0x5a4a6a));
+      items.push(this.add.text(x + w / 2, y + 13, label, { fontFamily: FONT, fontSize: '14px', color: on ? '#f4d35e' : '#a898b8', fontStyle: on ? 'bold' : 'normal' }).setOrigin(0.5));
+      this.codexTabs.push({ page: i, x, y, w, h: 26 });
+    });
+    if (this.codexPage >= 2) { this.buildCodexExtra(items); this.panelUi = this.add.container(0, 0, items).setDepth(62); return; }
+    const cols = 5, cw = 150, ch = 124, per = 15, first = this.codexPage * per;
+    CARDS.slice(first, first + per).forEach((c, k) => {
+      const i = k;
+      const x = 400 - (cols * cw) / 2 + (i % cols) * cw + 4, y = 50 + Math.floor(i / cols) * ch;
       const known = this.codex.has(c.id);
       const col = known ? RARITY_COLOR[c.rarity] : 0x3a3248;
       items.push(this.add.rectangle(x + (cw - 8) / 2, y + (ch - 8) / 2, cw - 8, ch - 8, 0x1c1528, 1).setStrokeStyle(2, col));
       if (known) {
         items.push(this.add.text(x + 6, y + 4, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-        items.push(this.add.text(x + 6, y + 24, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, cw - 20, 58));
+        items.push(this.add.text(x + 6, y + 26, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 2, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, cw - 20, 86));
       } else {
         items.push(this.add.text(x + (cw - 8) / 2, y + (ch - 8) / 2, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5));
       }
     });
-    items.push(this.add.text(400, 458, 'C / Esc 關閉    圖鑑存在這台電腦的瀏覽器裡，死亡重來也不會消失', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.text(400, 458, '←/→ 或 A/D 換頁    C / Esc 關閉    圖鑑存在這台電腦的瀏覽器裡，死亡重來也不會消失', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
+  }
+
+  /** Codex pages 3 and 4: weapons you have held, and a legend of statuses and traps. */
+  private buildCodexExtra(items: Phaser.GameObjects.GameObject[]): void {
+    const txt = (x: number, y: number, s: string, size: number, color: string, extra: Phaser.Types.GameObjects.Text.TextStyle = {}) =>
+      items.push(this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, ...extra }));
+    if (this.codexPage === 2) {
+      const kindName: Record<string, string> = { melee: '近戰', ranged: '遠程', lob: '拋擲', throw: '迴旋' };
+      WEAPON_IDS.forEach((id, i) => {
+        const col = i % 2, row = Math.floor(i / 2), x = 22 + col * 384, y = 50 + row * 100, known = this.weaponsSeen.has(id);
+        const wd = this.tuning.weapons[id], info = WEAPON_INFO.find((w) => w.id === id)!;
+        const c = cssToInt(wd.color);
+        items.push(this.add.rectangle(x + 186, y + 46, 372, 94, 0x1c1528, 1).setStrokeStyle(2, known ? c : 0x3a3248));
+        if (!known) { items.push(this.add.text(x + 186, y + 46, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5)); return; }
+        txt(x + 8, y + 4, `${info.icon} ${wd.name}`, 15, wd.color, { fontStyle: 'bold' });
+        txt(x + 150, y + 6, `${kindName[wd.kind]}・右鍵：${wd.secondary.name}${id === this.weaponId ? '（持有中）' : ''}`, 12, '#a898b8');
+        items.push(this.add.text(x + 8, y + 23, info.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, 354, 33));
+        items.push(this.add.text(x + 8, y + 58, info.sec, { fontFamily: FONT, fontSize: '12px', color: '#9fe8ff', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, 354, 33));
+      });
+      txt(30, 458, '←/→ 換頁    C / Esc 關閉    武器：踩上起始房台座、或在寶物房撿到後就會記錄在這裡', 13, '#cfc3a0');
+      return;
+    }
+    const src: Record<string, string> = {
+      burn: '來源：火墨噴口、餘燼抄寫員的火彈（第 3 層）、炸彈爆炸（第 4 層）。翻滾可撲滅',
+      poison: '來源：蠹蟲接觸（第 3 層起）、毒墨池。每 1.6 秒 1 傷害；再中毒會疊層（最多 3），每層多撐 1.6 秒',
+      slow: '來源：墨池、吐墨敵人的墨彈。移動速度 ×0.6',
+      stun: '來源：守門者與館長的重壓。0.45 秒，之後 1.5 秒免疫',
+      bleed: '來源：衝鋒書的撞擊（第 4 層起）。每走 300 像素受 1 傷害',
+      weaken: '來源：書架砲台的金彈。造成的傷害 ×0.7',
+      fatigue: '來源：館長的彈幕環。體力回復 ×0.4',
+    };
+    txt(22, 44, '異常狀態（頭上與左上角有圖示與倒數）', 14, '#f4d35e', { fontStyle: 'bold' });
+    STATUS_DEFS.forEach((s, i) => {
+      const y = 70 + i * 54;
+      items.push(this.add.rectangle(34, y + 12, 22, 22, 0x1c1528, 1).setStrokeStyle(2, s.color));
+      items.push(this.add.text(34, y + 12, s.icon, { fontFamily: FONT, fontSize: '14px', color: s.css, fontStyle: 'bold' }).setOrigin(0.5));
+      txt(54, y, `${s.name}`, 14, s.css, { fontStyle: 'bold' });
+      items.push(this.add.text(104, y + 1, s.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', wordWrap: { width: 270, useAdvancedWrap: true } }).setCrop(0, 0, 270, 18));
+      items.push(this.add.text(54, y + 19, src[s.id], { fontFamily: FONT, fontSize: '11px', color: '#9a8aa8', wordWrap: { width: 330, useAdvancedWrap: true } }).setCrop(0, 0, 330, 30));
+    });
+    txt(408, 44, '陷阱（先看到紅色警告，再造成傷害）', 14, '#f4d35e', { fontStyle: 'bold' });
+    TRAP_INFO.forEach((tr, i) => {
+      const y = 70 + i * 66;
+      items.push(this.add.rectangle(560, y + 28, 372, 60, 0x1c1528, 1).setStrokeStyle(2, 0x6b5a8a));
+      txt(382 + 22, y + 2, `${tr.name}`, 14, '#ffb070', { fontStyle: 'bold' });
+      txt(520, y + 4, `第 ${tr.from} 層起`, 12, '#a898b8');
+      items.push(this.add.text(404, y + 22, tr.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: 350, useAdvancedWrap: true } }).setCrop(0, 0, 350, 38));
+    });
+    txt(408, 342, '對付的方法', 14, '#f4d35e', { fontStyle: 'bold' });
+    items.push(this.add.text(408, 364, '・解毒書籤：清除燃燒／墨毒／流血\n・淨化墨水：清除全部，之後 3 秒免疫新狀態\n・防蠹書套（卡片）：狀態持續時間 −40%\n・翻滾的無敵時間可以穿過陷阱，也會撲滅火焰\n・陷阱也會傷敵人：把他們引過去', { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 4 }));
+    txt(30, 458, '←/→ 換頁    C / Esc 關閉', 13, '#cfc3a0');
   }
 
   /** HUD: owned cards as small icons along the bottom-left; hover for a tooltip. */
@@ -2342,7 +2927,17 @@ export class GameScene extends Phaser.Scene {
 
   private pedestalsHere(): Array<{ weapon: WeaponId; x: number; y: number }> {
     if (this.mode !== 'dungeon' || !this.layout || this.floor !== 1 || this.roomId !== this.layout.startId) return [];
-    return PEDESTALS.map((p) => ({ weapon: p.weapon, x: (p.c + 0.5) * TILE, y: (p.r + 0.5) * TILE }));
+    return [
+      ...CORE_PEDESTALS.map((p) => ({ weapon: p.weapon, x: (p.c + 0.5) * TILE, y: (p.r + 0.5) * TILE })),
+      ...this.extraPed.map((w, i) => ({ weapon: w, x: (EXTRA_PEDESTAL_COLS[i] + 0.5) * TILE, y: 11.5 * TILE })),
+    ];
+  }
+
+  /** Two of the four newer weapons are on pedestals in the start room this run (seeded by the run seed). */
+  private rollPedestalExtras(): WeaponId[] {
+    const rng = rewardRng(this.seed, 0, 0, 'pedestals'), pool = [...EXTRA_WEAPONS], out: WeaponId[] = [];
+    for (let i = 0; i < 2; i++) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    return out;
   }
 
   /** Card drops, ground weapons (swap: old one is dropped) and start-room weapon pedestals. */
@@ -2407,6 +3002,115 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // ------------------------------------------------------------------ floor traps (陷阱)
+
+  private buildFloorTraps(id: number): void {
+    this.floorTraps = []; this.arrows = [];
+    if (this.mode !== 'dungeon' || this.layout.rooms[id].type !== 'combat') return;
+    for (const s of planTraps(this.seed, this.floor, id, this.template, this.tuning.traps)) this.floorTraps.push(this.makeTrap(s, this.tuning.traps.graceMs + s.offset));
+  }
+
+  private makeTrap(s: TrapSpec, idleLen: number): FloorTrap {
+    let lane: FloorTrap['lane'] = null;
+    if (s.kind === 'plate' && s.shooter) {
+      const dir = s.shooter.dir === 'e' ? 1 : -1, r = s.shooter.r;
+      let c = s.shooter.c + dir;
+      while (c > 0 && c < COLS - 1 && this.grid[r][c] !== WALL) c += dir;
+      lane = { x0: dir > 0 ? (s.shooter.c + 1) * TILE : s.shooter.c * TILE, y0: (r + 0.5) * TILE, x1: dir > 0 ? c * TILE : (c + 1) * TILE, y1: (r + 0.5) * TILE, dir };
+    }
+    return { id: this.nextTrapId++, kind: s.kind, c: s.c, r: s.r, x: (s.c + 0.5) * TILE, y: (s.r + 0.5) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
+  }
+
+  private spawnTrapAt(kind: TrapKind, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void {
+    const dir = o?.shooterDir ?? 'e';
+    const spec: TrapSpec = { kind, c, r, offset: 0, toxic: o?.toxic, shooter: kind === 'plate' ? { c: dir === 'e' ? 0 : COLS - 1, r, dir } : undefined };
+    this.floorTraps.push(this.makeTrap(spec, o?.idleMs ?? 0));
+  }
+
+  private trapActive(tr: FloorTrap): boolean { return tr.phase === 'active'; }
+
+  /** Phases: idle -> warn (visible telegraph, never skipped) -> active (damage) -> idle. Plates wait for something to step on them. */
+  private updateFloorTraps(dtMs: number): void {
+    const T = this.tuning.traps;
+    for (const tr of this.floorTraps) {
+      tr.t += dtMs; tr.cd = Math.max(0, tr.cd - dtMs);
+      if (tr.kind === 'blade' || tr.kind === 'vent') {
+        const cfg = tr.kind === 'blade' ? T.blade : T.vent;
+        if (tr.phase === 'idle' && tr.t >= tr.idleLen) { tr.phase = 'warn'; tr.t = 0; }
+        else if (tr.phase === 'warn' && tr.t >= cfg.warnMs) { tr.phase = 'active'; tr.t = 0; tr.hit.clear(); this.beep(tr.kind === 'blade' ? 260 : 150, 110, 'sawtooth', 0.03, 90); }
+        else if (tr.phase === 'active' && tr.t >= cfg.activeMs) { tr.phase = 'idle'; tr.t = 0; tr.idleLen = cfg.idleMs; }
+        if (tr.phase === 'active') this.trapDamage(tr);
+      } else if (tr.kind === 'pool') {
+        this.poolEffects(tr);
+      } else if (tr.kind === 'plate') {
+        if (tr.phase === 'idle' && tr.t >= tr.idleLen && this.plateStepped(tr)) { tr.phase = 'warn'; tr.t = 0; this.beep(420, 70, 'square', 0.03); }
+        else if (tr.phase === 'warn' && tr.t >= T.plate.warnMs) {
+          tr.phase = 'active'; tr.t = 0;
+          if (tr.lane) this.arrows.push({ x: tr.lane.x0, y: tr.lane.y0, vx: tr.lane.dir * T.plate.arrowSpeed, vy: 0, hit: new Set() });
+          this.beep(300, 90, 'sawtooth', 0.03, 180);
+        } else if (tr.phase === 'active' && tr.t >= 250) { tr.phase = 'rest'; tr.t = 0; }
+        else if (tr.phase === 'rest' && tr.t >= T.plate.rearmMs) { tr.phase = 'idle'; tr.t = 0; tr.idleLen = 0; }
+      }
+    }
+    this.updateArrows(dtMs / 1000);
+  }
+
+  private plateStepped(tr: FloorTrap): boolean {
+    if (Math.abs(this.px - tr.x) < 13 && Math.abs(this.py - tr.y) < 13) return true;
+    return this.enemies.some((e) => e.spawnLeft <= 0 && Math.abs(e.x - tr.x) < 13 && Math.abs(e.y - tr.y) < 13);
+  }
+
+  /** Blade / vent damage while ACTIVE. Player goes through hurtPlayer (so dodge i-frames and shields work); enemies are hurt once per activation. */
+  private trapDamage(tr: FloorTrap): void {
+    const T = this.tuning.traps, vent = tr.kind === 'vent';
+    const R = T.vent.radiusPx;
+    const inside = (x: number, y: number, pad: number) => vent ? Math.hypot(x - tr.x, y - tr.y) < R + pad : Math.abs(x - tr.x) < 16 + pad && Math.abs(y - tr.y) < 16 + pad;
+    if (!this.dead && inside(this.px, this.py, vent ? 4 : 2)) {
+      if (this.hurtPlayer(tr.x, tr.y, vent ? T.damage.vent : T.damage.blade, null, vent ? { status: 'burn' } : undefined)) this.trapHits++;
+    }
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || tr.hit.has(e.id) || !inside(e.x, e.y, e.def.size / 4)) continue;
+      tr.hit.add(e.id);
+      this.damageEnemy(e, vent ? T.enemyDamage.vent : T.enemyDamage.blade, 0, 0, 0, 80);
+      if (vent) this.applyEnemyStatus(e, 'burn', 2000, 1);
+      this.spawnHitSpark(e.x, e.y);
+    }
+  }
+
+  private poolEffects(tr: FloorTrap): void {
+    const T = this.tuning.traps;
+    const inP = (x: number, y: number) => Math.abs(x - tr.x) < 16 && Math.abs(y - tr.y) < 16;
+    const tick = tr.toxic && tr.cd <= 0;
+    if (!this.dead && inP(this.px, this.py)) {
+      if (tr.toxic) { if (tick) this.inflictPlayer('poison'); } else this.inflictPlayer('slow', T.pool.slowMs);
+    }
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || !inP(e.x, e.y)) continue;
+      if (tr.toxic) { if (tick) this.applyEnemyStatus(e, 'poison'); } else this.applyEnemyStatus(e, 'slow', T.pool.slowMs);
+    }
+    if (tick) tr.cd = T.pool.toxicTickMs;
+  }
+
+  private updateArrows(dt: number): void {
+    const T = this.tuning.traps, half = this.tuning.player.size / 2 + T.plate.arrowRadius - 3;
+    for (const a of [...this.arrows]) {
+      a.x += a.vx * dt; a.y += a.vy * dt;
+      let gone = this.solidAt(a.x, a.y);
+      if (!gone && !this.dead && Math.abs(a.x - this.px) < half && Math.abs(a.y - this.py) < half) {
+        if (this.hurtPlayer(a.x - a.vx * 0.05, a.y - a.vy * 0.05, T.damage.arrow, null)) { this.trapHits++; gone = true; }
+      }
+      for (const e of [...this.enemies]) {
+        if (e.spawnLeft > 0 || a.hit.has(e.id)) continue;
+        if (Math.abs(e.x - a.x) < e.def.size / 2 + T.plate.arrowRadius && Math.abs(e.y - a.y) < e.def.size / 2 + T.plate.arrowRadius) {
+          a.hit.add(e.id);
+          this.damageEnemy(e, T.enemyDamage.arrow, Math.sign(a.vx), 0, 60, 80);
+          this.spawnHitSpark(e.x, e.y);
+        }
+      }
+      if (gone) this.arrows = this.arrows.filter((q) => q !== a);
+    }
+  }
+
   private updateTraps(dtMs: number): void {
     const s = this.stats;
     const ignite = s.synergies.includes('ignite_trap');
@@ -2418,7 +3122,7 @@ export class GameScene extends Phaser.Scene {
         for (const e of [...this.enemies]) {
           if (e.spawnLeft > 0 || Math.hypot(e.x - tr.x, e.y - tr.y) > tr.r + e.def.size / 2) continue;
           if (ignite) this.applyBurn(e, Math.max(1, s.burnDps), Math.max(2000, s.burnMs));
-          e.soakLeft = Math.max(e.soakLeft, s.soakMs);
+          if (s.soakMs > 0) this.applyEnemyStatus(e, 'slow', s.soakMs, s.soakSlow);
           this.damageEnemy(e, s.trapDmg * s.dmgMult, 0, 0, 0, 0);
         }
       }
@@ -2442,7 +3146,7 @@ export class GameScene extends Phaser.Scene {
     const a = Math.atan2(this.aim.y, this.aim.x);
     const r = this.tuning.player.size / 2 + 12;
     const ready = this.attackCd <= 0;
-    const wcol = this.weaponId === 'tome' ? 0xf0c060 : this.weaponId === 'pen' ? 0xb89cff : 0x7fffd4;
+    const wcol = this.weaponColor();
     const col = ready ? wcol : 0x5a7a72;
     const span = Phaser.Math.DegToRad(this.weaponId === 'tome' ? 52 : 34);
     g.lineStyle(this.weaponId === 'tome' ? 4 : 3, col, ready ? 0.95 : 0.6);
@@ -2458,6 +3162,15 @@ export class GameScene extends Phaser.Scene {
     );
     if (this.weaponId === 'pen') {
       for (let d = tip + 8; d < tip + 70; d += 10) g.fillStyle(col, 0.5).fillCircle(this.px + Math.cos(a) * d, this.py + Math.sin(a) * d, 1.5);
+    } else if (this.weaponId === 'boomerang') {
+      const reach = this.tuning.weapons.boomerang.rangePx * this.stats.rangeMult;
+      for (let d = tip + 8; d < reach; d += 14) g.fillStyle(col, 0.4).fillCircle(this.px + Math.cos(a) * d, this.py + Math.sin(a) * d, 1.6);
+    } else if (this.weaponId === 'staff') {
+      // landing reticle: where the ink ball will come down (solid = impact, dotted = the puddle it leaves)
+      const w = this.tuning.weapons.staff, tg = this.lobTarget(w.rangePx);
+      g.lineStyle(2, col, 0.75).strokeCircle(tg.x, tg.y, w.impactRadiusPx ?? 34);
+      for (let k = 0; k < 18; k++) { const aa = (k / 18) * Math.PI * 2; g.fillStyle(col, 0.45).fillCircle(tg.x + Math.cos(aa) * (w.puddle?.radiusPx ?? 42), tg.y + Math.sin(aa) * (w.puddle?.radiusPx ?? 42), 1.5); }
+      for (let d = tip + 8; d < Math.hypot(tg.x - this.px, tg.y - this.py) - 6; d += 12) g.fillStyle(col, 0.35).fillCircle(this.px + Math.cos(a) * d, this.py + Math.sin(a) * d, 1.4);
     }
     // quill combo pips under the player
     if (this.weaponId === 'quill' && this.comboStep >= 0 && this.sinceSwing < this.curSwing.cooldownMs + (this.tuning.weapons.quill.combo?.windowMs ?? 0)) {
@@ -2468,11 +3181,28 @@ export class GameScene extends Phaser.Scene {
     const prog = 1 - this.attackSwing / this.attackSwingTotal; // 0 -> 1
     const sa = Math.atan2(this.attackDir.y, this.attackDir.x);
     const alpha = prog < 0.7 ? 1 : 1 - (prog - 0.7) / 0.3;
-    if (this.weaponId === 'pen') {
-      // muzzle splash at the nib
+    if (this.weaponId === 'pen' || this.weaponId === 'staff' || this.weaponId === 'boomerang') {
+      // muzzle splash at the nib / staff head / throwing hand
       const mx = this.px + Math.cos(sa) * 16, my = this.py + Math.sin(sa) * 16;
-      sg.fillStyle(0x9fe8ff, 0.7 * alpha).fillCircle(mx, my, 4 + 6 * prog);
-      sg.lineStyle(2, 0x5b3fa0, alpha).strokeCircle(mx, my, 6 + 8 * prog);
+      const c1 = this.weaponId === 'pen' ? 0x9fe8ff : wcol, c2 = this.weaponId === 'pen' ? 0x5b3fa0 : 0xffffff;
+      sg.fillStyle(c1, 0.7 * alpha).fillCircle(mx, my, 4 + 6 * prog);
+      sg.lineStyle(2, c2, alpha).strokeCircle(mx, my, 6 + 8 * prog);
+      return;
+    }
+    if (this.weaponId === 'whip') {
+      // the lash cracks outward in a wave; the bright last stretch is the sweet spot (+50% damage)
+      const w = this.tuning.weapons.whip, len = w.rangePx * this.stats.rangeMult, ext = Math.min(1, prog * 2.4), n = 16;
+      const ux = Math.cos(sa), uy = Math.sin(sa);
+      const pt = (i: number) => { const t = (i / n) * ext, wob = Math.sin(t * 9 - prog * 14) * 9 * t * (1 - 0.5 * ext); return { x: this.px + ux * len * t - uy * wob, y: this.py + uy * len * t + ux * wob, t }; };
+      for (let pass = 0; pass < 2; pass++) {
+        sg.lineStyle(pass ? 5 : 3, pass ? 0xfff0f4 : 0xe86a8a, alpha);
+        sg.beginPath();
+        let started = false;
+        for (let i = 0; i <= n; i++) { const p = pt(i); if (pass && p.t < (w.tipFrac ?? 0.7)) continue; if (!started) { sg.moveTo(p.x, p.y); started = true; } else sg.lineTo(p.x, p.y); }
+        sg.strokePath();
+      }
+      const tp = pt(n);
+      sg.fillStyle(0xffffff, alpha).fillCircle(tp.x, tp.y, 4);
       return;
     }
     const sw = this.curSwing;
@@ -2483,6 +3213,7 @@ export class GameScene extends Phaser.Scene {
     const outer = sw.rangePx * this.stats.rangeMult;
     const finisher = this.weaponId === 'quill' && this.comboStep === 2;
     let inner = this.tuning.player.size / 2 + 4, fill = 0xfff6d8, edge = 0xffffff, lw = 3;
+    if (this.weaponId === 'scissors') { inner = outer - 12; fill = 0xe8f2ff; edge = 0xffffff; lw = 2; }
     if (this.weaponId === 'quill') { inner = outer - (finisher ? 22 : 12); fill = finisher ? 0xffe9a8 : 0xbfe8ff; edge = finisher ? 0xfff2c0 : 0xe8f8ff; lw = finisher ? 4 : 2; }
     if (this.weaponId === 'tome') { fill = 0xd9a441; edge = 0x6b3d12; lw = 6; }
     sg.fillStyle(fill, (this.weaponId === 'tome' ? 0.6 : 0.75) * alpha);
@@ -2509,6 +3240,23 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private weaponColor(): number {
+    const id = this.weaponId;
+    if (id === 'tome') return 0xf0c060;
+    if (id === 'pen') return 0xb89cff;
+    if (id === 'quill' || id === 'practice') return 0x7fffd4;
+    return cssToInt(this.tuning.weapons[id].color);
+  }
+
+  /** A little spinning book (boomerang / page whirl). */
+  private drawBook(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: number): void {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const pts = (hw: number, hh: number) => [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => ({ x: x + px * c - py * s, y: y + px * s + py * c })) as Phaser.Math.Vector2[];
+    g.fillStyle(0xb8782a, 1).fillPoints(pts(7, 9), true);
+    g.lineStyle(2, 0xffe08a, 1).strokePoints(pts(7, 9), true);
+    g.fillStyle(0xf4ecd0, 1).fillPoints(pts(2, 7).map((p) => ({ x: p.x + c * 3, y: p.y + s * 3 })) as Phaser.Math.Vector2[], true);
+  }
+
   /** Small weapon glyphs for pedestals / ground drops. */
   private drawWeaponGlyph(g: Phaser.GameObjects.Graphics, id: WeaponId, x: number, y: number): void {
     if (id === 'quill') {
@@ -2518,6 +3266,22 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0x7a3e1a, 1).fillRect(x - 10, y - 12, 20, 24);
       g.lineStyle(2, 0xf0c060, 1).strokeRect(x - 10, y - 12, 20, 24);
       g.fillStyle(0xf4ecd0, 1).fillRect(x + 6, y - 10, 3, 20);
+    } else if (id === 'whip') {
+      g.fillStyle(0x6a3a1a, 1).fillRect(x - 12, y + 4, 6, 7);
+      g.lineStyle(3, 0xe86a8a, 1).lineBetween(x - 9, y + 5, x - 3, y + 1).lineBetween(x - 3, y + 1, x + 3, y - 4).lineBetween(x + 3, y - 4, x + 9, y - 10);
+      g.fillStyle(0xffffff, 1).fillCircle(x + 9, y - 10, 2.5);
+    } else if (id === 'scissors') {
+      g.lineStyle(3, 0xe8f2ff, 1).lineBetween(x - 7, y - 11, x + 5, y + 3).lineBetween(x + 7, y - 11, x - 5, y + 3);
+      g.lineStyle(2, 0xc8d4e0, 1).strokeCircle(x - 6, y + 8, 3.5).strokeCircle(x + 6, y + 8, 3.5);
+    } else if (id === 'staff') {
+      g.lineStyle(3, 0x8a5a2a, 1).lineBetween(x - 7, y + 12, x + 4, y - 7);
+      g.fillStyle(0xf4ecd0, 1).fillRect(x - 1, y - 14, 14, 8);
+      g.fillStyle(0x58c4a8, 1).fillCircle(x - 1, y - 10, 3).fillCircle(x + 13, y - 10, 3);
+    } else if (id === 'boomerang') {
+      g.fillStyle(0xb8782a, 1).fillRect(x - 9, y - 10, 18, 20);
+      g.lineStyle(2, 0xe8b04a, 1).strokeRect(x - 9, y - 10, 18, 20);
+      g.fillStyle(0xf4ecd0, 1).fillRect(x + 5, y - 8, 3, 16);
+      g.lineStyle(2, 0xffffff, 0.9).beginPath().arc(x, y, 14, -0.4, 1.6, false).strokePath();
     } else {
       g.fillStyle(0x2b1b55, 1).fillRect(x - 3, y - 11, 6, 18);
       g.fillStyle(0x9fe8ff, 1).fillTriangle(x - 3, y + 7, x + 3, y + 7, x, y + 13);
@@ -2535,21 +3299,34 @@ export class GameScene extends Phaser.Scene {
       g.lineStyle(2, ignite ? 0xff8a00 : 0x6b4ad8, 0.5 + 0.5 * k).strokeEllipse(tr.x, tr.y, tr.r * 2, tr.r * 1.5);
     }
     const now = this.time.now;
-    for (const e of this.enemies) {
-      const h = e.def.size / 2;
-      if (e.soakLeft > 0) {
-        // ink-soak: dark blue drips under the enemy
-        for (let i = 0; i < 3; i++) {
-          const dx = -h + 4 + i * (h - 2), drop = ((now / 6 + i * 13) % 12);
-          g.fillStyle(0x2a6cff, 0.85).fillRect(e.x + dx, e.y + h + drop * 0.4, 3, 4 + drop * 0.3);
-        }
-      }
-      if (e.burnLeft > 0) {
-        // burn: flickering flames above the enemy
-        for (let i = 0; i < 3; i++) {
-          const fx = e.x - h + 4 + i * (h - 2), fl = 6 + 4 * Math.abs(Math.sin(now / 70 + i * 2));
-          g.fillStyle(i === 1 ? 0xffd34a : 0xff6a00, 0.95).fillTriangle(fx - 4, e.y - h, fx + 4, e.y - h, fx, e.y - h - fl);
-        }
+    // scroll-staff puddles (under everything), landing markers and the ink ball in flight
+    for (const p of this.puddles) {
+      const k = Math.max(0, p.left / p.total), poison = p.def.status === 'poison';
+      g.fillStyle(poison ? 0x1f5a1c : 0x1a5a50, 0.4 + 0.25 * k).fillEllipse(p.x, p.y, p.r * 2, p.r * 1.6);
+      g.lineStyle(2, poison ? 0x7ad33a : 0x58c4a8, 0.4 + 0.6 * k).strokeEllipse(p.x, p.y, p.r * 2, p.r * 1.6);
+      for (let i = 0; i < 4; i++) { const ph = (now / 800 + i * 0.25) % 1; g.fillStyle(poison ? 0xc8ff9a : 0xbfffe8, 0.55 * (1 - ph)).fillCircle(p.x + Math.cos(i * 1.9) * p.r * 0.55, p.y + Math.sin(i * 2.3) * p.r * 0.35 - ph * 9, 2); }
+    }
+    for (const l of this.lobs) {
+      const k = Math.min(1, l.t / l.total), col = l.big ? 0x7ad33a : 0x58c4a8;
+      g.lineStyle(2, col, 0.8).strokeCircle(l.x1, l.y1, l.rad);
+      g.fillStyle(col, 0.1 + 0.22 * k).fillCircle(l.x1, l.y1, l.rad * (0.35 + 0.65 * k));
+      const bx = l.x0 + (l.x1 - l.x0) * k, by = l.y0 + (l.y1 - l.y0) * k, hgt = Math.sin(k * Math.PI) * 54;
+      g.fillStyle(0x000000, 0.3).fillEllipse(bx, by, 10, 5);
+      g.fillStyle(l.big ? 0x2a5a20 : 0x1a4a40, 1).fillCircle(bx, by - hgt, l.big ? 8 : 6).lineStyle(2, col, 1).strokeCircle(bx, by - hgt, l.big ? 8 : 6);
+    }
+    for (const b of this.booms) { g.lineStyle(2, 0xe8b04a, 0.35).strokeCircle(b.x, b.y, 12); this.drawBook(g, b.x, b.y, b.spin); }
+    for (const bk of this.whirlBooks()) this.drawBook(g, bk.x, bk.y, this.time.now / 60);
+    if (this.whirl) g.lineStyle(1, 0xe8b04a, 0.25).strokeCircle(this.px, this.py, this.whirl.orbit);
+    this.slashFx = this.slashFx.filter((s) => now - s.born < s.ms);
+    for (const s of this.slashFx) {
+      const k = (now - s.born) / s.ms, al = 1 - k;
+      if (s.arc > 0) {
+        g.fillStyle(s.color, 0.3 * al).beginPath().arc(this.px, this.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).arc(this.px, this.py, s.r0, s.a + s.arc / 2, s.a - s.arc / 2, true).closePath().fillPath();
+        g.lineStyle(s.w, s.color, al).beginPath().arc(this.px, this.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).strokePath();
+      } else {
+        const ux = Math.cos(s.a), uy = Math.sin(s.a), len = s.r1 * Math.min(1, k * 3);
+        g.lineStyle(s.w, s.color, al).lineBetween(this.px + ux * s.r0, this.py + uy * s.r0, this.px + ux * len, this.py + uy * len);
+        g.fillStyle(0xffffff, al).fillCircle(this.px + ux * len, this.py + uy * len, s.w);
       }
     }
     for (const b of this.playerBolts) {
@@ -2718,7 +3495,8 @@ export class GameScene extends Phaser.Scene {
       this.signLabels.push(this.add.text(cx, cy + 2, '萬\n卷\n迷\n城', { fontFamily: FONT, fontSize: '12px', color: '#2a2438', align: 'center', lineSpacing: -1 }).setOrigin(0.5).setDepth(1));
     }
     for (const ped of this.pedestalsHere()) {
-      this.signLabels.push(this.add.text(ped.x, ped.y + 24, this.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3));
+      const stag = Math.round(ped.x / TILE - 0.5) % 4 === 0 ? 0 : 10;   // neighbouring labels sit at different heights so the longer names never touch
+      this.signLabels.push(this.add.text(ped.x, ped.y + 24 + stag, this.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3));
     }
     // props: treasure page + exit stairs
     if (this.mode === 'dungeon') {
@@ -2863,13 +3641,22 @@ export class GameScene extends Phaser.Scene {
     const flicker = this.hitInvulnLeft > 0 && Math.floor(this.hitInvulnLeft / 70) % 2 === 0;
     this.playerRect.setAlpha(this.dead ? 0.8 : this.inIFrameWindow() ? 0.45 : flicker ? 0.3 : 1);
     this.playerRect.setFillStyle(this.dead ? 0x1a1224 : this.state === 'dodge' ? 0x6ec1e4 : this.state === 'hurt' ? 0xff8a7a : this.exhausted ? 0xb5a58a : 0xe8d9a8);
+    if (!this.dead && this.state !== 'dodge') {
+      if (this.pst.has('stun')) this.playerRect.setFillStyle(0xfff09a);
+      else if (this.dotFlash > 0) this.playerRect.setFillStyle(this.pst.has('burn') ? 0xff9a4a : this.pst.has('poison') ? 0x9adf6a : 0xe05a6a);
+    }
+    const pcol = this.dead ? 0x2a0d0a : this.pst.has('stun') ? 0xffe04a : this.pst.has('burn') ? 0xff7a1a : this.pst.has('poison') ? 0x7ad33a : this.pst.has('bleed') ? 0xd0243c : this.pst.has('slow') ? 0x3a8cff : this.pst.has('weaken') ? 0xa48ad0 : this.pst.has('fatigue') ? 0x4fd8c0 : 0x2a0d0a;
+    this.playerRect.setStrokeStyle(this.pst.list.length ? 3 : 2, pcol);
     this.playerRect.setAngle(this.dead ? 45 : 0);
     this.deathOverlay.setVisible(this.dead);
     this.victoryUi.setVisible(this.won);
     this.debugText.setVisible(this.debugOn && !this.dead);
 
+    this.drawTraps();
     this.drawAimAndSlash();
     this.drawFx();
+    this.drawStatusOverlays();
+    this.renderStatusHud();
 
     for (const e of this.enemies) {
       e.rect.setPosition(e.x, e.y);
@@ -2878,7 +3665,8 @@ export class GameScene extends Phaser.Scene {
       const winding = e.windupLeft > 0 || (e.st === 'wind' && Math.floor(e.stT / 90) % 2 === 0);
       e.rect.setFillStyle(e.flashLeft > 0 ? 0xffffff : winding ? 0xffd0a0 : e.st === 'rec' && e.def.behavior === 'charger' ? 0x806040 : base);
       const boss = e.def.behavior === 'guardian';
-      e.rect.setStrokeStyle(e.burnLeft > 0 || e.soakLeft > 0 ? 3 : boss ? 4 : 2, e.burnLeft > 0 ? 0xff8a00 : e.soakLeft > 0 ? 0x2a6cff : e.phase2 ? 0xff3a5a : boss ? 0xf4d35e : 0x2a0d0a);
+      const sc = this.enemyStatusColor(e);
+      e.rect.setStrokeStyle(e.fx.list.length ? 3 : boss ? 4 : 2, sc >= 0 ? sc : e.phase2 ? 0xff3a5a : boss ? 0xf4d35e : 0x2a0d0a);
     }
     for (const b of this.bolts) b.obj.setPosition(b.x, b.y);
     for (const b of this.playerBolts) b.obj.setPosition(b.x, b.y);
@@ -2917,6 +3705,131 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Outline colour of an enemy: its active status first; otherwise the status it can inflict, so you know before it touches you. */
+  private enemyStatusColor(e: Enemy): number {
+    for (const id of ['stun', 'burn', 'poison', 'bleed', 'slow'] as StatusId[]) if (e.fx.has(id)) return statusDef(id).color;
+    if (e.fx.list.length) return statusDef(e.fx.list[0].id).color;
+    const inf = e.def.inflict;
+    if (inf) for (const k of ['contact', 'bolt', 'blast', 'slam', 'ring'] as const) { const f = inf[k]; if (f && this.floor >= f.fromFloor) return statusDef(f.status).color; }
+    return -1;
+  }
+
+  private drawBodyStatus(g: Phaser.GameObjects.Graphics, x: number, y: number, h: number, set: StatusSet, vx = 0): void {
+    const now = this.time.now;
+    if (set.has('slow')) for (let i = 0; i < 3; i++) { const dx = -h + 4 + i * (h - 2), drop = (now / 6 + i * 13) % 12; g.fillStyle(0x2a6cff, 0.85).fillRect(x + dx, y + h + drop * 0.4, 3, 4 + drop * 0.3); }
+    if (set.has('burn')) for (let i = 0; i < 3; i++) { const fx = x - h + 4 + i * (h - 2), fl = 6 + 4 * Math.abs(Math.sin(now / 70 + i * 2)); g.fillStyle(i === 1 ? 0xffd34a : 0xff6a00, 0.95).fillTriangle(fx - 4, y - h, fx + 4, y - h, fx, y - h - fl); }
+    if (set.has('poison')) for (let i = 0; i < 3; i++) { const ph = ((now / 9 + i * 37) % 60) / 60; g.fillStyle(0x7ad33a, 0.85 * (1 - ph)).fillCircle(x - h + 4 + i * (h - 2) + Math.sin(ph * 6) * 2, y + h - ph * h * 1.6, 2.4); }
+    if (set.has('bleed')) for (let i = 0; i < 2; i++) { const ph = ((now / 7 + i * 45) % 50) / 50; g.fillStyle(0xd0243c, 0.9 * (1 - ph)).fillCircle(x + (i ? 6 : -6) - vx * 0.01, y + h * 0.3 + ph * 16, 2.2); }
+    if (set.has('stun')) for (let i = 0; i < 3; i++) { const an = now / 170 + i * 2.1; g.fillStyle(0xffe04a, 1).fillCircle(x + Math.cos(an) * 11, y - h - 7 + Math.sin(an) * 3, 2.6); }
+    if (set.has('weaken')) { g.lineStyle(2, 0xa48ad0, 0.8).lineBetween(x - 5, y - h - 6, x, y - h - 1).lineBetween(x, y - h - 1, x + 5, y - h - 6); }
+    if (set.has('fatigue')) { const ph = (now / 500) % 1; g.fillStyle(0x4fd8c0, 0.8 * (1 - ph)).fillCircle(x + 10, y - h - 2 - ph * 8, 2); }
+  }
+
+  /** One status chip: coloured glyph box + a timer bar, centred on (cx, cy). */
+  private drawChip(g: Phaser.GameObjects.Graphics, cx: number, cy: number, s: { id: StatusId; left: number; total: number; stacks: number }): void {
+    const d = statusDef(s.id), k = Math.max(0, Math.min(1, s.left / s.total));
+    const blink = s.left < 700 && Math.floor(this.time.now / 110) % 2 === 0;
+    g.fillStyle(0x14101c, 0.9).fillRect(cx - 6, cy - 6, 12, 12);
+    g.fillStyle(d.color, blink ? 0.4 : 0.85).fillRect(cx - 5, cy - 5, 10, 10);
+    g.fillStyle(0x000000, 0.6).fillRect(cx - 6, cy + 7, 12, 2);
+    g.fillStyle(d.color, 1).fillRect(cx - 6, cy + 7, 12 * k, 2);
+    for (let i = 1; i < s.stacks; i++) g.fillStyle(0xffffff, 1).fillRect(cx - 6 + (i - 1) * 4, cy - 8, 3, 2);
+  }
+
+  /** Status visuals on the player and every enemy (body effects + chips with a timer bar). The HUD row repeats the player's with numbers. */
+  private drawStatusOverlays(): void {
+    const g = this.statusGfx.clear();
+    for (const e of this.enemies) {
+      if (!e.fx.list.length) continue;
+      const h = e.def.size / 2;
+      this.drawBodyStatus(g, e.x, e.y, h, e.fx, e.vx);
+      const top = e.y - h - (e.def.behavior === 'guardian' ? 24 : 13);
+      e.fx.list.forEach((s, i) => this.drawChip(g, e.x + (i - (e.fx.list.length - 1) / 2) * 14, top, s));
+    }
+    if (this.dead) return;
+    this.drawBodyStatus(g, this.px, this.py, 10, this.pst, this.vx);
+    if (this.ward > 0) {
+      const k = Math.min(1, this.ward / 1200), pulse = 0.6 + 0.4 * Math.sin(this.time.now / 90);
+      g.lineStyle(2, 0xbfe8ff, (0.35 + 0.5 * k) * pulse).strokeCircle(this.px, this.py, 17);
+    }
+    const top = this.py - 22;
+    this.pst.list.forEach((s, i) => this.drawChip(g, this.px + (i - (this.pst.list.length - 1) / 2) * 14, top, s));
+  }
+
+  /** Top-left status row (below the hearts): glyph, stacks, seconds left. Pooled text objects. */
+  private renderStatusHud(): void {
+    const list: Array<{ id: StatusId; left: number; stacks: number; label?: string }> = this.dead ? [] : [...this.pst.list];
+    const rows = list.length + (this.ward > 0 && !this.dead ? 1 : 0);
+    while (this.statusTexts.length < rows) this.statusTexts.push(this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#14101c', fontStyle: 'bold' }).setPadding(3, 1, 3, 1).setDepth(20));
+    this.statusTexts.forEach((t, i) => {
+      if (i >= rows) { t.setVisible(false); return; }
+      if (i < list.length) {
+        const s = list[i], d = statusDef(s.id);
+        t.setText(`${d.icon}${s.stacks > 1 ? '×' + s.stacks : ''} ${(s.left / 1000).toFixed(1)}`).setBackgroundColor(d.css);
+      } else t.setText(`護 ${(this.ward / 1000).toFixed(1)}`).setBackgroundColor('#bfe8ff');
+      t.setPosition(8 + i * 62, 36).setVisible(true);
+    });
+  }
+
+  // ---- trap drawing (tiles are always visible; the warn phase is a clear red telegraph before damage)
+  private drawTraps(): void {
+    const g = this.trapGfx.clear(), T = this.tuning.traps, now = this.time.now;
+    for (const tr of this.floorTraps) {
+      const x0 = tr.x - 16, y0 = tr.y - 16;
+      if (tr.kind === 'blade') {
+        const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.blade.warnMs) : 0, act = tr.phase === 'active';
+        g.fillStyle(0x261c30, 1).fillRect(x0 + 2, y0 + 2, 28, 28);
+        if (tr.phase === 'warn') g.fillStyle(0xff3a2a, (0.2 + 0.35 * k) * (Math.floor(tr.t / (130 - 70 * k)) % 2 ? 0.7 : 1)).fillRect(x0 + 2, y0 + 2, 28, 28);
+        if (act) g.fillStyle(0xff3a2a, 0.3).fillRect(x0 + 2, y0 + 2, 28, 28);
+        g.lineStyle(act || tr.phase === 'warn' ? 2 : 1, act || tr.phase === 'warn' ? 0xff5a4a : 0x6a5a7a, 1).strokeRect(x0 + 2, y0 + 2, 28, 28);
+        const hh = act ? 11 : tr.phase === 'warn' ? 3 + 5 * k : 0;
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+          const cx = x0 + 6 + i * 10, cy = y0 + 6 + j * 10;
+          if (hh <= 0) { g.fillStyle(0x0c0814, 1).fillRect(cx - 3, cy - 1, 6, 2); continue; }
+          g.fillStyle(act ? 0xe8f2ff : 0xb8a8c8, 1).fillTriangle(cx - 4, cy + 4, cx + 4, cy + 4, cx, cy + 4 - hh);
+        }
+      } else if (tr.kind === 'pool') {
+        const poison = tr.toxic, rip = (now / 900) % 1;
+        g.fillStyle(poison ? 0x1c4a1a : 0x16286a, 0.9).fillEllipse(tr.x, tr.y, 30, 26);
+        g.lineStyle(2, poison ? 0x7ad33a : 0x3a8cff, 0.85).strokeEllipse(tr.x, tr.y, 30, 26);
+        g.lineStyle(1, poison ? 0xc8ff9a : 0x9fc8ff, 0.5 * (1 - rip)).strokeEllipse(tr.x, tr.y, 10 + 18 * rip, 8 + 15 * rip);
+      } else if (tr.kind === 'vent') {
+        const R = T.vent.radiusPx, k = tr.phase === 'warn' ? Math.min(1, tr.t / T.vent.warnMs) : 0, act = tr.phase === 'active';
+        g.fillStyle(0x2a1a1a, 1).fillCircle(tr.x, tr.y, 12);
+        g.lineStyle(2, 0x6a3a2a, 1).strokeCircle(tr.x, tr.y, 12);
+        g.lineStyle(2, 0x1a0c0c, 1).lineBetween(tr.x - 8, tr.y, tr.x + 8, tr.y).lineBetween(tr.x, tr.y - 8, tr.x, tr.y + 8);
+        if (tr.phase === 'warn') {
+          g.fillStyle(0xff6a2a, 0.12 + 0.28 * k).fillCircle(tr.x, tr.y, R * k);
+          for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; g.fillStyle(0xff5a3a, 0.5 + 0.4 * k).fillCircle(tr.x + Math.cos(a) * R, tr.y + Math.sin(a) * R, 1.6); }
+          g.fillStyle(0xffb04a, 0.5 + 0.5 * k).fillCircle(tr.x, tr.y, 5 + 4 * k);
+        } else if (act) {
+          g.fillStyle(0xff6a1a, 0.55).fillCircle(tr.x, tr.y, R);
+          g.lineStyle(2, 0xffd34a, 0.9).strokeCircle(tr.x, tr.y, R);
+          for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + now / 300, rr = R * 0.55, fl = 12 + 10 * Math.abs(Math.sin(now / 60 + i)); g.fillStyle(i % 2 ? 0xffd34a : 0xff8a1a, 0.95).fillTriangle(tr.x + Math.cos(a) * rr - 5, tr.y + Math.sin(a) * rr, tr.x + Math.cos(a) * rr + 5, tr.y + Math.sin(a) * rr, tr.x + Math.cos(a) * rr, tr.y + Math.sin(a) * rr - fl); }
+        }
+      } else if (tr.kind === 'plate') {
+        const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.plate.warnMs) : 0, lit = tr.phase === 'warn' || tr.phase === 'active';
+        if (tr.lane) {
+          const ln = tr.lane;
+          g.fillStyle(0xff3a2a, lit ? (0.3 + 0.35 * k) * (tr.phase === 'warn' && Math.floor(tr.t / 90) % 2 ? 0.7 : 1) : 0.09).fillRect(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.abs(ln.x1 - ln.x0), 14);
+          if (lit) g.lineStyle(1, 0xff7a5a, 0.9).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.max(ln.x0, ln.x1), ln.y0 - 7).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 + 7, Math.max(ln.x0, ln.x1), ln.y0 + 7);
+          g.fillStyle(lit ? 0xff5a3a : 0x6a3a3a, 1).fillRect(ln.dir > 0 ? ln.x0 - 4 : ln.x0 - 4, ln.y0 - 6, 8, 12);
+          g.fillStyle(0x14101c, 1).fillCircle(ln.x0 + (ln.dir > 0 ? -1 : 3), ln.y0, 3);
+        }
+        g.fillStyle(tr.phase === 'rest' ? 0x3a3040 : lit ? 0xa8603a : 0x5a5060, 1).fillRect(x0 + 5, y0 + 5, 22, 22);
+        g.lineStyle(2, lit ? 0xff5a4a : 0xb89a5a, 1).strokeRect(x0 + 5, y0 + 5, 22, 22);
+        const dir = tr.lane?.dir ?? 1;
+        g.fillStyle(lit ? 0xffd0a0 : 0xb89a5a, 0.9).fillTriangle(tr.x - dir * 6, tr.y - 6, tr.x - dir * 6, tr.y + 6, tr.x + dir * 6, tr.y);
+      }
+    }
+    for (const a of this.arrows) {
+      const dir = Math.sign(a.vx) || 1;
+      g.lineStyle(3, 0xffd0a0, 1).lineBetween(a.x - dir * 22, a.y, a.x, a.y);
+      g.fillStyle(0xffffff, 1).fillTriangle(a.x, a.y - 5, a.x, a.y + 5, a.x + dir * 9, a.y);
+      g.fillStyle(0xff5a3a, 1).fillTriangle(a.x - dir * 22, a.y - 4, a.x - dir * 22, a.y + 4, a.x - dir * 17, a.y);
+    }
+  }
+
   private publish(ready: boolean): void {
     if (this.quiet) return;
     const e0 = this.enemies[0];
@@ -2931,6 +3844,7 @@ export class GameScene extends Phaser.Scene {
       player: {
         x: this.px, y: this.py, vx: this.vx, vy: this.vy, hp: this.hp, maxHp: this.maxHp(),
         state: this.state, invulnerable: this.isInvulnerable(), dead: this.dead, stunLeftMs: this.stunLeft, facing: { ...this.facing },
+        status: this.pst.list.map((s) => ({ id: s.id, leftMs: s.left, stacks: s.stacks })), wardMs: this.ward, stunImmuneMs: this.stunImmune, speedMult: this.slowMult(),
       },
       dodge: { elapsedMs: this.dodgeT, cooldownLeftMs: this.cooldownLeft, inIFrameWindow: this.inIFrameWindow() },
       attack: { activeMs: this.attackActive, cooldownLeftMs: this.attackCd, swings: this.swings, hits: this.attackHits },
@@ -2945,6 +3859,12 @@ export class GameScene extends Phaser.Scene {
         id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
         state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k } : null, phase2: e.phase2,
       })),
+      floorTraps: this.floorTraps.map((t) => ({ id: t.id, kind: t.kind, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
+      arrows: this.arrows.map((a) => ({ x: a.x, y: a.y })),
+      weaponFx: {
+        puddles: this.puddles.map((p) => ({ x: p.x, y: p.y, r: p.r, leftMs: p.left, status: p.def.status })), lobs: this.lobs.map((l) => ({ x: l.x1, y: l.y1, k: l.t / l.total })),
+        booms: this.booms.map((b) => ({ x: b.x, y: b.y, phase: b.phase })), whirl: { active: !!this.whirl, leftMs: this.whirl?.left ?? 0, books: this.whirlBooks().map((b) => ({ x: b.x, y: b.y })) },
+      },
       bolts: this.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
       dungeon: {
@@ -2958,12 +3878,12 @@ export class GameScene extends Phaser.Scene {
       },
       ui: {
         heartsFilled: Math.max(0, this.hp), deathOverlayVisible: this.dead, victoryVisible: this.won, minimapRooms: this.minimapRooms,
-        startHintVisible: this.startHintVisible(),
+        startHintVisible: this.startHintVisible(), statusChips: this.statusTexts.filter((t) => t.visible).map((t) => t.text),
         openDoors: this.doorsLocked ? [] : this.roomDoors(), lockedDoors: this.doorsLocked ? this.roomDoors() : [],
         doorHintArrow: this.doorHintArrow,
       },
       paused: this.isPaused(),
-      run: { floors: this.runFloors, floor: this.floor, won: this.won, timeMs: this.runMs, kills: this.kills, damageTaken: this.damageTaken, hitsTaken: this.hitsTaken },
+      run: { floors: this.runFloors, floor: this.floor, won: this.won, timeMs: this.runMs, kills: this.kills, damageTaken: this.damageTaken, hitsTaken: this.hitsTaken, trapHits: this.trapHits, statusDamage: this.statusDamage, statusApplied: this.statusApplied, enemyStatusApplied: this.enemyStatusApplied },
       stamina: { value: this.stamina, max: this.tuning.stamina.max, exhausted: this.exhausted, flashMs: this.staminaFlash, denied: this.denied, exhaustedMs: this.exhaustedMs, spent: this.staminaSpent, costMult: this.stats.staminaCostMult },
       items: {
         backpack: [...this.bag.counts].map(([id, count]) => ({ id, count })), stacks: this.bag.stacks(), slotsUsed: this.bag.slotsUsed(), slots: this.bag.slots, stackCap: this.bag.cap,
@@ -2976,7 +3896,7 @@ export class GameScene extends Phaser.Scene {
         chargeFrac: this.sec.state === 'charge' ? Math.min(1, this.sec.t / (this.secDef().chargeMs ?? 700)) : 0, uses: this.secUses,
       },
       weapon: {
-        id: this.weaponId, name: this.weaponName(this.weaponId), kind: this.weaponId === 'pen' ? 'ranged' : 'melee', comboStep: this.comboStep,
+        id: this.weaponId, name: this.weaponName(this.weaponId), kind: this.weaponId === 'practice' ? 'melee' : this.tuning.weapons[this.weaponId].kind, comboStep: this.comboStep,
         swing: { ...this.curSwing }, playerBolts: this.playerBolts.map((b) => ({ x: b.x, y: b.y, dist: b.dist })),
       },
       cards: {
@@ -2986,11 +3906,11 @@ export class GameScene extends Phaser.Scene {
         groundWeapons: this.groundWeapons.filter((w) => w.roomId === this.roomId).map((w) => ({ x: w.x, y: w.y, weapon: w.weapon })),
         pedestals: this.pedestalsHere(),
         tabOpen: this.tabOpen, codexOpen: this.codexOpen,
-        codex: { collected: CARDS.filter((c) => this.codex.has(c.id)).map((c) => c.id), total: CARDS.length, shown: this.codexOpen ? CARDS.map((c) => (this.codex.has(c.id) ? c.name : '？？？')) : [] },
+        codex: { collected: CARDS.filter((c) => this.codex.has(c.id)).map((c) => c.id), total: CARDS.length, shown: this.codexOpen ? CARDS.map((c) => (this.codex.has(c.id) ? c.name : '？？？')) : [], page: this.codexPage, weapons: { collected: WEAPON_IDS.filter((w) => this.weaponsSeen.has(w)), total: WEAPON_IDS.length } },
         gold: this.gold, kills: this.kills, shield: this.shield, dodgeCharges: this.dodgeCharges, maxDodgeCharges: this.stats.dodgeCharges,
         traps: this.traps.map((t) => ({ x: t.x, y: t.y, r: t.r, leftMs: t.left })),
       },
-      status: this.enemies.map((e) => ({ id: e.id, burnMs: e.burnLeft, soakMs: e.soakLeft })),
+      status: this.enemies.map((e) => ({ id: e.id, burnMs: e.fx.left('burn'), soakMs: e.fx.left('slow'), list: e.fx.list.map((s) => ({ id: s.id, leftMs: s.left, stacks: s.stacks })) })),
       tuning: this.tuning,
     };
   }

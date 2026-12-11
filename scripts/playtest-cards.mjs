@@ -71,7 +71,7 @@ try {
   const all = await H((g) => g.allCards());
   const rar = (r) => all.filter((c) => c.rarity === r).length;
   check(`card pool: ${all.length} cards (common ${rar('common')}, rare ${rar('rare')}, legendary ${rar('legendary')}), all with Chinese name + description + tags`,
-    all.length >= 15 && all.length <= 20 && rar('common') && rar('rare') && rar('legendary') && all.every((c) => /[\u4e00-\u9fff]/.test(c.name) && c.desc.length > 4 && c.tags.length > 0));
+    all.length >= 15 && all.length <= 24 && rar('common') && rar('rare') && rar('legendary') && all.every((c) => /[\u4e00-\u9fff]/.test(c.name) && c.desc.length > 4 && c.tags.length > 0));
 
   // ================================================================ weapons (feel room, open lane y=400)
   const tun = (await S()).tuning.weapons;
@@ -268,7 +268,7 @@ try {
   const SEED = 4242;
   await load(`seed=${SEED}`);
   s = await S();
-  check('start room has 3 weapon pedestals; run starts with 羽毛筆短劍', s.cards.pedestals.length === 3 && s.weapon.id === 'quill', s.cards.pedestals.map((p) => p.weapon).join(','));
+  check('start room has the 3 core weapon pedestals (+2 rotating extras); run starts with 羽毛筆短劍', s.cards.pedestals.length === 5 && ['quill', 'tome', 'pen'].every((w) => s.cards.pedestals.some((p) => p.weapon === w)) && s.weapon.id === 'quill', s.cards.pedestals.map((p) => p.weapon).join(','));
   const pedTome = s.cards.pedestals.find((p) => p.weapon === 'tome');
   await H((g, x, y) => g.teleportPlayer(x, y), pedTome.x, pedTome.y);
   await sleep(120);

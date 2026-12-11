@@ -2,9 +2,9 @@
 import doc from './data/items.json';
 import type { Rng } from './dungeon/rng';
 
-export type ItemKind = 'hp' | 'stamina';
+export type ItemKind = 'hp' | 'stamina' | 'cleanse';
 export interface ItemDef { id: string; name: string; icon: string; kind: ItemKind; color: string; flavor: string }
-export interface ItemTuning { amount: number; weight: number; minFloor: number }
+export interface ItemTuning { amount: number; weight: number; minFloor: number; cleanse?: 'dot' | 'all' }
 
 export const ITEMS: ItemDef[] = doc.items as ItemDef[];
 export const itemById = (id: string): ItemDef | undefined => ITEMS.find((i) => i.id === id);
@@ -20,7 +20,8 @@ export function rollItemId(rng: Rng, types: Record<string, ItemTuning>, floor: n
   return pool[pool.length - 1].id;
 }
 
-export function itemEffectText(def: ItemDef, amount: number): string {
+export function itemEffectText(def: ItemDef, amount: number, cleanse?: 'dot' | 'all'): string {
+  if (def.kind === 'cleanse') return cleanse === 'all' ? '清除全部負面狀態，並在短時間內免疫新的狀態' : '清除燃燒、墨毒、流血';
   return def.kind === 'hp' ? `回復 ${amount} 點生命` : `回復 ${amount} 點體力`;
 }
 

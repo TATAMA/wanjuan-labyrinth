@@ -91,7 +91,13 @@
       "boltDamage": 1,
       "boltRadius": 5,
       "fan": 3,
-      "fanDeg": 24
+      "fanDeg": 24,
+      "inflict": {
+        "bolt": {
+          "status": "slow",
+          "fromFloor": 2
+        }
+      }
     },
     "charger": {
       "label": "Charger",
@@ -106,7 +112,13 @@
       "dashMaxPx": 300,
       "recoverMs": 1000,
       "triggerRangePx": 250,
-      "fireCooldownMs": 1200
+      "fireCooldownMs": 1200,
+      "inflict": {
+        "contact": {
+          "status": "bleed",
+          "fromFloor": 4
+        }
+      }
     },
     "bomber": {
       "label": "Bomber",
@@ -119,7 +131,13 @@
       "fuseMs": 800,
       "triggerRangePx": 54,
       "blastRadiusPx": 58,
-      "blastDamage": 1
+      "blastDamage": 1,
+      "inflict": {
+        "blast": {
+          "status": "burn",
+          "fromFloor": 4
+        }
+      }
     },
     "turret": {
       "label": "Shelf Turret",
@@ -133,7 +151,13 @@
       "fireCooldownMs": 2200,
       "boltSpeed": 235,
       "boltDamage": 1,
-      "boltRadius": 5
+      "boltRadius": 5,
+      "inflict": {
+        "bolt": {
+          "status": "weaken",
+          "fromFloor": 3
+        }
+      }
     },
     "guardian": {
       "label": "Guardian",
@@ -157,7 +181,13 @@
       "windupMs": 800,
       "dashSpeed": 400,
       "dashMaxPx": 280,
-      "chargeRecoverMs": 900
+      "chargeRecoverMs": 900,
+      "inflict": {
+        "slam": {
+          "status": "stun",
+          "fromFloor": 3
+        }
+      }
     },
     "boss": {
       "label": "Curator",
@@ -184,7 +214,54 @@
       "chargeRecoverMs": 900,
       "phase2Hp": 0.5,
       "phase2RingExtra": 6,
-      "phase2PauseMult": 0.6
+      "phase2PauseMult": 0.6,
+      "inflict": {
+        "slam": {
+          "status": "stun",
+          "fromFloor": 1
+        },
+        "ring": {
+          "status": "fatigue",
+          "fromFloor": 1
+        }
+      }
+    },
+    "ember": {
+      "label": "Ember Scribe",
+      "behavior": "ranged",
+      "hp": 3,
+      "size": 22,
+      "speed": 55,
+      "contactDamage": 1,
+      "color": "#e0701a",
+      "preferredRangePx": 175,
+      "fireCooldownMs": 1900,
+      "windupMs": 500,
+      "boltSpeed": 185,
+      "boltDamage": 1,
+      "boltRadius": 6,
+      "boltColor": "#ff8a2a",
+      "inflict": {
+        "bolt": {
+          "status": "burn",
+          "fromFloor": 3
+        }
+      }
+    },
+    "worm": {
+      "label": "Bookworm",
+      "behavior": "chase",
+      "hp": 3,
+      "size": 20,
+      "speed": 64,
+      "contactDamage": 1,
+      "color": "#6fae3a",
+      "inflict": {
+        "contact": {
+          "status": "poison",
+          "fromFloor": 3
+        }
+      }
     }
   },
   "dungeon": {
@@ -206,6 +283,11 @@
           "type": "bomber",
           "from": 4,
           "weight": 3
+        },
+        {
+          "type": "worm",
+          "from": 3,
+          "weight": 3
         }
       ],
       "r": [
@@ -221,6 +303,11 @@
         },
         {
           "type": "turret",
+          "from": 3,
+          "weight": 3
+        },
+        {
+          "type": "ember",
           "from": 3,
           "weight": 3
         }
@@ -262,6 +349,16 @@
           "type": "turret",
           "from": 3,
           "weight": 1
+        },
+        {
+          "type": "worm",
+          "from": 3,
+          "weight": 2
+        },
+        {
+          "type": "ember",
+          "from": 3,
+          "weight": 2
         }
       ]
     }
@@ -361,6 +458,149 @@
         "enemyStunMs": 120,
         "hitStopMs": 25
       }
+    },
+    "whip": {
+      "name": "書籤鞭",
+      "kind": "melee",
+      "damage": 1.3,
+      "rangePx": 124,
+      "arcDeg": 28,
+      "cooldownMs": 390,
+      "activeMs": 80,
+      "swingMs": 170,
+      "hitStopMs": 30,
+      "knockbackSpeed": 0,
+      "enemyStunMs": 90,
+      "color": "#e86a8a",
+      "pullSpeed": 300,
+      "tipFrac": 0.7,
+      "tipMult": 1.5,
+      "secondary": {
+        "name": "捲拉",
+        "cooldownMs": 2400,
+        "damage": 1,
+        "rangePx": 150,
+        "arcDeg": 56,
+        "maxTargets": 3,
+        "pullToPx": 40,
+        "pullSpeed": 560,
+        "knockbackSpeed": 0,
+        "enemyStunMs": 450,
+        "hitStopMs": 50
+      }
+    },
+    "scissors": {
+      "name": "剪刀",
+      "kind": "melee",
+      "damage": 0.65,
+      "rangePx": 54,
+      "arcDeg": 130,
+      "cooldownMs": 120,
+      "activeMs": 50,
+      "swingMs": 95,
+      "hitStopMs": 0,
+      "knockbackSpeed": 90,
+      "enemyStunMs": 60,
+      "color": "#c8d4e0",
+      "inflict": {
+        "status": "bleed",
+        "ms": 3200
+      },
+      "secondary": {
+        "name": "雙剪",
+        "cooldownMs": 1800,
+        "damage": 1.1,
+        "rangePx": 60,
+        "arcDeg": 170,
+        "hits": 2,
+        "gapMs": 130,
+        "knockbackSpeed": 140,
+        "enemyStunMs": 140,
+        "hitStopMs": 40,
+        "inflict": {
+          "status": "bleed",
+          "ms": 4500
+        }
+      }
+    },
+    "staff": {
+      "name": "卷軸法杖",
+      "kind": "lob",
+      "damage": 1.2,
+      "rangePx": 260,
+      "arcDeg": 0,
+      "cooldownMs": 760,
+      "activeMs": 0,
+      "swingMs": 110,
+      "hitStopMs": 25,
+      "knockbackSpeed": 140,
+      "enemyStunMs": 100,
+      "color": "#58c4a8",
+      "flightMs": 340,
+      "impactRadiusPx": 40,
+      "puddle": {
+        "radiusPx": 42,
+        "durationMs": 3000,
+        "tickMs": 600,
+        "dmg": 0.5,
+        "status": "slow",
+        "ms": 1200,
+        "power": 0.4,
+        "max": 4
+      },
+      "secondary": {
+        "name": "大潑墨",
+        "cooldownMs": 4200,
+        "damage": 1.5,
+        "rangePx": 210,
+        "flightMs": 420,
+        "impactRadiusPx": 48,
+        "knockbackSpeed": 200,
+        "enemyStunMs": 160,
+        "hitStopMs": 40,
+        "puddle": {
+          "radiusPx": 78,
+          "durationMs": 4200,
+          "tickMs": 600,
+          "dmg": 0.3,
+          "status": "poison",
+          "ms": 3200,
+          "power": 0,
+          "max": 1
+        }
+      }
+    },
+    "boomerang": {
+      "name": "迴旋書",
+      "kind": "throw",
+      "damage": 1.1,
+      "rangePx": 220,
+      "arcDeg": 0,
+      "cooldownMs": 520,
+      "activeMs": 0,
+      "swingMs": 80,
+      "hitStopMs": 20,
+      "knockbackSpeed": 130,
+      "enemyStunMs": 90,
+      "color": "#e8b04a",
+      "boltRadius": 10,
+      "outSpeed": 430,
+      "backSpeed": 540,
+      "maxBooks": 2,
+      "catchRefund": 2,
+      "secondary": {
+        "name": "書頁迴旋",
+        "cooldownMs": 5200,
+        "damage": 0.8,
+        "durationMs": 2400,
+        "orbitPx": 54,
+        "spinRadPerSec": 8,
+        "hitRadiusPx": 16,
+        "rehitMs": 350,
+        "knockbackSpeed": 150,
+        "enemyStunMs": 110,
+        "hitStopMs": 15
+      }
     }
   },
   "cards": {
@@ -420,7 +660,15 @@
       "dodge": 8,
       "thrust": 10,
       "slam": 15,
-      "spread": 8
+      "spread": 8,
+      "whip": 3.5,
+      "scissors": 1.0,
+      "staff": 6,
+      "boomerang": 4.5,
+      "lasso": 10,
+      "snip": 9,
+      "drench": 14,
+      "whirl": 15
     }
   },
   "items": {
@@ -453,6 +701,160 @@
         "amount": 80,
         "weight": 6,
         "minFloor": 3
+      },
+      "cleanse_small": {
+        "amount": 0,
+        "weight": 10,
+        "minFloor": 2,
+        "cleanse": "dot"
+      },
+      "cleanse_all": {
+        "amount": 0,
+        "weight": 4,
+        "minFloor": 3,
+        "cleanse": "all"
+      }
+    }
+  },
+  "status": {
+    "player": {
+      "dotLethal": false,
+      "wardMs": 3000,
+      "maxResist": 0.75,
+      "burn": {
+        "durationMs": 2400,
+        "tickMs": 1100,
+        "dmg": 1,
+        "douseOnDodge": true
+      },
+      "poison": {
+        "durationMs": 3200,
+        "tickMs": 1600,
+        "dmg": 1,
+        "maxStacks": 3,
+        "stackAddMs": 1600
+      },
+      "slow": {
+        "durationMs": 2500,
+        "speedMult": 0.6
+      },
+      "stun": {
+        "durationMs": 450,
+        "immuneMs": 1500
+      },
+      "bleed": {
+        "durationMs": 3000,
+        "pxPerDmg": 300
+      },
+      "weaken": {
+        "durationMs": 6000,
+        "dmgMult": 0.7
+      },
+      "fatigue": {
+        "durationMs": 5000,
+        "regenMult": 0.4
+      }
+    },
+    "enemy": {
+      "poison": {
+        "dps": 0.8,
+        "maxStacks": 3,
+        "tickMs": 500,
+        "durationMs": 3500
+      },
+      "slow": {
+        "power": 0.4
+      },
+      "bleed": {
+        "dmgPerPx": 0.01
+      }
+    }
+  },
+  "traps": {
+    "damage": {
+      "blade": 1,
+      "vent": 1,
+      "arrow": 1
+    },
+    "enemyDamage": {
+      "blade": 1.5,
+      "vent": 2,
+      "arrow": 1.5
+    },
+    "blade": {
+      "idleMs": 1500,
+      "warnMs": 750,
+      "activeMs": 500
+    },
+    "vent": {
+      "idleMs": 2300,
+      "warnMs": 950,
+      "activeMs": 650,
+      "radiusPx": 38
+    },
+    "plate": {
+      "warnMs": 750,
+      "rearmMs": 3800,
+      "arrowSpeed": 520,
+      "arrowRadius": 7
+    },
+    "pool": {
+      "slowMs": 700,
+      "toxicTickMs": 1500
+    },
+    "spacing": 2,
+    "graceMs": 900,
+    "floors": {
+      "1": {
+        "chance": 0,
+        "min": 0,
+        "max": 0,
+        "weights": {}
+      },
+      "2": {
+        "chance": 0.5,
+        "min": 1,
+        "max": 2,
+        "weights": {
+          "blade": 4,
+          "pool": 3
+        },
+        "toxicPool": 0
+      },
+      "3": {
+        "chance": 0.7,
+        "min": 1,
+        "max": 3,
+        "weights": {
+          "blade": 4,
+          "pool": 3,
+          "vent": 3
+        },
+        "toxicPool": 0.3
+      },
+      "4": {
+        "chance": 0.85,
+        "min": 2,
+        "max": 4,
+        "weights": {
+          "blade": 4,
+          "pool": 3,
+          "vent": 3,
+          "plate": 2
+        },
+        "toxicPool": 0.5
+      },
+      "5": {
+        "chance": 1,
+        "min": 2,
+        "max": 5,
+        "weights": {
+          "blade": 4,
+          "pool": 3,
+          "vent": 3,
+          "plate": 3
+        },
+        "toxicPool": 0.6
       }
     }
   }

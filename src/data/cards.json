@@ -285,6 +285,36 @@
         "soakDmgPct": 50,
         "trapRadiusMult": 1.5
       }
+    },
+    {
+      "id": "moth_cover",
+      "name": "防蠹書套",
+      "icon": "蠹",
+      "rarity": "rare",
+      "tags": [
+        "defense",
+        "status"
+      ],
+      "desc": "受到的負面狀態持續時間 −40%",
+      "effect": {
+        "statusResistPct": 40
+      }
+    },
+    {
+      "id": "venom_ink",
+      "name": "蝕骨毒墨",
+      "icon": "毒",
+      "rarity": "rare",
+      "tags": [
+        "ink",
+        "status"
+      ],
+      "desc": "命中使敵人「墨毒」：每層每秒 0.8 傷害，可疊 3 層",
+      "effect": {
+        "venom": {
+          "stacks": 1
+        }
+      }
     }
   ],
   "synergies": [

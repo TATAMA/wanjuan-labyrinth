@@ -1,3 +1,9 @@
+export type StatusId = 'burn' | 'poison' | 'slow' | 'stun' | 'bleed' | 'weaken' | 'fatigue';
+/** A status an attack applies on hit. ms = duration; power = status-specific strength (enemy slow fraction, burn dps). */
+export interface InflictDef { status: StatusId; ms: number; power?: number; chance?: number }
+/** What an enemy's attack inflicts on the player when it lands (only from `fromFloor` on). */
+export interface EnemyInflict { status: StatusId; fromFloor: number; ms?: number }
+
 export type EnemyBehavior = 'chase' | 'ranged' | 'spitter' | 'charger' | 'bomber' | 'turret' | 'guardian';
 
 export interface EnemyType {
@@ -15,6 +21,9 @@ export interface EnemyType {
   boltDamage?: number;
   boltRadius?: number;
   armor?: boolean;
+  /** Statuses this enemy's attacks inflict (shown as an outline colour on the enemy so it is readable before contact). */
+  inflict?: Partial<Record<'contact' | 'bolt' | 'blast' | 'slam' | 'ring', EnemyInflict>>;
+  boltColor?: string;
   // spitter
   fan?: number; fanDeg?: number;
   // charger / guardian charge
@@ -30,6 +39,7 @@ export interface EnemyType {
 export interface SwingStats {
   damage: number; rangePx: number; arcDeg: number; cooldownMs: number; activeMs: number; swingMs: number;
   hitStopMs: number; knockbackSpeed: number; enemyStunMs: number;
+  fx?: InflictDef;
 }
 
 export interface SecondaryDef {
@@ -37,21 +47,60 @@ export interface SecondaryDef {
   dashPx?: number; durationMs?: number; widthPx?: number;                                             // quill thrust
   chargeMs?: number; minPower?: number; radiusPx?: number; minRadiusPx?: number; moveMult?: number; shake?: number; // tome slam
   pellets?: number; spreadDeg?: number; rangePx?: number; boltSpeed?: number;                          // pen spread
+  arcDeg?: number; maxTargets?: number; pullToPx?: number; pullSpeed?: number;                           // whip lasso
+  hits?: number; gapMs?: number;                                                                         // scissors double snip
+  flightMs?: number; impactRadiusPx?: number; puddle?: PuddleDef;                                        // scroll staff drench
+  spinRadPerSec?: number; orbitPx?: number; hitRadiusPx?: number; rehitMs?: number;                      // boomerang whirl
+  inflict?: InflictDef;
 }
+
+/** Ink puddle left by the scroll staff: ticks damage and re-applies a status to enemies standing in it. */
+export interface PuddleDef { radiusPx: number; durationMs: number; tickMs: number; dmg: number; status: StatusId; ms: number; power: number; max: number }
 
 export interface WeaponDef extends SwingStats {
   name: string;
-  kind: 'melee' | 'ranged';
+  kind: 'melee' | 'ranged' | 'lob' | 'throw';
   color: string;
   shake?: number;
+  inflict?: InflictDef;
+  pullSpeed?: number; tipFrac?: number; tipMult?: number;                       // whip: pulls enemies in, bonus damage with the tip
+  flightMs?: number; impactRadiusPx?: number; puddle?: PuddleDef;               // scroll staff
+  outSpeed?: number; backSpeed?: number; maxBooks?: number; catchRefund?: number; // boomerang book
   combo?: { hits: number; windowMs: number; finisher: SwingStats };
   boltSpeed?: number;
   boltRadius?: number;
   secondary: SecondaryDef;
 }
 
-export type WeaponId = 'quill' | 'tome' | 'pen';
-export const WEAPON_IDS: WeaponId[] = ['quill', 'tome', 'pen'];
+export type WeaponId = 'quill' | 'tome' | 'pen' | 'whip' | 'scissors' | 'staff' | 'boomerang';
+export const WEAPON_IDS: WeaponId[] = ['quill', 'tome', 'pen', 'whip', 'scissors', 'staff', 'boomerang'];
+/** The three M2 weapons are always on the start-room pedestals; two of these four rotate in per run (seeded). */
+export const CORE_WEAPONS: WeaponId[] = ['quill', 'tome', 'pen'];
+export const EXTRA_WEAPONS: WeaponId[] = ['whip', 'scissors', 'staff', 'boomerang'];
+
+export interface PlayerStatusTuning {
+  dotLethal: boolean; wardMs: number; maxResist: number;
+  burn: { durationMs: number; tickMs: number; dmg: number; douseOnDodge: boolean };
+  poison: { durationMs: number; tickMs: number; dmg: number; maxStacks: number; stackAddMs: number };
+  slow: { durationMs: number; speedMult: number };
+  stun: { durationMs: number; immuneMs: number };
+  bleed: { durationMs: number; pxPerDmg: number };
+  weaken: { durationMs: number; dmgMult: number };
+  fatigue: { durationMs: number; regenMult: number };
+}
+
+export type TrapKind = 'blade' | 'pool' | 'vent' | 'plate';
+export interface TrapFloorTuning { chance: number; min: number; max: number; weights: Partial<Record<TrapKind, number>>; toxicPool?: number }
+export interface TrapTuning {
+  damage: { blade: number; vent: number; arrow: number };
+  enemyDamage: { blade: number; vent: number; arrow: number };
+  blade: { idleMs: number; warnMs: number; activeMs: number };
+  vent: { idleMs: number; warnMs: number; activeMs: number; radiusPx: number };
+  plate: { warnMs: number; rearmMs: number; arrowSpeed: number; arrowRadius: number };
+  pool: { slowMs: number; toxicTickMs: number };
+  spacing: number; graceMs: number;
+  floors: Record<string, TrapFloorTuning>;
+}
 
 export interface Tuning {
   player: { size: number; maxHp: number; maxSpeed: number; accel: number; friction: number };
@@ -73,14 +122,19 @@ export interface Tuning {
   stamina: {
     max: number; regenPerSec: number; regenDelayMs: number; idleRegenMult: number; walkDrainPerSec: number;
     exhaustedBelow: number; exhaustRecover: number; exhaustedMoveMult: number; exhaustedTrickle: number;
-    costs: Record<'practice' | 'quill' | 'quillFinisher' | 'tome' | 'pen' | 'dodge' | 'thrust' | 'slam' | 'spread', number>;
+    costs: Record<'practice' | 'quill' | 'quillFinisher' | 'tome' | 'pen' | 'whip' | 'scissors' | 'staff' | 'boomerang' | 'dodge' | 'thrust' | 'slam' | 'spread' | 'lasso' | 'snip' | 'drench' | 'whirl', number>;
   };
   items: {
     backpackSlots: number; stackCap: number; useCooldownMs: number; pickupRadiusPx: number;
     clearDropChance: number; guardianDropChance: number; enemyDropChance: number; lyingChanceCombat: number; lyingChanceTreasure: number;
-    types: Record<string, { amount: number; weight: number; minFloor: number }>;
+    types: Record<string, { amount: number; weight: number; minFloor: number; cleanse?: 'dot' | 'all' }>;
   };
-  weapons: { startWeapon: WeaponId; quill: WeaponDef; tome: WeaponDef; pen: WeaponDef };
+  status: {
+    player: PlayerStatusTuning;
+    enemy: { poison: { dps: number; maxStacks: number; tickMs: number; durationMs: number }; slow: { power: number }; bleed: { dmgPerPx: number } };
+  };
+  traps: TrapTuning;
+  weapons: { startWeapon: WeaponId } & Record<WeaponId, WeaponDef>;
   cards: {
     combatDropChance: number; offerWeights: Record<'common' | 'rare' | 'legendary', number>; guardianWeights: Record<'common' | 'rare' | 'legendary', number>;
     dropWeights: Record<'common' | 'rare' | 'legendary', number>; treasureWeaponChance: number; goldPerKill: number; burnTickMs: number;

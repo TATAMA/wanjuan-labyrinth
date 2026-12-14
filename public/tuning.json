@@ -857,5 +857,39 @@
         "toxicPool": 0.6
       }
     }
+  },
+  "feel": {
+    "intents": {
+      "enabled": true,
+      "showContact": true
+    },
+    "damageNumbers": {
+      "enabled": true,
+      "durationMs": 760,
+      "risePx": 18,
+      "mergeMs": 160,
+      "max": 28,
+      "minShow": 0.05
+    },
+    "squash": {
+      "enabled": true,
+      "breathAmp": 0.035,
+      "breathMs": 1700,
+      "hitSquash": 0.22,
+      "attackStretch": 0.12,
+      "windupCrouch": 0.16,
+      "releasePop": 0.2,
+      "stiffness": 260,
+      "damping": 17,
+      "leanDeg": 5
+    },
+    "boss": {
+      "bar": true,
+      "lossHoldMs": 450,
+      "lossDrainPerSec": 0.5,
+      "phasePauseMs": 1100,
+      "minTelegraphMs": 600,
+      "impactFlashMs": 130
+    }
   }
 }

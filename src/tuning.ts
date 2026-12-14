@@ -55,6 +55,14 @@ export interface SecondaryDef {
 }
 
 /** Ink puddle left by the scroll staff: ticks damage and re-applies a status to enemies standing in it. */
+/** M2.8 game feel: enemy intent tags, damage numbers, squash & stretch, boss bar / telegraph rules. Visual only except boss.phasePauseMs / minTelegraphMs. */
+export interface FeelTuning {
+  intents: { enabled: boolean; showContact: boolean };
+  damageNumbers: { enabled: boolean; durationMs: number; risePx: number; mergeMs: number; max: number; minShow: number };
+  squash: { enabled: boolean; breathAmp: number; breathMs: number; hitSquash: number; attackStretch: number; windupCrouch: number; releasePop: number; stiffness: number; damping: number; leanDeg: number };
+  boss: { bar: boolean; lossHoldMs: number; lossDrainPerSec: number; phasePauseMs: number; minTelegraphMs: number; impactFlashMs: number };
+}
+
 export interface PuddleDef { radiusPx: number; durationMs: number; tickMs: number; dmg: number; status: StatusId; ms: number; power: number; max: number }
 
 export interface WeaponDef extends SwingStats {
@@ -129,6 +137,7 @@ export interface Tuning {
     clearDropChance: number; guardianDropChance: number; enemyDropChance: number; lyingChanceCombat: number; lyingChanceTreasure: number;
     types: Record<string, { amount: number; weight: number; minFloor: number; cleanse?: 'dot' | 'all' }>;
   };
+  feel: FeelTuning;
   status: {
     player: PlayerStatusTuning;
     enemy: { poison: { dps: number; maxStacks: number; tickMs: number; durationMs: number }; slow: { power: number }; bleed: { dmgPerPx: number } };

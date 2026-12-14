@@ -186,7 +186,7 @@ try {
   await H((g, x, y) => g.teleportPlayer(x, y), wx(12), wx(12) - 96); // step out of the lane during the warning
   s = await waitFor((q) => q.arrows.length > 0, 2500); const a0x = s?.arrows[0]?.x;
   await sleep(120); const sA = await S();
-  check(`arrow fires after ~${TR.plate.warnMs}ms and flies along the lane at ~${TR.plate.arrowSpeed}px/s`, !!s && sA.arrows.length === 1 && Math.abs((sA.arrows[0].x - a0x) / 0.12 - TR.plate.arrowSpeed) < 260, `${a0x && Math.round(a0x)} -> ${Math.round(sA.arrows[0].x)}`);
+  check(`arrow fires after ~${TR.plate.warnMs}ms and flies along the lane at ~${TR.plate.arrowSpeed}px/s`, !!s && sA.arrows.length === 1 && Math.abs((sA.arrows[0].x - a0x) / ((sA.time - s.time) / 1000) - TR.plate.arrowSpeed) < 260, `${a0x && Math.round(a0x)} -> ${Math.round(sA.arrows[0].x)} in ${Math.round(sA.time - s.time)} ms`); // measured over the real elapsed time (was a fixed 0.12 s: flaky)
   await page.screenshot({ path: `${OUT}/m27-trap-arrow.png` });
   await sleep(1500); s = await S();
   check('stepping out of the lane in time avoids the arrow completely', s.player.hp === s.player.maxHp && s.arrows.length === 0, `hp ${s.player.hp}`);

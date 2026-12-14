@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { EXTRA_WEAPONS, loadTuning, WEAPON_IDS, type EnemyType, type SecondaryDef, type PuddleDef, type StatusId, type SwingStats, type TrapKind, type Tuning, type WeaponId } from '../tuning';
 import { STATUS_DEFS, StatusSet, statusDef } from '../status';
+import { DrainBar, Squash, fmtDamage } from '../feel';
 import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/traps';
 import weaponDoc from '../data/weapons.json';
 import {
@@ -49,7 +50,14 @@ interface Enemy {
   pat: number; combo: number; phase2: boolean;
   maxHp: number; dmg: number; spd: number; cdm: number;
   tele: Tele | null;
+  sq: Squash;                  // M2.8 squash & stretch spring (visual only)
 }
+
+/** M2.8 enemy intent tag: what this enemy will do next and how soon (ready 0..1; alert = winding up right now). */
+type IntentKind = 'contact' | 'shoot' | 'fan' | 'ring' | 'charge' | 'bomb' | 'slam';
+interface Intent { kind: IntentKind; n: number; ready: number; alert: boolean; color: number }
+type PopStyle = 'hit' | 'big' | 'dot' | 'player';
+interface Pop { t: Phaser.GameObjects.Text; eid: number; style: PopStyle; val: number; born: number; x: number; y: number; color: string; tag: string }
 
 /** Attack telegraph shown before a dangerous move: red lines (dash / shots) or a red circle (blast / slam). k = 0..1 progress. */
 interface Tele { kind: 'lines' | 'circle'; x: number; y: number; angles: number[]; len: number; w: number; r: number; k: number; total: number }
@@ -109,7 +117,11 @@ export interface GameState {
   dodgeDir: { x: number; y: number };
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
-  enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number } | null; phase2: boolean }>;
+  enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number; total: number; flash: boolean } | null; phase2: boolean; intent: Intent | null; sy: number; spring: number }>;
+  feel: {
+    pops: Array<{ eid: number; style: string; text: string; val: number; color: string }>; popsCreated: number; popsMerged: number; playerSy: number; playerSpring: number;
+    boss: { visible: boolean; type: string; name: string; label: string; hp: number; maxHp: number; loss: number; notches: number[]; phase: number };
+  };
   floorTraps: Array<{ id: number; kind: TrapKind; c: number; r: number; x: number; y: number; phase: string; t: number; toxic: boolean; lane: { x0: number; y0: number; x1: number; y1: number } | null }>;
   arrows: Array<{ x: number; y: number }>;
   weaponFx: {
@@ -195,6 +207,7 @@ declare global {
       resetCooldowns(): void;
       setCodexPage(n: number): void;
       botBlind(on: boolean): void;
+      damageEnemyIdx(i: number, dmg: number, style?: string): void;
     };
   }
 }
@@ -356,6 +369,19 @@ export class GameScene extends Phaser.Scene {
   private sec = { state: 'none' as 'none' | 'charge' | 'thrust', t: 0, dx: 1, dy: 0, sx: 0, sy: 0, power: 1, hit: new Set<number>() };
   private rings: Ring[] = [];
   private quiet = false;
+  // M2.8 feel: damage numbers, player squash, boss bar
+  private pops: Pop[] = [];
+  private popPool: Phaser.GameObjects.Text[] = [];
+  private popNext: PopStyle | null = null;
+  private popColor = '';
+  private popTag = '';   // word shown next to a big number (暴擊 / 鞭梢)
+  private popsCreated = 0;
+  private popsMerged = 0;
+  private psq = new Squash();
+  private bossDrain = new Map<number, DrainBar>();
+  private bossGfx!: Phaser.GameObjects.Graphics;
+  private bossLabel!: Phaser.GameObjects.Text;
+  private bossShown = false;
   private fanFx: { a: number; spread: number; len: number; born: number } | null = null;
   private fxGfx!: Phaser.GameObjects.Graphics;
   private pickupGfx!: Phaser.GameObjects.Graphics;
@@ -439,6 +465,8 @@ export class GameScene extends Phaser.Scene {
     this.doorGfx = this.add.graphics().setDepth(2);
     this.trapGfx = this.add.graphics().setDepth(2);
     this.statusGfx = this.add.graphics().setDepth(12);
+    this.bossGfx = this.add.graphics().setDepth(21);
+    this.bossLabel = this.add.text(400, 42, '', { fontFamily: FONT, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(22).setVisible(false);
     this.pickupGfx = this.add.graphics().setDepth(3);
     this.fxGfx = this.add.graphics().setDepth(4);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
@@ -598,6 +626,7 @@ export class GameScene extends Phaser.Scene {
       resetCooldowns: () => { this.attackCd = 0; this.secCd = 0; this.cooldownLeft = 0; this.dodgeCharges = this.stats.dodgeCharges; },
       setCodexPage: (n) => this.setCodexPage(n),
       botBlind: (on) => { this.botBlind = on; },
+      damageEnemyIdx: (i, dmg, style) => { const e = this.enemies[i]; if (e) { this.popNext = (style as PopStyle) ?? 'hit'; this.damageEnemy(e, dmg, 0, 0, 0, 0); } },
       giveCard: (id) => this.giveCard(id, false),
       setWeapon: (id) => { if ((WEAPON_IDS as string[]).includes(id) || id === 'practice') this.setWeapon(id as WeaponSlot, false); },
       openChoice: (offers) => this.openChoice('test', offers ?? rollOffer(this.seed, this.floor, this.roomId, 'test', this.tuning.cards.offerWeights)),
@@ -815,13 +844,16 @@ export class GameScene extends Phaser.Scene {
       backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, rect,
       fx: new StatusSet(), lx: x, ly: y,
       st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
-      maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null,
+      maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null, sq: new Squash(),
     });
   }
 
   private clearEnemies(): void {
     this.enemies.forEach((e) => e.rect.destroy());
     this.enemies = [];
+    this.bossDrain.clear();
+    for (const p of this.pops) { p.t.setVisible(false); this.popPool.push(p.t); }
+    this.pops = [];
     this.bolts.forEach((b) => b.obj.destroy());
     this.bolts = [];
     this.playerBolts.forEach((b) => b.obj.destroy());
@@ -832,10 +864,17 @@ export class GameScene extends Phaser.Scene {
 
   /** Raw damage + knockback + stun. kb/stun default to the current swing. Handles kills. */
   private damageEnemy(e: Enemy, dmg: number, nx: number, ny: number, kb?: number, stun?: number): void {
+    const style = this.popNext ?? 'hit', tag = this.popTag;
+    this.popNext = null; this.popTag = '';
     if (!this.enemies.includes(e)) return;
     const sw = this.curSwing;
     e.hp -= dmg;
     e.flashLeft = 90;
+    if (dmg < 999) {
+      this.popDamage(e.id, e.x, e.y - e.def.size / 2 - 6, dmg, style, style === 'dot' ? this.popColor : '', tag);
+      e.sq.kick(-this.tuning.feel.squash.hitSquash * (style === 'dot' ? 0.25 : Math.min(1.4, 0.55 + dmg * 0.25)));
+      if (e.def.behavior === 'guardian') this.bossDrain.get(e.id)?.hit(this.tuning.feel.boss);
+    }
     let st = stun ?? sw.enemyStunMs;
     let k = kb ?? sw.knockbackSpeed;
     if (e.def.armor) { st = 0; k *= 0.2; }          // guardians don't flinch
@@ -862,8 +901,10 @@ export class GameScene extends Phaser.Scene {
     if (s.venomStacks > 0) this.applyEnemyStatus(e, 'poison', undefined, undefined, s.venomStacks);
     if (sw.fx && (sw.fx.chance ?? 1) >= Math.random()) this.applyEnemyStatus(e, sw.fx.status, sw.fx.ms, sw.fx.power);
     const ex = e.x, ey = e.y;
+    this.popNext = crit || this.popNext === 'big' ? 'big' : 'hit';
+    if (crit) this.popTag = '暴擊';
     this.damageEnemy(e, dmg, nx, ny, sw.knockbackSpeed, sw.enemyStunMs);
-    if (crit) this.floatText(ex, ey - 22, '暴擊', '#ffd34a');
+    if (crit && !this.tuning.feel.damageNumbers.enabled) this.floatText(ex, ey - 22, '暴擊', '#ffd34a');
   }
 
   private applyBurn(e: Enemy, dps: number, ms: number): void {
@@ -898,15 +939,19 @@ export class GameScene extends Phaser.Scene {
     const bl = e.fx.get('bleed');
     if (bl) {
       bl.acc += Math.hypot(e.x - e.lx, e.y - e.ly) * T.bleed.dmgPerPx;
-      if (bl.acc >= 0.2) { const d = bl.acc; bl.acc = 0; this.damageEnemy(e, d, 0, 0, 0, 0); if (!this.enemies.includes(e)) return false; }
+      if (bl.acc >= 0.2) { const d = bl.acc; bl.acc = 0; this.popNext = 'dot'; this.popColor = statusDef('bleed').css; this.damageEnemy(e, d, 0, 0, 0, 0); if (!this.enemies.includes(e)) return false; }
     }
     e.lx = e.x; e.ly = e.y;
     const bt = this.tuning.cards.burnTickMs;
     e.fx.update(dtMs, (s) => (s.id === 'burn' ? bt : s.id === 'poison' ? T.poison.tickMs : 0), (s) => {
       if (s.id === 'burn') {
         const wet = e.fx.has('slow') && this.stats.synergies.includes('wet_ink') ? 1.5 : 1;
+        this.popNext = 'dot'; this.popColor = statusDef('burn').css;
         this.damageEnemy(e, s.power * (bt / 1000) * this.stats.burnMult * wet, 0, 0, 0, 0);
-      } else if (s.id === 'poison') this.damageEnemy(e, s.power * s.stacks * (T.poison.tickMs / 1000), 0, 0, 0, 0);
+      } else if (s.id === 'poison') {
+        this.popNext = 'dot'; this.popColor = statusDef('poison').css;
+        this.damageEnemy(e, s.power * s.stacks * (T.poison.tickMs / 1000), 0, 0, 0, 0);
+      }
     });
     return this.enemies.includes(e);
   }
@@ -1106,6 +1151,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.hp = Math.max(0, this.hp - dmg);
     this.damageTaken += dmg; this.hitsTaken++;
+    this.popDamage(-1, this.px, this.py - 18, dmg, 'player', '');
+    this.psq.kick(-this.tuning.feel.squash.hitSquash);
     if (this.godMode) this.hp = this.maxHp();
     this.hitInvulnLeft = t.hit.invulnMs;
     this.stunLeft = t.hit.stunMs;
@@ -1179,7 +1226,7 @@ export class GameScene extends Phaser.Scene {
     const lost = before - this.hp;
     if (lost > 0) {
       this.damageTaken += lost; this.statusDamage += lost; this.dotFlash = 200;
-      this.floatText(this.px + 10, this.py - 20, `-${lost}`, '#ff6a5a');
+      this.popDamage(-1, this.px + 10, this.py - 20, lost, 'player', '#ff6a5a');
       this.beep(120, 90, 'square', 0.035, 90);
     }
     if (this.godMode) this.hp = this.maxHp();
@@ -1387,8 +1434,9 @@ export class GameScene extends Phaser.Scene {
         const sx = e.x, sy = e.y;
         const wd = this.weaponId === 'practice' ? null : this.tuning.weapons[this.weaponId];
         const tip = !!wd?.tipFrac && d > range * wd.tipFrac;     // 書籤鞭: the last stretch of the lash hits harder
+        if (tip) { this.popNext = 'big'; this.popTag = '鞭梢'; }
         this.hitEnemy(e, sw.damage * (tip ? (wd?.tipMult ?? 1.5) : 1), this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
-        if (tip) this.floatText(sx, sy - 24, '鞭梢', '#ff9ab8');
+        if (tip && !this.tuning.feel.damageNumbers.enabled) this.floatText(sx, sy - 24, '鞭梢', '#ff9ab8');
         if (wd?.pullSpeed) this.pullEnemy(e, wd.pullSpeed, 34);
         this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
         this.spawnHitSpark(sx, sy);
@@ -1407,6 +1455,7 @@ export class GameScene extends Phaser.Scene {
     this.updateFloorTraps(dtMs);
     this.updateTraps(dtMs);
     this.updateEnemies(dtMs);
+    this.updateFeel(dtMs);
     this.updateBolts(dt);
 
     // ---- contact damage (AABB overlap)
@@ -1556,11 +1605,18 @@ export class GameScene extends Phaser.Scene {
     if (st === 'move' || st === 'rec') e.tele = null;
   }
 
+  /** Bosses (guardian / curator) never telegraph for less than feel.boss.minTelegraphMs. */
+  private teleMs(e: Enemy, total: number): number {
+    return e.def.behavior === 'guardian' ? Math.max(total, this.tuning.feel.boss.minTelegraphMs) : total;
+  }
+
   private teleLines(e: Enemy, angles: number[], len: number, w: number, total: number): void {
+    total = this.teleMs(e, total);
     e.tele = { kind: 'lines', x: e.x, y: e.y, angles, len, w, r: 0, k: 0, total };
   }
 
   private teleCircle(e: Enemy, x: number, y: number, r: number, total: number): void {
+    total = this.teleMs(e, total);
     e.tele = { kind: 'circle', x, y, angles: [], len: 0, w: 0, r, k: 0, total };
   }
 
@@ -1664,7 +1720,14 @@ export class GameScene extends Phaser.Scene {
 
   private guardianAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
     const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
-    if (!e.phase2 && d.phase2Hp && e.hp <= e.maxHp * d.phase2Hp) { e.phase2 = true; this.fxRing(e.x, e.y, 10, 120, 400, 0xff3a5a); this.showBanner('館長發怒了'); }
+    if (!e.phase2 && d.phase2Hp && e.hp <= e.maxHp * d.phase2Hp) {
+      // phase change: cancel whatever was coming, stagger for a beat (free hits), then the faster pattern starts
+      e.phase2 = true; this.fxRing(e.x, e.y, 10, 120, 400, 0xff3a5a); this.showBanner('館長發怒了！第二階段');
+      this.setSt(e, 'rec'); e.tele = null; e.ty = 0; e.dy = 0; e.combo = 0;
+      e.stT = (d.recoverMs ?? 600) - this.tuning.feel.boss.phasePauseMs;
+      e.sq.kick(-0.35);
+      this.cameras.main.shake(160, 0.005);
+    }
     const mult = e.phase2 ? (d.phase2PauseMult ?? 0.6) : 1;
     const startSlam = (windup: number) => {
       // target is locked at the wind-up start: a visible circle you can simply walk out of
@@ -1711,7 +1774,7 @@ export class GameScene extends Phaser.Scene {
       else if (pat === 'ring') {
         this.setSt(e, 'wind');
         const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0), off = (e.pat % 2) * (Math.PI / n);
-        e.tele = { kind: 'lines', x: e.x, y: e.y, angles: Array.from({ length: n }, (_, i) => off + (i * 2 * Math.PI) / n), len: 110, w: 3, r: 0, k: 0, total: d.ringWindupMs ?? 750 };
+        e.tele = { kind: 'lines', x: e.x, y: e.y, angles: Array.from({ length: n }, (_, i) => off + (i * 2 * Math.PI) / n), len: 110, w: 3, r: 0, k: 0, total: this.teleMs(e, d.ringWindupMs ?? 750) };
       } else { this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 280, d.size, d.windupMs ?? 800); }
     }
   }
@@ -1840,6 +1903,7 @@ export class GameScene extends Phaser.Scene {
       this.attackSwing = sw.swingMs;
       this.attackSwingTotal = Math.max(1, sw.swingMs);
     }
+    this.psq.kick(this.tuning.feel.squash.attackStretch);
     return true;
   }
 
@@ -3341,19 +3405,22 @@ export class GameScene extends Phaser.Scene {
       const t = e.tele;
       if (!t) continue;
       const k = Math.min(1, t.k);
+      const flash = this.teleFlash(t), blink = flash && Math.floor(now / 45) % 2 === 0;
       if (t.kind === 'circle') {
         g.fillStyle(0xff3a2a, 0.12 + 0.28 * k).fillCircle(t.x, t.y, t.r * (0.35 + 0.65 * k));
         g.lineStyle(3, 0xff4a3d, 0.6 + 0.4 * k).strokeCircle(t.x, t.y, t.r);
+        if (flash) { g.fillStyle(0xffffff, blink ? 0.45 : 0.2).fillCircle(t.x, t.y, t.r); g.lineStyle(3, 0xffffff, 0.95).strokeCircle(t.x, t.y, t.r); }
       } else {
         for (const a of t.angles) {
           const ux = Math.cos(a), uy = Math.sin(a), x0 = e.x, y0 = e.y;
           g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.28).lineBetween(x0, y0, x0 + ux * t.len, y0 + uy * t.len);
           g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.5 + 0.5 * k).lineBetween(x0, y0, x0 + ux * t.len * k, y0 + uy * t.len * k);
+          if (flash) g.lineStyle(Math.max(2, t.w), 0xffffff, blink ? 0.95 : 0.55).lineBetween(x0, y0, x0 + ux * t.len, y0 + uy * t.len);
         }
       }
     }
     for (const e of this.enemies) {
-      if (e.def.behavior !== 'guardian' || e.spawnLeft > 0) continue;
+      if (e.def.behavior !== 'guardian' || e.spawnLeft > 0 || this.tuning.feel.boss.bar) continue;
       const w = 64, f = Math.max(0, e.hp / e.maxHp);
       g.fillStyle(0x000000, 0.7).fillRect(e.x - w / 2 - 1, e.y - e.def.size / 2 - 12, w + 2, 7);
       g.fillStyle(e.phase2 ? 0xff3a5a : 0xd0463c, 1).fillRect(e.x - w / 2, e.y - e.def.size / 2 - 11, w * f, 5);
@@ -3647,7 +3714,12 @@ export class GameScene extends Phaser.Scene {
     }
     const pcol = this.dead ? 0x2a0d0a : this.pst.has('stun') ? 0xffe04a : this.pst.has('burn') ? 0xff7a1a : this.pst.has('poison') ? 0x7ad33a : this.pst.has('bleed') ? 0xd0243c : this.pst.has('slow') ? 0x3a8cff : this.pst.has('weaken') ? 0xa48ad0 : this.pst.has('fatigue') ? 0x4fd8c0 : 0x2a0d0a;
     this.playerRect.setStrokeStyle(this.pst.list.length ? 3 : 2, pcol);
-    this.playerRect.setAngle(this.dead ? 45 : 0);
+    const q = this.tuning.feel.squash, now = this.time.now;
+    const psy = this.dead ? 1 : this.psq.sy(q, now, 0, this.state === 'move' || this.state === 'dodge');
+    const half = this.tuning.player.size / 2;
+    this.playerRect.setScale(1 / psy, psy).setPosition(this.px, this.py + half * (1 - psy));
+    const lean = q.enabled && !this.dead ? Phaser.Math.Clamp(this.vx / this.tuning.player.maxSpeed, -1, 1) * q.leanDeg : 0;
+    this.playerRect.setAngle(this.dead ? 45 : lean);
     this.deathOverlay.setVisible(this.dead);
     this.victoryUi.setVisible(this.won);
     this.debugText.setVisible(this.debugOn && !this.dead);
@@ -3659,7 +3731,8 @@ export class GameScene extends Phaser.Scene {
     this.renderStatusHud();
 
     for (const e of this.enemies) {
-      e.rect.setPosition(e.x, e.y);
+      const esy = e.sq.sy(q, now, e.id * 1.7, e.st === 'act');
+      e.rect.setScale(1 / esy, esy).setPosition(e.x, e.y + (e.def.size / 2) * (1 - esy));
       e.rect.setAlpha(e.spawnLeft > 0 ? 0.35 : 1);
       const base = Phaser.Display.Color.HexStringToColor(e.def.color).color;
       const winding = e.windupLeft > 0 || (e.st === 'wind' && Math.floor(e.stT / 90) % 2 === 0);
@@ -3670,6 +3743,9 @@ export class GameScene extends Phaser.Scene {
     }
     for (const b of this.bolts) b.obj.setPosition(b.x, b.y);
     for (const b of this.playerBolts) b.obj.setPosition(b.x, b.y);
+    this.drawIntents();
+    this.drawBossBar();
+    this.renderPops();
 
     this.hearts.forEach((h, i) => h.setFillStyle(i < this.hp ? 0xd0463c : 0x3a2a2a));
     this.renderStaminaHud();
@@ -3737,6 +3813,185 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Status visuals on the player and every enemy (body effects + chips with a timer bar). The HUD row repeats the player's with numbers. */
+  // ------------------------------------------------------------------ M2.8 game feel
+  // Concepts adapted from Game DNA (MIT, github.com/lucemia/game-dna): card-battle intents (made real-time), boss telegraphs +
+  // phase bar, bouncing damage numbers, squash & stretch. Our own implementation; see CREDITS.md.
+
+  /** Squash springs (enemy wind-up crouch + release pop, hit squash) and the boss bar drain. Frozen during hit-stop. */
+  private updateFeel(dtMs: number): void {
+    const q = this.tuning.feel.squash;
+    for (const e of this.enemies) {
+      let c = 0;
+      if (e.windupLeft > 0) c = 1 - e.windupLeft / Math.max(1, e.def.windupMs ?? 300);
+      else if (e.st === 'wind' && e.tele) c = e.tele.k;
+      if (c === 0 && e.sq.crouch > 0.4) e.sq.kick(q.releasePop); // the attack comes out: pop tall
+      e.sq.crouch = Math.max(0, Math.min(1, c));
+      e.sq.update(dtMs, q);
+      if (e.def.behavior === 'guardian') {
+        let b = this.bossDrain.get(e.id);
+        if (!b) { b = new DrainBar(); this.bossDrain.set(e.id, b); }
+        b.update(Math.max(0, e.hp), e.maxHp, dtMs, this.tuning.feel.boss);
+      }
+    }
+    this.psq.update(dtMs, q);
+  }
+
+  /** True during the last feel.boss.impactFlashMs of a telegraph: the shape blinks white right before it hits. */
+  private teleFlash(t: Tele): boolean {
+    return t.k > 0 && t.total * (1 - Math.min(1, t.k)) <= this.tuning.feel.boss.impactFlashMs;
+  }
+
+  /** A damage number. Hits on the same target with the same style within mergeMs add into one number (scissors, whirl, DoTs). */
+  private popDamage(eid: number, x: number, y: number, val: number, style: PopStyle, color: string, tag = ''): void {
+    const D = this.tuning.feel.damageNumbers;
+    if (this.quiet || !D.enabled || val < D.minShow) return;
+    const now = this.time.now;
+    const m = this.pops.find((p) => p.eid === eid && p.style === style && now - p.born < D.mergeMs);
+    if (m) {
+      m.val += val; m.born = now; m.t.setText(this.popText(m.val, style, m.tag || tag)); if (tag) m.tag = tag;
+      this.popsMerged++;
+      return;
+    }
+    if (this.pops.length >= D.max) { const old = this.pops.shift()!; old.t.setVisible(false); this.popPool.push(old.t); }
+    const t = this.popPool.pop() ?? this.add.text(0, 0, '', { fontFamily: FONT, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
+    const css = color || (style === 'big' ? '#ffd34a' : style === 'player' ? '#ff5a4a' : '#ffffff');
+    t.setFontSize(style === 'big' ? 18 : style === 'dot' ? 11 : 14).setColor(css).setText(this.popText(val, style, tag)).setVisible(true).setAlpha(1);
+    // slot avoidance: numbers still rising on the same target fan out left / right
+    const busy = this.pops.filter((p) => p.eid === eid).length;
+    const slot = [0, -14, 14, -26, 26][busy % 5];
+    this.pops.push({ t, eid, style, val, born: now, x: x + slot, y, color: css, tag });
+    this.popsCreated++;
+  }
+
+  private popText(v: number, style: PopStyle, tag: string): string {
+    const n = style === 'player' ? `-${fmtDamage(v)}` : fmtDamage(v);
+    return tag ? `${n} ${tag}` : n;
+  }
+
+  /** Bounce up, settle, drift, fade. */
+  private renderPops(): void {
+    const D = this.tuning.feel.damageNumbers, now = this.time.now;
+    this.pops = this.pops.filter((p) => {
+      const k = (now - p.born) / D.durationMs;
+      if (k >= 1) { p.t.setVisible(false); this.popPool.push(p.t); return false; }
+      const hop = Math.sin(Math.min(1, k * 3) * Math.PI) * 9;
+      const s = k < 0.12 ? 1.35 - (k / 0.12) * 0.35 : 1;
+      p.t.setPosition(p.x, p.y - hop - D.risePx * k).setScale(s).setAlpha(k > 0.65 ? 1 - (k - 0.65) / 0.35 : 1);
+      return true;
+    });
+  }
+
+  /** What an enemy is about to do (intent tag). Mirrors the AI's own timers, so the tag never lies. */
+  private intentOf(e: Enemy): Intent | null {
+    if (!this.tuning.feel.intents.enabled || e.spawnLeft > 0) return null;
+    const d = e.def;
+    const cd = (ms: number) => Math.max(0, Math.min(1, 1 - e.fireCd / Math.max(1, ms * e.cdm)));
+    const alert = e.windupLeft > 0 || e.st === 'wind' || e.st === 'act';
+    let kind: IntentKind = 'contact', n = 1, ready = 1;
+    let inf: 'contact' | 'bolt' | 'blast' | 'slam' | 'ring' = 'contact';
+    switch (d.behavior) {
+      case 'ranged': kind = 'shoot'; inf = 'bolt'; ready = alert ? 1 : cd(d.fireCooldownMs ?? 1500); break;
+      case 'spitter': kind = 'fan'; n = d.fan ?? 3; inf = 'bolt'; ready = alert ? 1 : cd(d.fireCooldownMs ?? 2300); break;
+      case 'turret': {
+        const ring = e.st === 'wind' ? (e.tele?.angles.length ?? 1) > 1 : (e.pat + 1) % 3 === 0;
+        kind = ring ? 'ring' : 'shoot'; n = ring ? 8 : 1; inf = 'bolt'; ready = alert ? 1 : cd(d.fireCooldownMs ?? 2200); break;
+      }
+      case 'charger': kind = 'charge'; ready = alert ? 1 : e.st === 'rec' ? 0 : cd(d.fireCooldownMs ?? 1200); break;
+      case 'bomber': {
+        kind = 'bomb'; inf = 'blast';
+        const dist = Math.hypot(this.px - e.x, this.py - e.y);
+        ready = alert ? 1 : Math.max(0, Math.min(1, 1 - (dist - (d.triggerRangePx ?? 54)) / 180)); break;
+      }
+      case 'guardian': {
+        const pats = this.guardPatterns(e);
+        const p = pats[(e.st === 'wind' || e.st === 'act' ? e.pat - 1 + pats.length * 10 : e.pat) % pats.length]; // winding: this move; otherwise: the next one
+        kind = p; inf = p === 'charge' ? 'contact' : p;
+        n = p === 'ring' ? (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0) : 1;
+        const mult = e.phase2 ? (d.phase2PauseMult ?? 0.6) : 1;
+        ready = alert ? 1 : e.st === 'move' ? Math.max(0, Math.min(1, e.stT / Math.max(1, (d.pauseMs ?? 1400) * e.cdm * mult))) : 0;
+        break;
+      }
+      default: if (!this.tuning.feel.intents.showContact) return null;
+    }
+    const fx = this.enemyFx(e, inf);
+    return { kind, n, ready, alert: alert && kind !== 'contact', color: fx ? statusDef(fx.status).color : -1 };
+  }
+
+  /** Small tag at each enemy's top-right corner: glyph = next move, ring = how soon, red blink = winding up now. */
+  private drawIntents(): void {
+    const g = this.statusGfx; // drawn after drawStatusOverlays (same layer, not cleared again)
+    const now = this.time.now;
+    for (const e of this.enemies) {
+      const it = this.intentOf(e);
+      if (!it) continue;
+      const h = e.def.size / 2;
+      let cx = e.x + h + 9, cy = e.y - h + 1;
+      if (cx > COLS * TILE - 12) cx = e.x - h - 9;
+      cy = Math.max(12, cy);
+      const blink = it.alert && Math.floor(now / 90) % 2 === 0;
+      const bg = it.alert ? (blink ? 0xff3a2a : 0xa01e18) : 0x14101c;
+      const edge = it.color >= 0 ? it.color : it.alert ? 0xffffff : 0x8a7f9c;
+      g.fillStyle(bg, it.alert ? 1 : 0.85).fillRoundedRect(cx - 7, cy - 7, 14, 14, 3);
+      g.lineStyle(it.color >= 0 ? 2 : 1, edge, 1).strokeRoundedRect(cx - 7, cy - 7, 14, 14, 3);
+      if (it.kind !== 'contact') {
+        const full = it.ready >= 1;
+        g.lineStyle(2, it.alert ? 0xff4a3d : full ? 0xffd34a : 0xcfc3a0, it.alert ? 1 : 0.8);
+        g.beginPath(); g.arc(cx, cy, 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, it.ready)); g.strokePath();
+      }
+      this.drawIntentGlyph(g, it, cx, cy, it.alert ? 0xffffff : it.color >= 0 ? it.color : 0xe8d9a8);
+    }
+  }
+
+  private drawIntentGlyph(g: Phaser.GameObjects.Graphics, it: Intent, cx: number, cy: number, col: number): void {
+    g.lineStyle(2, col, 1); g.fillStyle(col, 1);
+    switch (it.kind) {
+      case 'contact': g.lineBetween(cx - 4, cy + 3, cx - 1, cy - 4); g.lineBetween(cx - 1, cy + 3, cx + 2, cy - 4); g.lineBetween(cx + 2, cy + 3, cx + 5, cy - 4); break; // claw
+      case 'shoot': g.lineBetween(cx - 4, cy, cx + 3, cy); g.fillTriangle(cx + 5, cy, cx + 1, cy - 3, cx + 1, cy + 3); break; // arrow
+      case 'fan': for (const a of [-0.55, 0, 0.55]) g.lineBetween(cx - 4, cy + 3, cx - 4 + Math.cos(a - Math.PI / 4) * 9, cy + 3 + Math.sin(a - Math.PI / 4) * 9); break;
+      case 'ring': g.strokeCircle(cx, cy, 2); for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 2 + Math.PI / 4; g.lineBetween(cx + Math.cos(a) * 3, cy + Math.sin(a) * 3, cx + Math.cos(a) * 5.5, cy + Math.sin(a) * 5.5); } break;
+      case 'charge': g.lineBetween(cx - 5, cy - 4, cx - 1, cy); g.lineBetween(cx - 1, cy, cx - 5, cy + 4); g.lineBetween(cx, cy - 4, cx + 4, cy); g.lineBetween(cx + 4, cy, cx, cy + 4); break; // >>
+      case 'bomb': g.fillCircle(cx - 1, cy + 1, 3.5); g.lineBetween(cx + 1, cy - 2, cx + 4, cy - 5); break;
+      case 'slam': g.lineBetween(cx, cy - 5, cx, cy + 1); g.fillTriangle(cx, cy + 3, cx - 3, cy - 1, cx + 3, cy - 1); g.lineBetween(cx - 5, cy + 5, cx + 5, cy + 5); break; // down onto ground
+    }
+  }
+
+  private bossTarget(): Enemy | undefined {
+    return this.tuning.feel.boss.bar ? this.enemies.find((e) => e.def.behavior === 'guardian' && e.spawnLeft <= 0) : undefined;
+  }
+
+  private bossInfo(): { visible: boolean; type: string; name: string; label: string; hp: number; maxHp: number; loss: number; notches: number[]; phase: number } {
+    const e = this.bossTarget();
+    if (!e) return { visible: false, type: '', name: '', label: '', hp: 0, maxHp: 0, loss: 0, notches: [], phase: 0 };
+    const name = e.type === 'boss' ? '館長' : '守門者';
+    const notches = e.def.phase2Hp ? [e.def.phase2Hp] : [];
+    const label = notches.length ? `${name}　${e.phase2 ? '第二階段' : '第一階段'}` : name;
+    return { visible: this.bossShown, type: e.type, name, label, hp: Math.max(0, e.hp), maxHp: e.maxHp, loss: this.bossDrain.get(e.id)?.loss ?? e.hp, notches, phase: e.phase2 ? 2 : 1 };
+  }
+
+  /** Top-of-room boss bar: fill, pale loss segment that holds then drains, phase notch, name + phase label. */
+  private drawBossBar(): void {
+    const g = this.bossGfx.clear();
+    const e = this.bossTarget();
+    this.bossShown = !!e && !this.dead;
+    this.bossLabel.setVisible(this.bossShown);
+    if (!e || this.dead) return;
+    const info = this.bossInfo(), dr = this.bossDrain.get(e.id);
+    const x0 = 250, w = 300, y0 = 36, h = 12;
+    const f = info.hp / info.maxHp, lf = Math.max(f, info.loss / info.maxHp);
+    g.fillStyle(0x000000, 0.75).fillRect(x0 - 2, y0 - 2, w + 4, h + 4);
+    g.fillStyle(0x3a1a1a, 1).fillRect(x0, y0, w, h);
+    g.fillStyle(0xffe0b0, 0.85).fillRect(x0, y0, w * lf, h);                     // loss segment
+    g.fillStyle(e.phase2 ? 0xff3a5a : 0xd0463c, 1).fillRect(x0, y0, w * f, h);
+    if (dr && dr.flash > 0) g.fillStyle(0xffffff, 0.5 * (dr.flash / 120)).fillRect(x0, y0, w * f, h);
+    for (const n of info.notches) {
+      const nx = x0 + w * n;
+      g.fillStyle(0xf4d35e, 1).fillRect(nx - 1, y0 - 4, 2, h + 8);
+      g.fillTriangle(nx - 4, y0 - 5, nx + 4, y0 - 5, nx, y0 - 1);
+    }
+    g.lineStyle(1, e.phase2 ? 0xff3a5a : 0xf4d35e, 1).strokeRect(x0 - 2, y0 - 2, w + 4, h + 4);
+    this.bossLabel.setText(info.label).setPosition(x0 + w / 2, y0 + h / 2);
+  }
+
   private drawStatusOverlays(): void {
     const g = this.statusGfx.clear();
     for (const e of this.enemies) {
@@ -3857,8 +4112,14 @@ export class GameScene extends Phaser.Scene {
       enemy: e0 ? { x: e0.x, y: e0.y, chase: this.enemyChase, backoffLeftMs: e0.backoffLeft } : { x: -1, y: -1, chase: this.enemyChase, backoffLeftMs: 0 },
       enemies: this.enemies.map((e) => ({
         id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
-        state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k } : null, phase2: e.phase2,
+        state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k, total: e.tele.total, flash: this.teleFlash(e.tele) } : null, phase2: e.phase2,
+        intent: this.intentOf(e), sy: e.sq.sy(this.tuning.feel.squash, this.time.now, e.id * 1.7, e.st === 'act'), spring: e.sq.s,
       })),
+      feel: {
+        pops: this.pops.map((p) => ({ eid: p.eid, style: p.style, text: p.t.text, val: p.val, color: p.color })), popsCreated: this.popsCreated, popsMerged: this.popsMerged,
+        playerSy: this.psq.sy(this.tuning.feel.squash, this.time.now, 0, this.state === 'move' || this.state === 'dodge'), playerSpring: this.psq.s,
+        boss: this.bossInfo(),
+      },
       floorTraps: this.floorTraps.map((t) => ({ id: t.id, kind: t.kind, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
       arrows: this.arrows.map((a) => ({ x: a.x, y: a.y })),
       weaponFx: {

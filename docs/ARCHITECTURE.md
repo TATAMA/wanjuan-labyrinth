@@ -157,3 +157,12 @@ api.simulate(60000, 'cleared');
 * The room backdrop, traps, pickups, weapon FX, damage numbers, intents and HUD are drawn by `GameScene` directly from sim
   state (read-only) rather than through `EntityView`s; a 3D renderer re-implements them (list above).
 * Damage-number styling hints (`popNext`, `popColor`, `popTag`) still live on the sim as event metadata.
+### Sim-equivalence and the `steps` counter (M2.12 note)
+
+`sim-equivalence.mjs` records `fp.steps` = the cumulative `simSteps` counter. Runs of the **same** build can differ by exactly one
+step for a whole weapon/seed run: the offset appears in the run's first recorded room and then stays constant for every later room.
+It is a leftover fixed step taken by the real-time loop before the harness parks `requestAnimationFrame`, not a gameplay difference.
+Measured: the M2.11 build (58d03c9) run against itself twice (`eq-m211-a` / `eq-m211-b`) already differs this way (24 of 336 rooms,
+|diff| = 1, constant offset per run). M2.12 vs the M2.11 baseline shows the same pattern (art on 48, `art=off` 48, `hero=off` 24,
+`render=null` 96 rooms). With `steps` ignored, all four M2.12 runs are byte-identical to the M2.11 baseline, and the deterministic
+balance-sim tables are identical too.

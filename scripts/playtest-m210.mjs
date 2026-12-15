@@ -117,7 +117,7 @@ check('sim RNG is the seeded one by default', b2d.state.render.simRng === 'seede
   const st = await edgeCheck(page, base, files);
   const bad = st.filter((x) => x.error || x.lightFrac > 0.01 || x.green > 0);
   check('edge check: no light / green fringe pixels on sprite borders', files.length > 0 && bad.length === 0, st.map((x) => `${x.f.split('/').pop()} ${x.light}/${x.border} light, ${x.green} green`).join('; '));
-  check('M2.9 parchment halo removed from the hero', man.entities.player.layers.length === 3 && st.every((x) => x.light === 0));
+  check('M2.9 parchment halo removed from the hero', man.entities.player.layers.every((l) => ['body', 'head', 'weapon', 'hand'].includes(l.name)) && ['body', 'head', 'weapon'].every((n) => man.entities.player.layers.some((l) => l.name === n)) && st.every((x) => x.light === 0));
   await page.close();
 }
 check('no console errors / page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

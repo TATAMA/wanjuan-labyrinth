@@ -36,7 +36,8 @@ export function manifestFiles(m) {
     for (const l of e.layers ?? []) s.add(l.file);
     for (const f of Object.values(e.poses ?? {})) s.add(f);
     if (e.sprite) s.add(e.sprite);
-    for (const st of Object.values(e.states ?? {})) for (const fr of st.frames ?? []) s.add(fr);
+    for (const pr of Object.values(e.props ?? {})) s.add(pr.file);                       // M2.12 held-weapon props
+    for (const st of Object.values(e.states ?? {})) for (const fr of st.frames ?? []) if (fr.includes('/')) s.add(fr);   // frames = pose keys (files are in `poses`)
   }
   return [...s];
 }

@@ -62,3 +62,11 @@ their code was copied, installed or run:
 | [Agent Sprite Forge](https://github.com/0x0funky/agent-sprite-forge) (MIT, 0x0funky) | one approved master still per character; per-action poses on one shared canvas with one shared root anchor (never per-frame anchors); clip metadata with loop policy (cycle / hold / oneshot), ticks at 60 Hz and `tell` / `hit` events; enemy tells ≥ 28 ticks; premultiplied downscale; review over light and dark backgrounds; cut-out / hybrid motion as the alternative to frame-by-frame video |
 | [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) (Apache-2.0), `create-game-assets` | lock the technical frame first; manifest records state / pivot / collision role / source; normalise deterministically; never trust generated grids (re-slice by connected components onto a fixed canvas with a bottom-centre anchor); pad edges against bleeding |
 | [Game DNA](https://github.com/lucemia/game-dna) "Layered cutout characters" (MIT) | feet point at the hitbox bottom-centre, mirror about the feet, soft contact shadow under the feet, hit flash on the character's own layer, art may exceed the hitbox but collisions never change |
+
+## M2.12 additions
+
+Same methods and the same read-only references as M2.11, applied one step further: the ordinary enemies now have drawn frames
+(idle2, move1/2, windup, attack, hurt) generated as **pose sheets from the approved master still** with the free built-in image
+generator, re-sliced by connected components onto one canvas with one shared feet anchor (`art/enemies/build_enemies.py`); death
+animations (ink dissolve, page tear) are our own procedural cut-outs (`art/enemies/build_death.py`); per-weapon prop layers and the
+procedural hand are `art/hero/build_props.py` / `build_hero.py`. No paid image-to-video, no extra packages.

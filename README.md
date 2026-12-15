@@ -366,6 +366,15 @@ npm run typecheck   # TypeScript 型別檢查
 
 中文字型是 Noto Sans CJK TC 的子集（`public/fonts/wanjuan-ui.ttf`，OFL）。加了新的中文字之後執行 `python3 scripts/build-font.py` 重新產生（需要 fontTools 與系統的 Noto Sans CJK）。
 
+### M2.12 美術與動畫補強
+* **敵人逐格動畫**：一般敵人有 idle / idle2、move1·2（走路）、windup（預警）、attack、hurt 的手繪幀；一張畫布、同一個腳底錨點；每個狀態的 fps、迴圈、`eventsAt`（tell / hit）寫在 `public/art/manifest.json`。走路由畫面端用位置變化判斷（`EntityState.vx/vy` 只是擊退速度），不影響模擬。
+* **死亡動畫**：敵人／首領死亡後，模擬照舊立刻移除；畫面端用「死亡幽靈」播放墨漬溶解（一般敵人）或紙頁撕裂（守衛、首領）。純表現層，不擋輸入、不改戰鬥時序與結果；`?art=off` 時沒有。
+* **對比**：墨漬、噴墨靈改用自己的顏色（更亮的靛紫／青）＋接觸陰影＋同色邊，墨漬加強筆刷質感；沒有白邊或淺色邊（`scripts/edge-check.mjs` 仍檢查 0 像素）。墨海、墨池圖示改為深色地板上也清楚的藍／紫青。
+* **卡片**：`light_paper`（淺藍紙飛機）與 `sharp_edge`（紅黑刃）一眼可分。
+* **主角手持武器**：每種武器有獨立道具層＋程序畫的手；`EntityState.held` 帶目前武器（`?hero=off` 仍可用）。
+* **餘燼煙**：改暖色餘燼／墨色。
+* 截圖與對照：`scripts/shots-m212.mjs` + `art/tools/make_sheets_m212.py`；自動試玩 `scripts/playtest-m212.mjs`。
+
 ## 自動試玩（Playwright）
 
 ```bash

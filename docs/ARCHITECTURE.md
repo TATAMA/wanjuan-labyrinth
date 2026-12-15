@@ -128,6 +128,19 @@ Nothing in `src/sim` changes; `playtest-m210` keeps proving outcomes are identic
 * Telegraph geometry (lines / circles in `enemy.tele`) becomes ground decals; projectiles become meshes / billboards at
   `z = d/2`.
 
+## M2.12: clips, death ghosts, held items
+
+* **Clips.** A manifest entity's `states.<state>` may carry `frames` (pose keys; all on one canvas with one feet anchor), `fps`,
+  `loop`, `ticks` (60 Hz length), `eventsAt {tell, hit}`, `holdMs` and `presentationOnly`. `EnemyView2D` picks the clip from the
+  snapshot (`state`, tell flags, `hit`) and from a presentation-side motion estimate (position delta; `vx/vy` is knockback only).
+  A 3D renderer maps the same names to skeletal clips.
+* **Death ghosts.** The sim removes a dead enemy at once and emits a `death` event. `EntityViews` remembers the id, and when the
+  entity disappears it creates a *ghost view* (presentation clock, `dead1..N` frames: ink dissolve, or page tear for guardian / boss).
+  Ghosts are destroyed when finished or on `entitiesCleared` (room change). They never feed back into the sim: no input lock, same
+  combat timings and outcomes (`scripts/sim-equivalence.mjs` is identical with art on / off, hero off, render null).
+* **Held item.** `EntityState.held` = equipped weapon id. The hero view shows `hero-prop-<weapon>` on a procedural hand layer
+  (manifest `props`); weapons without a prop (quill, practice) use the original glove + feather layer.
+
 ## Running the sim headless
 
 ```js

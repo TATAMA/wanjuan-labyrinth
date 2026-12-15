@@ -14,7 +14,7 @@ const WSEL = process.argv.find((x) => x.startsWith('--weapons='))?.split('=')[1]
 // nothing); --dist=<dir> serves another build; --out=<prefix> writes <prefix>.md/.json instead of playtest-output/balance-sim*.
 const SIMRNG = process.argv.find((x) => x.startsWith('--simrng='))?.slice(9);   // legacy = pre-M2.10 Math.random crit rolls
 const DET = arg('det', 0) === 1, DIST = process.argv.find((x) => x.startsWith('--dist='))?.slice(7), OUTP = process.argv.find((x) => x.startsWith('--out='))?.slice(6);
-const server = await preview({ ...(DIST ? { build: { outDir: DIST } } : {}), preview: { port: 4197, open: false } });
+const server = await preview({ ...(DIST ? { build: { outDir: DIST } } : {}), preview: { port: Number(process.env.BAL_PORT || 4197), open: false } });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
 const page = await (await browser.newContext({ viewport: { width: 1000, height: 600 } })).newPage();
 if (DET) {

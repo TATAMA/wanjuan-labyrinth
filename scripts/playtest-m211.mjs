@@ -122,10 +122,10 @@ try {
   const { S, H, load, crop, full } = api(pd);
   await load('seed=7&weapon=quill');
   await H((g) => { g.god(true); g.clearEnemies(); g.clearTraps(); g.teleportPlayer(400, 400); });
-  await H((g) => { g.spawnTrap('blade', 6, 5); g.spawnTrap('vent', 9, 5); g.spawnTrap('plate', 12, 5); g.spawnTrap('pool', 15, 5); });
+  await H((g) => { g.spawnTrap('blade', 3, 9); g.spawnTrap('vent', 5, 11); g.spawnTrap('plate', 19, 9); g.spawnTrap('pool', 21, 11); });
   ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach(() => {});
   await H((g) => { ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach((id, i) => g.dropItem(id, 230 + i * 60, 300)); });
-  await sleep(400);
+  await sleep(3800);   // let the floor banner fade
   s = await S();
   check('floor traps drawn with ink tiles (sprite pool), telegraph overlays still vector', s.render.trapSprites >= 4, `trap sprites ${s.render.trapSprites}`);
   check('item pickups drawn with ink icons', s.render.pickupSprites >= 6, `pickup sprites ${s.render.pickupSprites}`);
@@ -136,7 +136,7 @@ try {
   // trap telegraph still visible in art mode: wait for a blade warn
   let warnSeen = false;
   for (let i = 0; i < 120 && !warnSeen; i++) { const st = await S(); warnSeen = st.traps?.floorTraps?.some((t) => t.kind === 'blade' && t.phase === 'warn') ?? (st.floorTraps ?? []).some((t) => t.kind === 'blade' && t.phase === 'warn'); }
-  if (SHOTS && warnSeen) await crop('m211-blade-warn.png', 6 * 32 + 16, 5 * 32 + 16, 80, 80);
+  if (SHOTS && warnSeen) await crop('m211-blade-warn.png', 3 * 32 + 16, 9 * 32 + 16, 80, 80);
   check('blade trap still goes through its warn phase (telegraph) in art mode', warnSeen);
   await H((g) => g.openChoice(['book_burning', 'pressed_flower', 'sharp_edge'])); await sleep(300);
   await full('m211-card-choice-ingame.png');
@@ -170,6 +170,26 @@ try {
     await a4.full(`m211-floor${fl}.png`);
     await a4.H((g) => g.bot(false));
   }
+  // both bosses in their real rooms (exit room: 守門者 on floor 3, 館長 on floor 5), shot during a wind-up when one comes
+  const bossSeen = {};
+  for (const [fl, type] of [[3, 'guardian'], [5, 'boss']]) {
+    await a4.H((g, n) => { g.setFloor(n); g.god(true); }, fl);
+    await sleep(300);
+    let st = await a4.S();
+    const ex = st.dungeon.rooms.find((r) => r.type === 'exit');
+    await a4.H((g, id) => g.gotoRoom(id), ex.id);
+    await a4.H((g) => g.bot(true));
+    let shot = false;
+    for (let i = 0; i < 120 && !shot; i++) {
+      st = await a4.S();
+      const b = st.enemies.find((e) => e.type === type);
+      if (b) bossSeen[type] = b.view?.art === true;
+      if (b && b.state === 'wind' && b.view?.pose === 'windup' && b.tele && b.tele.k > 0.4) { await a4.full(`m211-boss-${type}-ingame.png`); shot = true; }
+    }
+    if (!shot) await a4.full(`m211-boss-${type}-ingame.png`);
+    await a4.H((g) => g.bot(false));
+  }
+  check('守門者 (floor 3 exit) and 館長 (floor 5 exit) appear in game with their ink art', bossSeen.guardian === true && bossSeen.boss === true, JSON.stringify(bossSeen));
   check('floors 1 / 3 / 5 render with art (no errors so far)', errors.length === 0, errors.slice(0, 3).join(' | '));
   const fpsOk = fps.every((v) => !v || v >= 20);
   check('frame rate stays playable with art (swiftshader, >= 20 fps where reported)', fpsOk, fps.map((v) => Math.round(v)).join(' / '));

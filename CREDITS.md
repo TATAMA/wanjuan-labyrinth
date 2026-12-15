@@ -49,3 +49,16 @@ The hero sprite (`public/art/hero/*`, sources in `art/hero/`) was generated with
 
 [Phaser](https://phaser.io/) (MIT), [Vite](https://vite.dev/) (MIT), [TypeScript](https://www.typescriptlang.org/) (Apache-2.0),
 [Playwright](https://playwright.dev/) (Apache-2.0). UI font subset built from Noto Sans CJK (SIL OFL 1.1).
+
+## M2.11 art & animation methods (read-only references)
+
+The M2.11 ink art was generated with Grok Bot's free built-in image generator (style reference: our own hero, `art/hero`), then cut out,
+outlined and packed by our own scripts (`art/tools/inkcut.py`, `art/enemies/build_enemies.py`, `art/icons/build_icons.py`).
+The animation and asset-pipeline **methods** follow three references that were only read (GitHub API / raw files); none of
+their code was copied, installed or run:
+
+| Reference | Method adopted |
+| --- | --- |
+| [Agent Sprite Forge](https://github.com/0x0funky/agent-sprite-forge) (MIT, 0x0funky) | one approved master still per character; per-action poses on one shared canvas with one shared root anchor (never per-frame anchors); clip metadata with loop policy (cycle / hold / oneshot), ticks at 60 Hz and `tell` / `hit` events; enemy tells ≥ 28 ticks; premultiplied downscale; review over light and dark backgrounds; cut-out / hybrid motion as the alternative to frame-by-frame video |
+| [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) (Apache-2.0), `create-game-assets` | lock the technical frame first; manifest records state / pivot / collision role / source; normalise deterministically; never trust generated grids (re-slice by connected components onto a fixed canvas with a bottom-centre anchor); pad edges against bleeding |
+| [Game DNA](https://github.com/lucemia/game-dna) "Layered cutout characters" (MIT) | feet point at the hitbox bottom-centre, mirror about the feet, soft contact shadow under the feet, hit flash on the character's own layer, art may exceed the hitbox but collisions never change |

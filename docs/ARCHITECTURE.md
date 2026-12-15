@@ -85,7 +85,10 @@ from here (enemy placeholder colours included).
 `tuning.render.mode` (`"2d"` default) or `?render=2d|null`.
 
 * `2d` - `Renderer2D` (Phaser): `PlayerView2D` (M2.9 cutout hero over the 20x20 hitbox, contact shadow, tints),
-  `EnemyView2D` (placeholder squares with squash & stretch, telegraph colours), `ProjectileLayer2D` (pooled bolts).
+  `EnemyView2D` (M2.11 ink sprite on the shared feet anchor with per-state code motion and boss pose swap, or the placeholder
+  square when `render.art` is false), `ProjectileLayer2D` (pooled bolts), `SpritePool` (trap tiles and pickups redrawn per frame).
+  Card faces, item icons and trap tiles are manifest entries `card:<id>`, `item:<id>`, `trap:<kind>`; trap entries carry
+  `billboard.decal = true` (a 3D renderer lays them on the floor instead of facing the camera).
 * `null` - `NullRenderer`: views exist (bookkeeping, event counts) but draw nothing; the host skips world drawing.
 * `billboard` / `3d` - reserved names; **not implemented** (no three.js or other 3D dependency was added).
 

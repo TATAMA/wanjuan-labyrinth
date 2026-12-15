@@ -121,8 +121,11 @@ try {
   const pd = await newPage();
   const { S, H, load, crop, full } = api(pd);
   await load('seed=7&weapon=quill');
+  await H((g) => { g.setFloor(1); g.god(true); }); await sleep(300);
+  const cr = (await S()).dungeon.rooms.find((r) => r.type === 'combat');
+  await H((g, id) => { g.gotoRoom(id); }, cr.id); await sleep(1200);
   await H((g) => { g.god(true); g.clearEnemies(); g.clearTraps(); g.teleportPlayer(400, 400); });
-  await H((g) => { g.spawnTrap('blade', 3, 9); g.spawnTrap('vent', 5, 11); g.spawnTrap('plate', 19, 9); g.spawnTrap('pool', 21, 11); });
+  await H((g) => { g.spawnTrap('blade', 3, 9); g.spawnTrap('vent', 12, 4); g.spawnTrap('plate', 19, 9); g.spawnTrap('pool', 21, 11); });
   ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach(() => {});
   await H((g) => { ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach((id, i) => g.dropItem(id, 230 + i * 60, 300)); });
   await sleep(3800);   // let the floor banner fade

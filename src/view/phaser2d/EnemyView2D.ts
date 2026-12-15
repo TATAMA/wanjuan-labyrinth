@@ -79,11 +79,12 @@ export class EnemyView2D implements EntityView {
       this.rect.setStrokeStyle(s.statuses.length ? 3 : this.boss ? 4 : 2, sc >= 0 ? sc : f.phase2 ? 0xff3a5a : hex(ph.stroke, this.boss ? 0xf4d35e : 0x2a0d0a));
       return;
     }
-    // ---- art mode
+    // ---- art mode (the tell is steady here; the placeholder's 90 ms blink comes from f.winding)
+    const tell = f.winding || s.state === 'wind';
     const t = ctx.nowMs / 1000, phase = s.id * 1.7;
     const feetY = s.y + s.size.h / 2 + (this.m.feetDropPx ?? 2);
     const speed = Math.hypot(s.vx, s.vy);
-    const moving = speed > 12 && !f.winding && !f.acting;
+    const moving = speed > 12 && !tell && !f.acting;
     const floats = this.m.states?.idle?.layerMotion === 'float';
     // facing: art faces right; mirror when the enemy faces left (small dead zone so it does not flicker when straight above/below)
     const cx = Math.cos(s.facing);
@@ -95,12 +96,12 @@ export class EnemyView2D implements EntityView {
       if (floats) ang = Math.sin(t * 6 + phase) * 4;
       else { ang = Math.sin(t * 14 + phase) * 6; dy -= Math.abs(Math.sin(t * 14 + phase)) * 1.6; }
     }
-    if (f.winding) { dx = Math.sin(ctx.nowMs / 28) * (0.6 + 1.4 * f.crouch); ang = -6 * f.crouch * this.flipX; }   // the tell: crouch + shake
+    if (tell) { dx = Math.sin(ctx.nowMs / 28) * (0.6 + 1.4 * f.crouch); ang = -6 * f.crouch * this.flipX; }   // the tell: crouch + shake
     else if (f.acting) ang = 8 * this.flipX;                                                                         // lunge forward
     else if (f.recovering) { ang = -3 * this.flipX; dy += 1; }                                                       // sag
     if (this.hurtMs > 0) dx += (this.hurtMs / 90) * 2 * -this.flipX;
     // pose swap (authored per-action pose, same canvas + anchor)
-    const want = (f.winding || f.acting) && this.poses.has('windup') ? 'windup' : 'idle';
+    const want = (tell || f.acting) && this.poses.has('windup') ? 'windup' : 'idle';
     if (want !== this.pose) { this.poses.get(this.pose)!.setVisible(false); this.poses.get(want)!.setVisible(true); this.pose = want; }
     const r = this.root;
     r.setPosition(s.x + dx, feetY + dy).setScale(this.flipX / esy, esy).setAngle(ang).setAlpha(f.spawning ? 0.35 : 1);
@@ -109,7 +110,7 @@ export class EnemyView2D implements EntityView {
     let tint = -1;
     if (f.flash) { img.setTint(hex(ph.flash, 0xffffff)).setTintMode(Phaser.TintModes.FILL); tint = hex(ph.flash, 0xffffff); }
     else if (this.hurtMs > 0) { img.setTint(0xffd8c8).setTintMode(Phaser.TintModes.FILL); tint = 0xffd8c8; }
-    else if (f.winding) { const k = 0.55 + 0.45 * Math.abs(Math.sin(ctx.nowMs / 70)); img.setTint(lerp(0xffffff, 0xff7a4a, k * (0.4 + 0.6 * f.crouch))); img.setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xff7a4a; }
+    else if (tell) { const k = 0.55 + 0.45 * Math.abs(Math.sin(ctx.nowMs / 70)); img.setTint(lerp(0xffffff, 0xff7a4a, k * (0.4 + 0.6 * f.crouch))); img.setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xff7a4a; }
     else if (f.recovering && s.type === 'enemy:charger') { img.setTint(0x9a8a7a).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0x9a8a7a; }
     else img.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
     // shadow + status / phase ring at the feet (never a light outline on the sprite)

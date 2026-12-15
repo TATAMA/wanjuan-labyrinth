@@ -902,5 +902,8 @@
     "swingBackDeg": 35,
     "swingFwdDeg": 70,
     "showHitboxInDebug": true
+  },
+  "render": {
+    "mode": "2d"
   }
 }

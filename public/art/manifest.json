@@ -100,8 +100,8 @@
   },
   "enemy:inkblot": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "inkblot",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#b5483a",
@@ -111,13 +111,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/inkblot.png",
+    "pivot": [
+     55.39,
+     98.83
+    ],
+    "worldH": 34
+   },
+   "model3d": null,
+   "name": "墨漬怪",
+   "texture": [
+    111,
+    105
+   ],
+   "anchor": [
+    55.39,
+    98.83
+   ],
+   "displayH": 34,
+   "feetDropPx": 2,
+   "hitbox": 24,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/inkblot.png",
+     "pivot": [
+      55.39,
+      98.83
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/inkblot.png"
+   },
+   "accent": "#b5483a",
+   "shadow": {
+    "w": 28,
+    "h": 8,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/inkblot.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:scribe": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "scribe",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#7a4e9c",
@@ -127,13 +208,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/scribe.png",
+    "pivot": [
+     43.18,
+     109.79
+    ],
+    "worldH": 38
+   },
+   "model3d": null,
+   "name": "抄寫靈",
+   "texture": [
+    96,
+    116
+   ],
+   "anchor": [
+    43.18,
+    109.79
+   ],
+   "displayH": 38,
+   "feetDropPx": -2,
+   "hitbox": 22,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/scribe.png",
+     "pivot": [
+      43.18,
+      109.79
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/scribe.png"
+   },
+   "accent": "#7a4e9c",
+   "shadow": {
+    "w": 25,
+    "h": 7,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "float",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "float",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/scribe.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:tome": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "tome",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#3f7cac",
@@ -143,13 +305,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/tome.png",
+    "pivot": [
+     46.33,
+     126.25
+    ],
+    "worldH": 44
+   },
+   "model3d": null,
+   "name": "厚書魔",
+   "texture": [
+    92,
+    132
+   ],
+   "anchor": [
+    46.33,
+    126.25
+   ],
+   "displayH": 44,
+   "feetDropPx": 2,
+   "hitbox": 30,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/tome.png",
+     "pivot": [
+      46.33,
+      126.25
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/tome.png"
+   },
+   "accent": "#3f7cac",
+   "shadow": {
+    "w": 34,
+    "h": 10,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/tome.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:spitter": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "spitter",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#2f8f83",
@@ -159,13 +402,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/spitter.png",
+    "pivot": [
+     42.6,
+     98.82
+    ],
+    "worldH": 34
+   },
+   "model3d": null,
+   "name": "噴墨靈",
+   "texture": [
+    88,
+    105
+   ],
+   "anchor": [
+    42.6,
+    98.82
+   ],
+   "displayH": 34,
+   "feetDropPx": 2,
+   "hitbox": 22,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/spitter.png",
+     "pivot": [
+      42.6,
+      98.82
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/spitter.png"
+   },
+   "accent": "#2f8f83",
+   "shadow": {
+    "w": 25,
+    "h": 7,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/spitter.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:charger": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "charger",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#c07a2a",
@@ -175,13 +499,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/charger.png",
+    "pivot": [
+     63.65,
+     93.36
+    ],
+    "worldH": 32
+   },
+   "model3d": null,
+   "name": "衝撞蟲",
+   "texture": [
+    126,
+    99
+   ],
+   "anchor": [
+    63.65,
+    93.36
+   ],
+   "displayH": 32,
+   "feetDropPx": 2,
+   "hitbox": 26,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/charger.png",
+     "pivot": [
+      63.65,
+      93.36
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/charger.png"
+   },
+   "accent": "#c07a2a",
+   "shadow": {
+    "w": 30,
+    "h": 8,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/charger.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:bomber": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "bomber",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#e0c040",
@@ -191,13 +596,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/bomber.png",
+    "pivot": [
+     36.05,
+     90.56
+    ],
+    "worldH": 31
+   },
+   "model3d": null,
+   "name": "爆墨蟲",
+   "texture": [
+    74,
+    96
+   ],
+   "anchor": [
+    36.05,
+    90.56
+   ],
+   "displayH": 31,
+   "feetDropPx": 2,
+   "hitbox": 20,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/bomber.png",
+     "pivot": [
+      36.05,
+      90.56
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/bomber.png"
+   },
+   "accent": "#e0c040",
+   "shadow": {
+    "w": 23,
+    "h": 6,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/bomber.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:turret": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "turret",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#8a6a4a",
@@ -207,13 +693,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/turret.png",
+    "pivot": [
+     53.14,
+     115.31
+    ],
+    "worldH": 40
+   },
+   "model3d": null,
+   "name": "墨砲台",
+   "texture": [
+    124,
+    121
+   ],
+   "anchor": [
+    53.14,
+    115.31
+   ],
+   "displayH": 40,
+   "feetDropPx": 2,
+   "hitbox": 28,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/turret.png",
+     "pivot": [
+      53.14,
+      115.31
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/turret.png"
+   },
+   "accent": "#8a6a4a",
+   "shadow": {
+    "w": 32,
+    "h": 9,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/turret.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:guardian": {
    "kind": "boss",
-   "art": null,
-   "render": "placeholder",
+   "art": "guardian",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#5b3a8c",
@@ -223,13 +790,95 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/guardian.png",
+    "pivot": [
+     84.51,
+     189.3
+    ],
+    "worldH": 64
+   },
+   "model3d": null,
+   "name": "守門者",
+   "texture": [
+    182,
+    195
+   ],
+   "anchor": [
+    84.51,
+    189.3
+   ],
+   "displayH": 64,
+   "feetDropPx": 2,
+   "hitbox": 34,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/guardian.png",
+     "pivot": [
+      84.51,
+      189.3
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/guardian.png",
+    "windup": "art/enemies/guardian-windup.png"
+   },
+   "accent": "#5b3a8c",
+   "shadow": {
+    "w": 39,
+    "h": 11,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": "windup",
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/guardian.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:boss": {
    "kind": "boss",
-   "art": null,
-   "render": "placeholder",
+   "art": "boss",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#a02a4a",
@@ -239,13 +888,95 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/boss.png",
+    "pivot": [
+     101.42,
+     230.79
+    ],
+    "worldH": 82
+   },
+   "model3d": null,
+   "name": "館長",
+   "texture": [
+    186,
+    237
+   ],
+   "anchor": [
+    101.42,
+    230.79
+   ],
+   "displayH": 82,
+   "feetDropPx": 2,
+   "hitbox": 42,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/boss.png",
+     "pivot": [
+      101.42,
+      230.79
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/boss.png",
+    "windup": "art/enemies/boss-windup.png"
+   },
+   "accent": "#a02a4a",
+   "shadow": {
+    "w": 48,
+    "h": 13,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": "windup",
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/boss.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:ember": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "ember",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#e0701a",
@@ -255,13 +986,94 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/ember.png",
+    "pivot": [
+     46.63,
+     109.84
+    ],
+    "worldH": 38
+   },
+   "model3d": null,
+   "name": "餘燼抄寫員",
+   "texture": [
+    80,
+    116
+   ],
+   "anchor": [
+    46.63,
+    109.84
+   ],
+   "displayH": 38,
+   "feetDropPx": 2,
+   "hitbox": 22,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/ember.png",
+     "pivot": [
+      46.63,
+      109.84
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/ember.png"
+   },
+   "accent": "#e0701a",
+   "shadow": {
+    "w": 25,
+    "h": 7,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/ember.jpg (GenerateImage, style ref art/hero v3)"
   },
   "enemy:worm": {
    "kind": "enemy",
-   "art": null,
-   "render": "placeholder",
+   "art": "worm",
+   "render": "sprite",
    "placeholder": {
     "shape": "rect",
     "fill": "#6fae3a",
@@ -271,8 +1083,1193 @@
     "flash": "#ffffff",
     "recover": "#806040"
    },
-   "billboard": null,
-   "model3d": null
+   "billboard": {
+    "file": "art/enemies/worm.png",
+    "pivot": [
+     35.73,
+     98.82
+    ],
+    "worldH": 34
+   },
+   "model3d": null,
+   "name": "蠹蟲",
+   "texture": [
+    72,
+    105
+   ],
+   "anchor": [
+    35.73,
+    98.82
+   ],
+   "displayH": 34,
+   "feetDropPx": 2,
+   "hitbox": 20,
+   "layers": [
+    {
+     "name": "body",
+     "file": "art/enemies/worm.png",
+     "pivot": [
+      35.73,
+      98.82
+     ]
+    }
+   ],
+   "poses": {
+    "idle": "art/enemies/worm.png"
+   },
+   "accent": "#6fae3a",
+   "shadow": {
+    "w": 23,
+    "h": 6,
+    "alpha": 0.4
+   },
+   "states": {
+    "idle": {
+     "layerMotion": "breathe",
+     "loop": "cycle",
+     "ticks": 96
+    },
+    "move": {
+     "layerMotion": "waddle",
+     "loop": "cycle",
+     "ticks": 24
+    },
+    "windup": {
+     "layerMotion": "crouch+shake",
+     "pose": null,
+     "loop": "hold",
+     "events": [
+      "tell"
+     ]
+    },
+    "act": {
+     "layerMotion": "stretch+lunge",
+     "pose": null,
+     "loop": "oneshot",
+     "events": [
+      "hit"
+     ]
+    },
+    "recover": {
+     "layerMotion": "sag",
+     "loop": "hold"
+    },
+    "hurt": {
+     "layerMotion": "flash+recoil",
+     "loop": "oneshot",
+     "ticks": 8
+    },
+    "dead": {
+     "layerMotion": "squash-out",
+     "loop": "oneshot",
+     "ticks": 14
+    }
+   },
+   "src": "art/enemies/raw/worm.jpg (GenerateImage, style ref art/hero v3)"
+  },
+  "card:speed_read": {
+   "kind": "card",
+   "art": "speed_read",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/speed_read.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/speed_read.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:hard_spine": {
+   "kind": "card",
+   "art": "hard_spine",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/hard_spine.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/hard_spine.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:light_paper": {
+   "kind": "card",
+   "art": "light_paper",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/light_paper.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/light_paper.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:ink_soak": {
+   "kind": "card",
+   "art": "ink_soak",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ink_soak.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ink_soak.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:bookworm_luck": {
+   "kind": "card",
+   "art": "bookworm_luck",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/bookworm_luck.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/bookworm_luck.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:paper_cut": {
+   "kind": "card",
+   "art": "paper_cut",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/paper_cut.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/paper_cut.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:thorn_bookmark": {
+   "kind": "card",
+   "art": "thorn_bookmark",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/thorn_bookmark.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/thorn_bookmark.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:ember_footnote": {
+   "kind": "card",
+   "art": "ember_footnote",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ember_footnote.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ember_footnote.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:ink_trap": {
+   "kind": "card",
+   "art": "ink_trap",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ink_trap.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ink_trap.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:double_binding": {
+   "kind": "card",
+   "art": "double_binding",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/double_binding.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/double_binding.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:dust_jacket": {
+   "kind": "card",
+   "art": "dust_jacket",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/dust_jacket.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/dust_jacket.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:piercing_mark": {
+   "kind": "card",
+   "art": "piercing_mark",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/piercing_mark.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/piercing_mark.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:pressed_flower": {
+   "kind": "card",
+   "art": "pressed_flower",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/pressed_flower.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/pressed_flower.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:chain_cite": {
+   "kind": "card",
+   "art": "chain_cite",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/chain_cite.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/chain_cite.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:book_burning": {
+   "kind": "card",
+   "art": "book_burning",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/book_burning.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/book_burning.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:myriad_volumes": {
+   "kind": "card",
+   "art": "myriad_volumes",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/myriad_volumes.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/myriad_volumes.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:time_bookmark": {
+   "kind": "card",
+   "art": "time_bookmark",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/time_bookmark.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/time_bookmark.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:ink_sea": {
+   "kind": "card",
+   "art": "ink_sea",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ink_sea.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ink_sea.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:moth_cover": {
+   "kind": "card",
+   "art": "moth_cover",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/moth_cover.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/moth_cover.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:venom_ink": {
+   "kind": "card",
+   "art": "venom_ink",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/venom_ink.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/venom_ink.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:hp_small": {
+   "kind": "item",
+   "art": "hp_small",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/hp_small.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/hp_small.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:hp_large": {
+   "kind": "item",
+   "art": "hp_large",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/hp_large.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/hp_large.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:st_small": {
+   "kind": "item",
+   "art": "st_small",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/st_small.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/st_small.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:st_large": {
+   "kind": "item",
+   "art": "st_large",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/st_large.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/st_large.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:cleanse_small": {
+   "kind": "item",
+   "art": "cleanse_small",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/cleanse_small.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/cleanse_small.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "item:cleanse_all": {
+   "kind": "item",
+   "art": "cleanse_all",
+   "render": "sprite",
+   "texture": [
+    72,
+    72
+   ],
+   "anchor": [
+    36.0,
+    36.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/items/cleanse_all.png",
+     "pivot": [
+      36.0,
+      36.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/items/cleanse_all.png",
+    "pivot": [
+     36.0,
+     36.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:blade": {
+   "kind": "trap",
+   "art": "blade",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/blade.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/blade.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:blade_up": {
+   "kind": "trap",
+   "art": "blade_up",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/blade_up.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/blade_up.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:vent": {
+   "kind": "trap",
+   "art": "vent",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/vent.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/vent.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:plate": {
+   "kind": "trap",
+   "art": "plate",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/plate.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/plate.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:launcher": {
+   "kind": "trap",
+   "art": "launcher",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/launcher.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/launcher.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:pool": {
+   "kind": "trap",
+   "art": "pool",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/pool.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/pool.png",
+    "pivot": null,
+    "decal": true
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:sharp_edge": {
+   "kind": "card",
+   "art": "sharp_edge",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/sharp_edge.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/sharp_edge.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
   }
  }
 }

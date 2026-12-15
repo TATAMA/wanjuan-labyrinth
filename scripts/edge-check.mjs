@@ -12,7 +12,7 @@ export async function edgeCheck(page, base, files) {
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
       const d = g.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
       const A = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : d[(y * W + x) * 4 + 3]);
-      let border = 0, light = 0, green = 0, partialLight = 0;
+      let border = 0, light = 0, green = 0, magenta = 0, partialLight = 0;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4, a = d[i + 3];
         if (a <= 8) continue;
@@ -21,8 +21,9 @@ export async function edgeCheck(page, base, files) {
         const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
         if (lum > 170) { light++; if (a < 250) partialLight++; }
         if (d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 40) green++;
+        if (d[i] > d[i + 1] + 60 && d[i + 2] > d[i + 1] + 60) magenta++;   // M2.11: magenta-keyed sheets
       }
-      out.push({ f, w: W, h: H, border, light, partialLight, green, lightFrac: border ? light / border : 0 });
+      out.push({ f, w: W, h: H, border, light, partialLight, green, magenta, lightFrac: border ? light / border : 0 });
     }
     return out;
   }, [base, files]);
@@ -33,6 +34,7 @@ export function manifestFiles(m) {
   const s = new Set();
   for (const e of Object.values(m.entities ?? {})) {
     for (const l of e.layers ?? []) s.add(l.file);
+    for (const f of Object.values(e.poses ?? {})) s.add(f);
     if (e.sprite) s.add(e.sprite);
     for (const st of Object.values(e.states ?? {})) for (const fr of st.frames ?? []) s.add(fr);
   }

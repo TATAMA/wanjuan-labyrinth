@@ -904,6 +904,7 @@
     "showHitboxInDebug": true
   },
   "render": {
-    "mode": "2d"
+    "mode": "2d",
+    "art": true
   }
 }

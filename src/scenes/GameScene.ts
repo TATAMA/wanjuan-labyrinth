@@ -27,8 +27,9 @@ import { entityStates } from '../sim/snapshot';
 import { fingerprint, runScenario, simApi, simDump } from '../sim/scenario';
 import { EntityViews } from '../view/EntityViews';
 import { NullRenderer } from '../view/NullRenderer';
-import { EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
+import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
+import { SpritePool } from '../view/phaser2d/SpritePool';
 import type { EnemyView2D } from '../view/phaser2d/EnemyView2D';
 import type { RenderMode } from '../view/types';
 
@@ -41,6 +42,10 @@ export class GameScene extends Phaser.Scene {
   renderMode: RenderMode = '2d';
   manifest: AssetManifest = EMPTY_MANIFEST;
   private renderer2d: Renderer2D | null = null;
+  /** M2.11 ink art for enemies / items / traps / cards on (tuning.render.art, ?art=off|on); false = placeholders */
+  artOn = false;
+  private trapSprites: SpritePool | null = null;
+  private pickupSprites: SpritePool | null = null;
   private projectiles: ProjectileLayer2D | null = null;
 
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -82,6 +87,7 @@ export class GameScene extends Phaser.Scene {
   private hotBg: Phaser.GameObjects.Rectangle[] = [];
 
   private hotIcon: Phaser.GameObjects.Text[] = [];
+  private hotImg: Phaser.GameObjects.Image[] = [];
 
   private hotCount: Phaser.GameObjects.Text[] = [];
 
@@ -192,6 +198,14 @@ export class GameScene extends Phaser.Scene {
     this.load.json('art-manifest', `${base}art/manifest.json`);
     this.load.on('filecomplete-json-art-manifest', (_k: string, _t: string, m: AssetManifest) => {
       for (const l of m.entities.player?.layers ?? []) this.load.image(`hero-${l.name}`, `${base}${l.file}`);
+      // M2.11: every other art file in the manifest (enemy sprites + poses, card faces, items, traps); loaded once, keyed art:<file>
+      const files = new Set<string>();
+      for (const [k, e] of Object.entries(m.entities)) {
+        if (k === 'player' || e.render !== 'sprite') continue;
+        for (const l of e.layers ?? []) files.add(l.file);
+        for (const f of Object.values(e.poses ?? {})) files.add(f);
+      }
+      for (const f of files) this.load.image(artKey(f), `${base}${f}`);
     });
     this.load.on('loaderror', (f: { key: string }) => { if (f.key.startsWith('hero-') || f.key === 'art-manifest') this.heroLoadFailed = true; });
   }
@@ -228,7 +242,11 @@ export class GameScene extends Phaser.Scene {
     this.renderMode = rq === 'null' || rq === '2d' ? rq : (this.sim.tuning.render?.mode === 'null' ? 'null' : '2d');
     const heroTextures = !this.heroLoadFailed && (this.manifest.entities.player?.layers ?? []).every((l) => this.textures.exists(`hero-${l.name}`)) && !!this.manifest.entities.player?.layers?.length;
     if (this.renderMode === '2d') {
-      this.renderer2d = new Renderer2D(this, this.manifest, () => this.sim.tuning, { heroOverride: this.heroOverride, heroTextures });
+      const aq = qs.get('art');
+      this.artOn = aq === 'off' ? false : aq === 'on' ? true : this.sim.tuning.render?.art !== false;
+      this.renderer2d = new Renderer2D(this, this.manifest, () => this.sim.tuning, { heroOverride: this.heroOverride, heroTextures, art: this.artOn });
+      this.trapSprites = new SpritePool(this, 1.9);
+      this.pickupSprites = new SpritePool(this, 3.1);
       this.views = new EntityViews(this.renderer2d);
       this.projectiles = new ProjectileLayer2D(this);
     } else {
@@ -265,6 +283,7 @@ export class GameScene extends Phaser.Scene {
       const x = this.hotX(i), y = 464;
       this.hotBg.push(this.add.rectangle(x, y, 28, 28, 0x1c1528, 0.95).setStrokeStyle(2, 0x6b5a8a).setDepth(20));
       this.hotIcon.push(this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setDepth(21));
+      this.hotImg.push(this.add.image(x, y, '__DEFAULT').setDepth(21).setVisible(false));
       this.hotCount.push(this.add.text(x + 13, y + 13, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22));
       this.add.text(x - 13, y - 13, `${i + 1}`, { fontFamily: 'monospace', fontSize: '10px', color: '#cfc3a0' }).setOrigin(0, 0).setDepth(22);
       this.hotCd.push(this.add.rectangle(x - 14, y + 14, 28, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23));
@@ -463,6 +482,12 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const id = this.sim.hotbar[i], def = id ? itemById(id) : undefined, n = id ? this.sim.bag.count(id) : 0;
       this.hotIcon[i].setText(def ? def.icon : '').setColor(def ? def.color : '#ffffff').setAlpha(n > 0 ? 1 : 0.35);
+      const art = id ? this.itemArt(id) : null, im = this.hotImg[i];
+      if (im) {
+        im.setVisible(!!art);
+        if (art) { if (im.texture.key !== artKey(art)) im.setTexture(artKey(art)); im.setScale(24 / Math.max(im.width, im.height)).setAlpha(n > 0 ? 1 : 0.35); }
+        this.hotIcon[i].setVisible(!art);
+      }
       this.hotCount[i].setText(def ? `${n}` : '').setVisible(!!def);
       const f = this.sim.hotFlash[i];
       this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 2, f.ms > 0 ? f.color : def && n > 0 ? cssToInt(def.color) : 0x6b5a8a);
@@ -543,7 +568,9 @@ export class GameScene extends Phaser.Scene {
       const col = def ? cssToInt(def.color) : 0x3a3248;
       items.push(this.add.rectangle(x + cw / 2, y + cw / 2, cw, cw, 0x1c1528, 1).setStrokeStyle(sel ? 5 : 2, sel ? 0xffffff : col));
       if (st && def) {
-        items.push(this.add.text(x + cw / 2, y + 28, def.icon, { fontFamily: FONT, fontSize: '30px', color: def.color }).setOrigin(0.5));
+        const art = this.itemArt(st.id);
+        if (art) items.push(this.add.image(x + cw / 2, y + 28, artKey(art)).setDisplaySize(42, 42));
+        else items.push(this.add.text(x + cw / 2, y + 28, def.icon, { fontFamily: FONT, fontSize: '30px', color: def.color }).setOrigin(0.5));
         items.push(this.add.text(x + cw / 2, y + 56, def.name, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0' }).setOrigin(0.5));
         items.push(this.add.text(x + cw - 4, y + 4, `×${st.count}`, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 0));
         this.bagRects.push({ kind: 'stack', i, id: st.id, x, y, w: cw, h: cw });
@@ -556,7 +583,9 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.rectangle(x + hw / 2, y + 40, hw, 80, 0x1c1528, 1).setStrokeStyle(def ? 3 : 2, def ? cssToInt(def.color) : 0x6b5a8a));
       items.push(this.add.text(x + 6, y + 4, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '13px', color: '#ffffff', fontStyle: 'bold' }));
       if (def) {
-        items.push(this.add.text(x + hw / 2, y + 36, def.icon, { fontFamily: FONT, fontSize: '28px', color: def.color }).setOrigin(0.5).setAlpha(n > 0 ? 1 : 0.35));
+        const art = this.itemArt(id!);
+        if (art) items.push(this.add.image(x + hw / 2, y + 36, artKey(art)).setDisplaySize(40, 40).setAlpha(n > 0 ? 1 : 0.35));
+        else items.push(this.add.text(x + hw / 2, y + 36, def.icon, { fontFamily: FONT, fontSize: '28px', color: def.color }).setOrigin(0.5).setAlpha(n > 0 ? 1 : 0.35));
         items.push(this.add.text(x + hw / 2, y + 64, `${def.name} ×${n}`, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0' }).setOrigin(0.5));
       } else items.push(this.add.text(x + hw / 2, y + 40, '空', { fontFamily: FONT, fontSize: '16px', color: '#5a5070' }).setOrigin(0.5));
       this.bagRects.push({ kind: 'hot', i, id: id ?? null, x, y, w: hw, h: 80 });
@@ -565,6 +594,19 @@ export class GameScene extends Phaser.Scene {
     items.push(this.bagInfo);
     items.push(this.add.text(400, 424, 'B / I / Esc 關閉    左鍵點選或拖曳到快捷欄    右鍵：使用（快捷欄上右鍵：清空）', { fontFamily: FONT, fontSize: '12px', color: '#cfc3a0' }).setOrigin(0.5));
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
+  }
+
+  private itemArt(id: string): string | null {
+    if (!this.artOn) return null;
+    const f = this.manifest.entities[`item:${id}`]?.layers?.[0]?.file;
+    return f && this.textures.exists(artKey(f)) ? f : null;
+  }
+
+  /** M2.11 card-face illustration file from the manifest (null = art off / missing -> glyph). */
+  private cardArt(id: string): string | null {
+    if (!this.artOn) return null;
+    const f = this.manifest.entities[`card:${id}`]?.layers?.[0]?.file;
+    return f && this.textures.exists(artKey(f)) ? f : null;
   }
 
   private drawItemGlyph(g: Phaser.GameObjects.Graphics, id: string, x: number, y: number, bob: number): void {
@@ -628,7 +670,9 @@ export class GameScene extends Phaser.Scene {
       items.push(bg);
       items.push(this.add.text(cx, cy - h / 2 + 16, RARITY_LABEL[c.rarity], { fontFamily: FONT, fontSize: '13px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.rectangle(cx, cy - 66, 60, 60, col, 0.22).setStrokeStyle(2, col));
-      items.push(this.add.text(cx, cy - 66, c.icon, { fontFamily: FONT, fontSize: '34px', color: css }).setOrigin(0.5));
+      const art = this.cardArt(c.id);
+      if (art) items.push(this.add.image(cx, cy - 66, artKey(art)).setDisplaySize(64, 64));
+      else items.push(this.add.text(cx, cy - 66, c.icon, { fontFamily: FONT, fontSize: '34px', color: css }).setOrigin(0.5));
       items.push(this.add.text(cx, cy - 18, c.name, { fontFamily: FONT, fontSize: '21px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.text(cx, cy + 6, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#f4ecd0', align: 'center', lineSpacing: 3, wordWrap: { width: w - 26, useAdvancedWrap: true } }).setOrigin(0.5, 0));
       const have = this.sim.owned.get(id) ?? 0;
@@ -1094,16 +1138,33 @@ export class GameScene extends Phaser.Scene {
     }
     const p = this.pickupGfx.clear();
     const bob = Math.sin(now / 220) * 3;
+    const ps = this.artOn ? this.pickupSprites : null;
+    ps?.begin();
     for (const d of this.sim.drops) {
       if (d.roomId !== this.sim.roomId || this.sim.mode !== 'dungeon') continue;
       const c = cardById(d.cardId);
       const col = c ? RARITY_COLOR[c.rarity] : 0xffffff;
       p.fillStyle(col, 0.18).fillCircle(d.x, d.y + bob, 16);
+      if (ps && c && this.cardArt(c.id)) {
+        // M2.11: a small page in the rarity colour with the card's ink illustration
+        p.fillStyle(0x000000, 0.35).fillEllipse(d.x, d.y + 12, 20, 6);
+        p.fillStyle(0xf4ecd0, 1).fillRect(d.x - 10, d.y - 12 + bob, 20, 24);
+        p.lineStyle(2, col, 1).strokeRect(d.x - 10, d.y - 12 + bob, 20, 24);
+        ps.put(this.cardArt(c.id)!, d.x, d.y + bob, 20);
+        continue;
+      }
       p.fillStyle(0xf4ecd0, 1).fillRect(d.x - 7, d.y - 9 + bob, 14, 18);
       p.lineStyle(2, col, 1).strokeRect(d.x - 7, d.y - 9 + bob, 14, 18);
     }
     for (const d of this.sim.itemDrops) {
-      if (d.roomId === this.sim.roomId && this.sim.mode === 'dungeon') this.drawItemGlyph(p, d.itemId, d.x, d.y, bob);
+      if (d.roomId !== this.sim.roomId || this.sim.mode !== 'dungeon') continue;
+      const file = ps ? this.manifest.entities[`item:${d.itemId}`]?.layers?.[0]?.file : undefined;
+      if (ps && file) {
+        const def = itemById(d.itemId), big = d.itemId.endsWith('_large');
+        p.fillStyle(def ? cssToInt(def.color) : 0xffffff, 0.16 + 0.08 * Math.sin(this.time.now / 200)).fillCircle(d.x, d.y, 17 * (big ? 1.3 : 1));
+        p.fillStyle(0x000000, 0.35).fillEllipse(d.x, d.y + 11, 18, 5);
+        ps.put(file, d.x, d.y + bob, big ? 30 : 24);
+      } else this.drawItemGlyph(p, d.itemId, d.x, d.y, bob);
     }
     for (const w of this.sim.groundWeapons) {
       if (w.roomId !== this.sim.roomId) continue;
@@ -1116,6 +1177,7 @@ export class GameScene extends Phaser.Scene {
       p.fillStyle(on ? 0x2ef2c0 : 0xf4d35e, on ? 0.3 : 0.14).fillCircle(ped.x, ped.y - 4, 16);
       this.drawWeaponGlyph(p, ped.weapon, ped.x, ped.y - 4 + (on ? 0 : bob));
     }
+    ps?.end();
   }
 
   private reloadTuning(): void {
@@ -1443,7 +1505,8 @@ export class GameScene extends Phaser.Scene {
       case 'fan': this.fanFx = { a: e.a, spread: e.spread, len: e.len, born: this.time.now }; break;
       case 'shake': if (vis) this.cameras.main.shake(e.ms, e.intensity); break;
       case 'banner': this.showBanner(e.text); break;
-      case 'roomChanged': this.drawRoom(); break;
+      case 'roomChanged':
+        for (const pool of [this.trapSprites, this.pickupSprites]) { pool?.begin(); pool?.end(); } this.drawRoom(); break;
       case 'minimapChanged': this.drawMinimap(); break;
       case 'doorsChanged': this.drawDoors(); break;
       case 'heartsChanged': this.rebuildHearts(); break;
@@ -1661,10 +1724,26 @@ export class GameScene extends Phaser.Scene {
   // ---- trap drawing (tiles are always visible; the warn phase is a clear red telegraph before damage)
   private drawTraps(): void {
     const g = this.trapGfx.clear(), T = this.sim.tuning.traps, now = this.time.now;
+    // M2.11: ink art tiles underneath (SpritePool, depth 1.9); the telegraphs (red warn flash, vent radius, arrow lane) stay vector
+    // overlays on top so they read the same as before
+    const ts = this.artOn && this.manifest.entities['trap:blade'] ? this.trapSprites : null;
+    const tf = (k: string) => this.manifest.entities[`trap:${k}`]?.layers?.[0]?.file ?? '';
+    ts?.begin();
     for (const tr of this.sim.floorTraps) {
       const x0 = tr.x - 16, y0 = tr.y - 16;
       if (tr.kind === 'blade') {
         const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.blade.warnMs) : 0, act = tr.phase === 'active';
+        if (ts) {
+          ts.put(act ? tf('blade_up') : tf('blade'), tr.x, tr.y, 30);
+          if (tr.phase === 'warn') g.fillStyle(0xff3a2a, (0.2 + 0.35 * k) * (Math.floor(tr.t / (130 - 70 * k)) % 2 ? 0.7 : 1)).fillRect(x0 + 2, y0 + 2, 28, 28);
+          if (act) g.fillStyle(0xff3a2a, 0.22).fillRect(x0 + 2, y0 + 2, 28, 28);
+          if (act || tr.phase === 'warn') g.lineStyle(2, 0xff5a4a, 1).strokeRect(x0 + 2, y0 + 2, 28, 28);
+          if (tr.phase === 'warn') {
+            const hh = 3 + 5 * k;   // blades rising through the slots = the tell
+            for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const cx = x0 + 9 + i * 7, cy = y0 + 9 + j * 7; g.fillStyle(0xd8e4f0, 1).fillTriangle(cx - 2.5, cy + 3, cx + 2.5, cy + 3, cx, cy + 3 - hh); }
+          }
+          continue;
+        }
         g.fillStyle(0x261c30, 1).fillRect(x0 + 2, y0 + 2, 28, 28);
         if (tr.phase === 'warn') g.fillStyle(0xff3a2a, (0.2 + 0.35 * k) * (Math.floor(tr.t / (130 - 70 * k)) % 2 ? 0.7 : 1)).fillRect(x0 + 2, y0 + 2, 28, 28);
         if (act) g.fillStyle(0xff3a2a, 0.3).fillRect(x0 + 2, y0 + 2, 28, 28);
@@ -1677,14 +1756,18 @@ export class GameScene extends Phaser.Scene {
         }
       } else if (tr.kind === 'pool') {
         const poison = tr.toxic, rip = (now / 900) % 1;
-        g.fillStyle(poison ? 0x1c4a1a : 0x16286a, 0.9).fillEllipse(tr.x, tr.y, 30, 26);
+        if (ts) ts.put(tf('pool'), tr.x, tr.y, 36);
+        g.fillStyle(poison ? 0x1c4a1a : 0x16286a, ts ? 0.5 : 0.9).fillEllipse(tr.x, tr.y, 30, 26);
         g.lineStyle(2, poison ? 0x7ad33a : 0x3a8cff, 0.85).strokeEllipse(tr.x, tr.y, 30, 26);
         g.lineStyle(1, poison ? 0xc8ff9a : 0x9fc8ff, 0.5 * (1 - rip)).strokeEllipse(tr.x, tr.y, 10 + 18 * rip, 8 + 15 * rip);
       } else if (tr.kind === 'vent') {
         const R = T.vent.radiusPx, k = tr.phase === 'warn' ? Math.min(1, tr.t / T.vent.warnMs) : 0, act = tr.phase === 'active';
-        g.fillStyle(0x2a1a1a, 1).fillCircle(tr.x, tr.y, 12);
-        g.lineStyle(2, 0x6a3a2a, 1).strokeCircle(tr.x, tr.y, 12);
-        g.lineStyle(2, 0x1a0c0c, 1).lineBetween(tr.x - 8, tr.y, tr.x + 8, tr.y).lineBetween(tr.x, tr.y - 8, tr.x, tr.y + 8);
+        if (ts) ts.put(tf('vent'), tr.x, tr.y, 28);
+        else {
+          g.fillStyle(0x2a1a1a, 1).fillCircle(tr.x, tr.y, 12);
+          g.lineStyle(2, 0x6a3a2a, 1).strokeCircle(tr.x, tr.y, 12);
+          g.lineStyle(2, 0x1a0c0c, 1).lineBetween(tr.x - 8, tr.y, tr.x + 8, tr.y).lineBetween(tr.x, tr.y - 8, tr.x, tr.y + 8);
+        }
         if (tr.phase === 'warn') {
           g.fillStyle(0xff6a2a, 0.12 + 0.28 * k).fillCircle(tr.x, tr.y, R * k);
           for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; g.fillStyle(0xff5a3a, 0.5 + 0.4 * k).fillCircle(tr.x + Math.cos(a) * R, tr.y + Math.sin(a) * R, 1.6); }
@@ -1700,8 +1783,18 @@ export class GameScene extends Phaser.Scene {
           const ln = tr.lane;
           g.fillStyle(0xff3a2a, lit ? (0.3 + 0.35 * k) * (tr.phase === 'warn' && Math.floor(tr.t / 90) % 2 ? 0.7 : 1) : 0.09).fillRect(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.abs(ln.x1 - ln.x0), 14);
           if (lit) g.lineStyle(1, 0xff7a5a, 0.9).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.max(ln.x0, ln.x1), ln.y0 - 7).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 + 7, Math.max(ln.x0, ln.x1), ln.y0 + 7);
-          g.fillStyle(lit ? 0xff5a3a : 0x6a3a3a, 1).fillRect(ln.dir > 0 ? ln.x0 - 4 : ln.x0 - 4, ln.y0 - 6, 8, 12);
-          g.fillStyle(0x14101c, 1).fillCircle(ln.x0 + (ln.dir > 0 ? -1 : 3), ln.y0, 3);
+          const lim = ts?.put(tf('launcher'), ln.x0, ln.y0, 16, 1, ln.dir > 0 ? -90 : 90);
+          if (lim) { if (lit) lim.setTint(0xff8a6a); }
+          else {
+            g.fillStyle(lit ? 0xff5a3a : 0x6a3a3a, 1).fillRect(ln.dir > 0 ? ln.x0 - 4 : ln.x0 - 4, ln.y0 - 6, 8, 12);
+            g.fillStyle(0x14101c, 1).fillCircle(ln.x0 + (ln.dir > 0 ? -1 : 3), ln.y0, 3);
+          }
+        }
+        if (ts) {
+          const im = ts.put(tf('plate'), tr.x, tr.y, 26, tr.phase === 'rest' ? 0.6 : 1, (tr.lane?.dir ?? 1) > 0 ? 90 : -90);
+          if (im && lit) im.setTint(0xffa070);
+          if (lit) g.lineStyle(2, 0xff5a4a, 1).strokeRect(x0 + 3, y0 + 3, 26, 26);
+          continue;
         }
         g.fillStyle(tr.phase === 'rest' ? 0x3a3040 : lit ? 0xa8603a : 0x5a5060, 1).fillRect(x0 + 5, y0 + 5, 22, 22);
         g.lineStyle(2, lit ? 0xff5a4a : 0xb89a5a, 1).strokeRect(x0 + 5, y0 + 5, 22, 22);
@@ -1709,6 +1802,7 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(lit ? 0xffd0a0 : 0xb89a5a, 0.9).fillTriangle(tr.x - dir * 6, tr.y - 6, tr.x - dir * 6, tr.y + 6, tr.x + dir * 6, tr.y);
       }
     }
+    ts?.end();
     for (const a of this.sim.arrows) {
       const dir = Math.sign(a.vx) || 1;
       g.lineStyle(3, 0xffd0a0, 1).lineBetween(a.x - dir * 22, a.y, a.x, a.y);
@@ -1718,6 +1812,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Squash readout of an enemy's 2D view (1 / 0 with the null renderer). */
+  private enemyViewInfo(e: Enemy): Record<string, unknown> | null {
+    const v = this.views.get(e.id);
+    return v ? (v.info() as Record<string, unknown>) : null;
+  }
+
   private enemySpring(e: Enemy): { sy: number; spring: number } {
     const v = this.views.get(e.id) as EnemyView2D | undefined;
     if (!v || !('sq' in v)) return { sy: 1, spring: 0 };
@@ -1753,7 +1852,7 @@ export class GameScene extends Phaser.Scene {
       enemies: this.sim.enemies.map((e) => ({
         id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
         state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k, total: e.tele.total, flash: this.teleFlash(e.tele) } : null, phase2: e.phase2,
-        intent: this.intentOf(e), ...this.enemySpring(e),
+        intent: this.intentOf(e), ...this.enemySpring(e), size: e.def.size, view: this.enemyViewInfo(e),
       })),
       hero: {
         loaded: !!pv?.hero, active: this.heroActive, configured: this.sim.tuning.hero.sprite, override: this.heroOverride, flip: pv?.flip ?? 1,
@@ -1793,6 +1892,9 @@ export class GameScene extends Phaser.Scene {
       render: {
         mode: this.renderMode, views: this.views?.size ?? 0, viewsCreated: this.views?.created ?? 0, viewsDestroyed: this.views?.destroyed ?? 0,
         projectiles: this.projectiles?.count ?? 0, manifestVersion: this.manifest.version, manifestEntities: Object.keys(this.manifest.entities), simRng: this.sim.rngMode,
+        art: this.artOn, artTextures: this.textures.getTextureKeys().filter((k) => k.startsWith('art:')).length,
+        trapSprites: this.trapSprites?.count ?? 0, pickupSprites: this.pickupSprites?.count ?? 0,
+        hotbarArt: this.hotImg.map((im) => im.visible),
       },
       run: { floors: this.sim.runFloors, floor: this.sim.floor, won: this.sim.won, timeMs: this.sim.runMs, kills: this.sim.kills, damageTaken: this.sim.damageTaken, hitsTaken: this.sim.hitsTaken, trapHits: this.sim.trapHits, statusDamage: this.sim.statusDamage, statusApplied: this.sim.statusApplied, enemyStatusApplied: this.sim.enemyStatusApplied },
       stamina: { value: this.sim.stamina, max: this.sim.tuning.stamina.max, exhausted: this.sim.exhausted, flashMs: this.sim.staminaFlash, denied: this.sim.denied, exhaustedMs: this.sim.exhaustedMs, spent: this.sim.staminaSpent, costMult: this.sim.stats.staminaCostMult },

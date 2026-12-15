@@ -124,7 +124,8 @@ def edge_stats(rgba_u8, light=170, partial_only=False):
     lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
     light_px = border & (lum > light)
     green_px = border & (a[..., 1] > a[..., 0] + 40) & (a[..., 1] > a[..., 2] + 40)
-    return {'border': int(border.sum()), 'light': int(light_px.sum()), 'green': int(green_px.sum()),
+    magenta_px = border & (a[..., 0] > a[..., 1] + 60) & (a[..., 2] > a[..., 1] + 60)
+    return {'border': int(border.sum()), 'light': int(light_px.sum()), 'green': int(green_px.sum()), 'magenta': int(magenta_px.sum()),
             'lightFrac': float(light_px.sum()) / max(1, int(border.sum()))}
 
 

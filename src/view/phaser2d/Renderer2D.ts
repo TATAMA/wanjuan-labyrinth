@@ -10,15 +10,15 @@ import { PlayerView2D } from './PlayerView2D';
 export class Renderer2D implements Renderer {
   readonly mode = '2d' as const;
   player: PlayerView2D | null = null;
-  constructor(private scene: Phaser.Scene, readonly manifest: AssetManifest, private tuning: () => Tuning, private opts: { heroOverride: boolean | null; heroTextures: boolean }) {}
+  constructor(private scene: Phaser.Scene, readonly manifest: AssetManifest, private tuning: () => Tuning, private opts: { heroOverride: boolean | null; heroTextures: boolean; art: boolean }) {}
 
   createView(s: EntityState): EntityView {
     if (s.kind === 'player') {
-      this.player = new PlayerView2D(this.scene, entry(this.manifest, 'player', '#e8d9a8'), { tuning: this.tuning, ...this.opts });
+      this.player = new PlayerView2D(this.scene, entry(this.manifest, 'player', '#e8d9a8'), { tuning: this.tuning, heroOverride: this.opts.heroOverride, heroTextures: this.opts.heroTextures });
       return this.player;
     }
     const def = this.tuning().enemyTypes[s.type.replace('enemy:', '')];
-    return new EnemyView2D(this.scene, s.id, s, entry(this.manifest, s.type, def?.color ?? '#c0c0c0'), this.tuning);
+    return new EnemyView2D(this.scene, s.id, s, entry(this.manifest, s.type, def?.color ?? '#c0c0c0'), this.tuning, this.opts.art);
   }
 }
 

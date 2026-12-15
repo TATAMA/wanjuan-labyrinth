@@ -6,9 +6,20 @@
 export interface ManifestLayer { name: string; file: string; pivot: [number, number] }
 export interface ManifestPlaceholder { shape: 'rect' | 'circle'; fill: string; stroke?: string; strokeW?: number; winding?: string; flash?: string; recover?: string }
 /** One animation state for future frame-based art (Agent-Sprite-Forge style): frames share `anchor` (baseline) so they align. */
-export interface ManifestAnimState { frames?: string[]; fps?: number; loop?: boolean; layerMotion?: string }
+export interface ManifestAnimState {
+  frames?: string[]; fps?: number;
+  /** cycle | pingpong | oneshot | hold (ASF clip loop policy); boolean kept for old entries */
+  loop?: boolean | 'cycle' | 'pingpong' | 'oneshot' | 'hold';
+  ticks?: number;                     // duration at 60 Hz
+  layerMotion?: string;               // code rig motion on the shared anchor
+  pose?: string | null;               // authored pose (key of `poses`) shown in this state
+  events?: string[];                  // tell / hit / ... (ASF clip events)
+}
 export interface ManifestEntity {
   kind: 'player' | 'enemy' | 'boss' | 'item' | 'trap' | 'card';
+  name?: string;
+  accent?: string;                    // identity colour (status-free); silhouettes differ per type
+  hitbox?: number;                    // the sim hitbox (documentation only - art never changes it)
   art: string | null;                 // art key (folder under public/art) or null = placeholder only
   render: 'puppet' | 'sprite' | 'placeholder';
   texture?: [number, number];         // texture size of every layer (px)
@@ -16,12 +27,14 @@ export interface ManifestEntity {
   displayH?: number;                  // drawn height in world px
   feetDropPx?: number;
   layers?: ManifestLayer[];
+  /** authored per-action poses on ONE canvas with ONE anchor (e.g. idle, windup) -> file */
+  poses?: Record<string, string>;
   /** soft dark contact shadow under the feet (world px) - contrast on dark floors without any light outline */
   shadow?: { w: number; h: number; alpha: number };
   placeholder: ManifestPlaceholder;
   palette?: Record<string, string>;
   states?: Record<string, ManifestAnimState>;
-  billboard?: { file: string; pivot: [number, number]; worldH: number } | null;   // reserved: 2.5D camera-facing quad
+  billboard?: { file: string; pivot: [number, number] | null; worldH?: number; decal?: boolean } | null;   // reserved: 2.5D camera-facing quad (decal = lies on the floor)
   model3d?: { file: string; scale: number; yaw0: number } | null;                    // reserved: glTF path etc.
 }
 export interface AssetManifest {
@@ -30,6 +43,9 @@ export interface AssetManifest {
   entities: Record<string, ManifestEntity>;
   projectiles?: Record<string, { placeholder: ManifestPlaceholder }>;
 }
+
+/** Phaser texture key for a manifest art file. */
+export const artKey = (file: string): string => `art:${file}`;
 
 export const hex = (s: string | undefined, d = 0): number => (s ? parseInt(s.replace('#', '').slice(0, 6), 16) : d);
 

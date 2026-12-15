@@ -124,7 +124,7 @@ export interface GameState {
   dodgeDir: { x: number; y: number };
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
-  enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number; total: number; flash: boolean } | null; phase2: boolean; intent: Intent | null; sy: number; spring: number }>;
+  enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number; total: number; flash: boolean } | null; phase2: boolean; intent: Intent | null; sy: number; spring: number; size: number; view: Record<string, unknown> | null }>;
   hero: {
     loaded: boolean; active: boolean; configured: boolean; override: boolean | null; flip: number; size: { w: number; h: number } | null;
     pose: { flip: number; weaponDeg: number; headDeg: number; headDy: number; bodyDy: number; rootAngle: number; fill: boolean; tint: number; alpha: number } | null;
@@ -159,7 +159,7 @@ export interface GameState {
   ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; statusChips: string[]; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
   paused: boolean;
   /** M2.10 presentation layer readout. */
-  render: { mode: string; views: number; viewsCreated: number; viewsDestroyed: number; projectiles: number; manifestVersion: number; manifestEntities: string[]; simRng: string };
+  render: { mode: string; views: number; viewsCreated: number; viewsDestroyed: number; projectiles: number; manifestVersion: number; manifestEntities: string[]; simRng: string; art: boolean; artTextures: number; trapSprites: number; pickupSprites: number; hotbarArt: boolean[] };
   weapon: { id: WeaponSlot; name: string; kind: 'melee' | 'ranged' | 'lob' | 'throw'; comboStep: number; swing: SwingStats; playerBolts: Array<{ x: number; y: number; dist: number }> };
   cards: {
     owned: Array<{ id: string; count: number }>; synergies: string[]; stats: CardStats;

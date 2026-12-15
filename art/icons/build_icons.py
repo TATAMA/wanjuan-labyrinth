@@ -34,7 +34,7 @@ SHEETS = {
 SIZE = {'cards': 112, 'items': 72, 'traps': 96}      # texture px (longest side); drawn at 60 / 22-30 / 30 px
 RING = {'cards': 2.4, 'items': 2.2, 'traps': 1.8}
 # extra sheets that replace one cell (regenerated icons): file -> (group, id)
-SINGLES = {'sharp_edge': ('cards', 'sharp_edge')}
+SINGLES = {'sharp_edge': ('cards', 'sharp_edge'), 'light_paper': ('cards', 'light_paper'), 'ink_sea': ('cards', 'ink_sea'), 'pool': ('traps', 'pool')}
 
 
 def components(alpha, min_px=400):

@@ -66,39 +66,6 @@
    "model3d": null,
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
   },
-  "card:light_paper": {
-   "kind": "card",
-   "art": "light_paper",
-   "render": "sprite",
-   "texture": [
-    112,
-    112
-   ],
-   "anchor": [
-    56.0,
-    56.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/cards/light_paper.png",
-     "pivot": [
-      56.0,
-      56.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/cards/light_paper.png",
-    "pivot": [
-     56.0,
-     56.0
-    ],
-    "decal": false
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
-  },
   "card:ink_soak": {
    "kind": "card",
    "art": "ink_soak",
@@ -561,39 +528,6 @@
    "model3d": null,
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
   },
-  "card:ink_sea": {
-   "kind": "card",
-   "art": "ink_sea",
-   "render": "sprite",
-   "texture": [
-    112,
-    112
-   ],
-   "anchor": [
-    56.0,
-    56.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/cards/ink_sea.png",
-     "pivot": [
-      56.0,
-      56.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/cards/ink_sea.png",
-    "pivot": [
-     56.0,
-     56.0
-    ],
-    "decal": false
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
-  },
   "card:moth_cover": {
    "kind": "card",
    "art": "moth_cover",
@@ -1008,36 +942,6 @@
    "model3d": null,
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
   },
-  "trap:pool": {
-   "kind": "trap",
-   "art": "pool",
-   "render": "sprite",
-   "texture": [
-    96,
-    96
-   ],
-   "anchor": [
-    48.0,
-    48.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/traps/pool.png",
-     "pivot": [
-      48.0,
-      48.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/traps/pool.png",
-    "pivot": null,
-    "decal": true
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
-  },
   "card:sharp_edge": {
    "kind": "card",
    "art": "sharp_edge",
@@ -1067,6 +971,102 @@
      56.0
     ],
     "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
+  },
+  "card:light_paper": {
+   "kind": "card",
+   "art": "light_paper",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/light_paper.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/light_paper.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
+  },
+  "card:ink_sea": {
+   "kind": "card",
+   "art": "ink_sea",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ink_sea.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ink_sea.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"
+  },
+  "trap:pool": {
+   "kind": "trap",
+   "art": "pool",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/pool.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/pool.png",
+    "pivot": null,
+    "decal": true
    },
    "model3d": null,
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)"

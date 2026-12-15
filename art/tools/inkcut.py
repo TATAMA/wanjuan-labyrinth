@@ -118,7 +118,7 @@ def edge_stats(rgba_u8, light=170, partial_only=False):
     a = rgba_u8.astype(np.float64)
     al = a[..., 3]
     vis = al > 8
-    border = vis & neighbours_transparent(al)
+    border = vis & neighbours_transparent(np.pad(al, 1))[1:-1, 1:-1]   # outside the canvas counts as transparent (same as scripts/edge-check.mjs)
     if partial_only:
         border &= al < 250
     lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]

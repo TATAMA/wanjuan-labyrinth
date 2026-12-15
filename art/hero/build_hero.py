@@ -86,7 +86,7 @@ def crop_scale(img4):
     return resize_premul(np.ascontiguousarray(c), (w_ss, h_ss))
 
 S = {k: crop_scale(v) for k, v in L.items()}
-full_a = np.maximum.reduce([S['body'][..., 3], S['head'][..., 3], S['weapon'][..., 3]]) / 255.0
+full_a = np.maximum.reduce([S['body'][..., 3], S['head'][..., 3], S['weapon'][..., 3]]) / 255.0   # (hand is a subset of weapon)
 # the silhouette the ring must stay outside of: the complete hero at rest
 full_bin = full_a > 0.5
 ring_r = RING * SS
@@ -135,3 +135,39 @@ print(info)
 comp = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
 for k in ('body', 'head', 'weapon'): comp.alpha_composite(Image.open(os.path.join(OUT, f'{k}.png')))
 comp.save(os.path.join(HERE, 'preview-composite.png'))
+
+# ---- M2.12: 'hand' = just the fist, drawn procedurally (two lobes + a finger curl, same brown, ink outline) at the weapon pivot.
+# It is drawn OVER a prop layer (public/art/hero/prop-<weapon>.png, art/hero/build_props.py) so the held item matches the equipped weapon.
+# With the quill equipped the full 'weapon' layer (fist + feather, unchanged) is drawn instead. Same canvas as the other layers.
+def draw_hand():
+    HS = 4
+    gl = (solid & weapon & (src[..., 0] > 70) & (src[..., 0] < 150) & (src[..., 1] > 40) & (src[..., 1] < 110) & (src[..., 2] < 70)
+          & (xs > 650) & (xs < 780) & (ys > 500) & (ys < 650))
+    brown = np.median(src[gl][:, :3], axis=0) if gl.sum() > 50 else np.array([112, 72, 30.0])
+    dark = brown * 0.62
+    sc = scale / SS
+    def tx(px, py): return ((px - x0) * sc, (py - y0) * sc)
+    yy, xx = np.mgrid[0:th * HS, 0:tw * HS] / HS
+    def circ(cx, cy, r):
+        c = tx(cx, cy); return np.hypot(xx - c[0], yy - c[1]) <= r * sc
+    lobeA, lobeB = circ(702, 553, 58), circ(743, 603, 52)
+    fist = lobeA | lobeB
+    outline = shift_dilate(fist, 2.3 * HS) & ~fist
+    rim = fist & ~shift_dilate(~fist, 1.2 * HS)
+    # finger curl: an arc along lobe B's upper-left
+    cB = tx(743, 603)
+    d = np.hypot(xx - cB[0], yy - cB[1]) / (52 * sc)
+    ang = np.arctan2(yy - cB[1], xx - cB[0])
+    curl = (np.abs(d - 0.78) < 0.07) & (ang > -2.9) & (ang < -0.5)
+    out = np.zeros((th * HS, tw * HS, 4)); out[..., :3] = INK
+    out[outline, 3] = 255
+    out[fist, :3] = brown; out[fist, 3] = 255
+    out[fist & curl, :3] = dark
+    out[rim & ~curl, :3] = brown * 0.85
+    big = out.astype(np.float32)
+    fin = resize_premul(big, (tw, th))
+    fin = defringe(fin, INK)
+    u8 = np.clip(fin, 0, 255).round().astype('uint8')
+    Image.fromarray(u8, 'RGBA').save(os.path.join(OUT, 'hand.png'), optimize=True)
+    print('hand', edge_stats(u8), 'brown', brown.round())
+draw_hand()

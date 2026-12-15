@@ -54,6 +54,14 @@
       71.95,
       70.11
      ]
+    },
+    {
+     "name": "hand",
+     "file": "art/hero/hand.png",
+     "pivot": [
+      71.95,
+      70.11
+     ]
     }
    ],
    "shadow": {
@@ -83,7 +91,8 @@
      "layerMotion": "hop+armSwing"
     },
     "attack": {
-     "layerMotion": "armSwing"
+     "layerMotion": "armSwing",
+     "heldItem": "per-weapon prop layer behind the hand layer"
     },
     "dodge": {
      "layerMotion": "tilt"
@@ -96,7 +105,93 @@
     }
    },
    "billboard": null,
-   "model3d": null
+   "model3d": null,
+   "props": {
+    "tome": {
+     "file": "art/hero/prop-tome.png",
+     "texture": [
+      43,
+      74
+     ],
+     "pivot": [
+      19.76,
+      61.48
+     ],
+     "texScale": 1.5,
+     "restDeg": 12,
+     "lengthHeroTexPx": 46
+    },
+    "pen": {
+     "file": "art/hero/prop-pen.png",
+     "texture": [
+      18,
+      89
+     ],
+     "pivot": [
+      8.54,
+      74.65
+     ],
+     "texScale": 1.5,
+     "restDeg": 14,
+     "lengthHeroTexPx": 56
+    },
+    "whip": {
+     "file": "art/hero/prop-whip.png",
+     "texture": [
+      57,
+      102
+     ],
+     "pivot": [
+      17.1,
+      85.32
+     ],
+     "texScale": 1.5,
+     "restDeg": 14,
+     "lengthHeroTexPx": 64
+    },
+    "scissors": {
+     "file": "art/hero/prop-scissors.png",
+     "texture": [
+      39,
+      80
+     ],
+     "pivot": [
+      19.37,
+      66.56
+     ],
+     "texScale": 1.5,
+     "restDeg": 14,
+     "lengthHeroTexPx": 50
+    },
+    "staff": {
+     "file": "art/hero/prop-staff.png",
+     "texture": [
+      31,
+      111
+     ],
+     "pivot": [
+      15.2,
+      93.12
+     ],
+     "texScale": 1.5,
+     "restDeg": 12,
+     "lengthHeroTexPx": 70
+    },
+    "boomerang": {
+     "file": "art/hero/prop-boomerang.png",
+     "texture": [
+      60,
+      71
+     ],
+     "pivot": [
+      29.39,
+      58.95
+     ],
+     "texScale": 1.5,
+     "restDeg": 10,
+     "lengthHeroTexPx": 44
+    }
+   }
   },
   "enemy:inkblot": {
    "kind": "enemy",
@@ -114,20 +209,20 @@
    "billboard": {
     "file": "art/enemies/inkblot.png",
     "pivot": [
-     55.39,
-     98.83
+     63.12,
+     104.46
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "墨漬怪",
    "texture": [
-    111,
-    105
+    123,
+    110
    ],
    "anchor": [
-    55.39,
-    98.83
+    63.12,
+    104.46
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -137,13 +232,22 @@
      "name": "body",
      "file": "art/enemies/inkblot.png",
      "pivot": [
-      55.39,
-      98.83
+      63.12,
+      104.46
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/inkblot.png"
+    "idle": "art/enemies/inkblot.png",
+    "idle2": "art/enemies/inkblot-idle2.png",
+    "move1": "art/enemies/inkblot-move1.png",
+    "move2": "art/enemies/inkblot-move2.png",
+    "hurt": "art/enemies/inkblot-hurt.png",
+    "dead1": "art/enemies/inkblot-dead1.png",
+    "dead2": "art/enemies/inkblot-dead2.png",
+    "dead3": "art/enemies/inkblot-dead3.png",
+    "dead4": "art/enemies/inkblot-dead4.png",
+    "dead5": "art/enemies/inkblot-dead5.png"
    },
    "accent": "#b5483a",
    "shadow": {
@@ -153,44 +257,79 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [],
+     "fps": 8,
+     "loop": "hold",
      "layerMotion": "crouch+shake",
      "pose": null,
-     "loop": "hold",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": null,
+     "eventsAt": null
     },
     "act": {
+     "frames": [],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": null,
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/inkblot.jpg (GenerateImage, style ref art/hero v3)"
@@ -211,7 +350,7 @@
    "billboard": {
     "file": "art/enemies/scribe.png",
     "pivot": [
-     43.18,
+     47.53,
      109.79
     ],
     "worldH": 38
@@ -219,11 +358,11 @@
    "model3d": null,
    "name": "抄寫靈",
    "texture": [
-    96,
+    120,
     116
    ],
    "anchor": [
-    43.18,
+    47.53,
     109.79
    ],
    "displayH": 38,
@@ -234,13 +373,24 @@
      "name": "body",
      "file": "art/enemies/scribe.png",
      "pivot": [
-      43.18,
+      47.53,
       109.79
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/scribe.png"
+    "idle": "art/enemies/scribe.png",
+    "idle2": "art/enemies/scribe-idle2.png",
+    "move1": "art/enemies/scribe-move1.png",
+    "move2": "art/enemies/scribe-move2.png",
+    "windup": "art/enemies/scribe-windup.png",
+    "attack": "art/enemies/scribe-attack.png",
+    "hurt": "art/enemies/scribe-hurt.png",
+    "dead1": "art/enemies/scribe-dead1.png",
+    "dead2": "art/enemies/scribe-dead2.png",
+    "dead3": "art/enemies/scribe-dead3.png",
+    "dead4": "art/enemies/scribe-dead4.png",
+    "dead5": "art/enemies/scribe-dead5.png"
    },
    "accent": "#7a4e9c",
    "shadow": {
@@ -250,44 +400,86 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "float",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "float",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "float",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 6,
      "loop": "cycle",
+     "layerMotion": "float",
      "ticks": 24
     },
     "windup": {
-     "layerMotion": "crouch+shake",
-     "pose": null,
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
      "loop": "hold",
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 21,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 21
+     }
     },
     "act": {
-     "layerMotion": "stretch+lunge",
-     "pose": null,
+     "frames": [
+      "attack"
+     ],
      "loop": "oneshot",
+     "layerMotion": "stretch+lunge",
+     "pose": "attack",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": 160
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/scribe.jpg (GenerateImage, style ref art/hero v3)"
@@ -308,20 +500,20 @@
    "billboard": {
     "file": "art/enemies/tome.png",
     "pivot": [
-     46.33,
-     126.25
+     46.81,
+     127.05
     ],
     "worldH": 44
    },
    "model3d": null,
    "name": "厚書魔",
    "texture": [
-    92,
-    132
+    106,
+    133
    ],
    "anchor": [
-    46.33,
-    126.25
+    46.81,
+    127.05
    ],
    "displayH": 44,
    "feetDropPx": 2,
@@ -331,13 +523,22 @@
      "name": "body",
      "file": "art/enemies/tome.png",
      "pivot": [
-      46.33,
-      126.25
+      46.81,
+      127.05
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/tome.png"
+    "idle": "art/enemies/tome.png",
+    "idle2": "art/enemies/tome-idle2.png",
+    "move1": "art/enemies/tome-move1.png",
+    "move2": "art/enemies/tome-move2.png",
+    "hurt": "art/enemies/tome-hurt.png",
+    "dead1": "art/enemies/tome-dead1.png",
+    "dead2": "art/enemies/tome-dead2.png",
+    "dead3": "art/enemies/tome-dead3.png",
+    "dead4": "art/enemies/tome-dead4.png",
+    "dead5": "art/enemies/tome-dead5.png"
    },
    "accent": "#3f7cac",
    "shadow": {
@@ -347,44 +548,79 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [],
+     "fps": 8,
+     "loop": "hold",
      "layerMotion": "crouch+shake",
      "pose": null,
-     "loop": "hold",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": null,
+     "eventsAt": null
     },
     "act": {
+     "frames": [],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": null,
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/tome.jpg (GenerateImage, style ref art/hero v3)"
@@ -405,20 +641,20 @@
    "billboard": {
     "file": "art/enemies/spitter.png",
     "pivot": [
-     42.6,
-     98.82
+     41.55,
+     113.58
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "噴墨靈",
    "texture": [
-    88,
-    105
+    114,
+    119
    ],
    "anchor": [
-    42.6,
-    98.82
+    41.55,
+    113.58
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -428,13 +664,24 @@
      "name": "body",
      "file": "art/enemies/spitter.png",
      "pivot": [
-      42.6,
-      98.82
+      41.55,
+      113.58
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/spitter.png"
+    "idle": "art/enemies/spitter.png",
+    "idle2": "art/enemies/spitter-idle2.png",
+    "move1": "art/enemies/spitter-move1.png",
+    "move2": "art/enemies/spitter-move2.png",
+    "windup": "art/enemies/spitter-windup.png",
+    "attack": "art/enemies/spitter-attack.png",
+    "hurt": "art/enemies/spitter-hurt.png",
+    "dead1": "art/enemies/spitter-dead1.png",
+    "dead2": "art/enemies/spitter-dead2.png",
+    "dead3": "art/enemies/spitter-dead3.png",
+    "dead4": "art/enemies/spitter-dead4.png",
+    "dead5": "art/enemies/spitter-dead5.png"
    },
    "accent": "#2f8f83",
    "shadow": {
@@ -444,44 +691,86 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
-     "layerMotion": "crouch+shake",
-     "pose": null,
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
      "loop": "hold",
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 39,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 39
+     }
     },
     "act": {
-     "layerMotion": "stretch+lunge",
-     "pose": null,
+     "frames": [
+      "attack"
+     ],
      "loop": "oneshot",
+     "layerMotion": "stretch+lunge",
+     "pose": "attack",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": 160
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/spitter.jpg (GenerateImage, style ref art/hero v3)"
@@ -502,20 +791,20 @@
    "billboard": {
     "file": "art/enemies/charger.png",
     "pivot": [
-     63.65,
-     93.36
+     77.2,
+     132.49
     ],
     "worldH": 32
    },
    "model3d": null,
    "name": "衝撞蟲",
    "texture": [
-    126,
-    99
+    155,
+    138
    ],
    "anchor": [
-    63.65,
-    93.36
+    77.2,
+    132.49
    ],
    "displayH": 32,
    "feetDropPx": 2,
@@ -525,13 +814,24 @@
      "name": "body",
      "file": "art/enemies/charger.png",
      "pivot": [
-      63.65,
-      93.36
+      77.2,
+      132.49
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/charger.png"
+    "idle": "art/enemies/charger.png",
+    "idle2": "art/enemies/charger-idle2.png",
+    "move1": "art/enemies/charger-move1.png",
+    "move2": "art/enemies/charger-move2.png",
+    "windup": "art/enemies/charger-windup.png",
+    "attack": "art/enemies/charger-attack.png",
+    "hurt": "art/enemies/charger-hurt.png",
+    "dead1": "art/enemies/charger-dead1.png",
+    "dead2": "art/enemies/charger-dead2.png",
+    "dead3": "art/enemies/charger-dead3.png",
+    "dead4": "art/enemies/charger-dead4.png",
+    "dead5": "art/enemies/charger-dead5.png"
    },
    "accent": "#c07a2a",
    "shadow": {
@@ -541,44 +841,86 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
-     "layerMotion": "crouch+shake",
-     "pose": null,
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
      "loop": "hold",
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 45,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 45
+     }
     },
     "act": {
-     "layerMotion": "stretch+lunge",
-     "pose": null,
+     "frames": [
+      "attack"
+     ],
      "loop": "oneshot",
+     "layerMotion": "stretch+lunge",
+     "pose": "attack",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": 160
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/charger.jpg (GenerateImage, style ref art/hero v3)"
@@ -599,20 +941,20 @@
    "billboard": {
     "file": "art/enemies/bomber.png",
     "pivot": [
-     36.05,
-     90.56
+     37.65,
+     97.2
     ],
     "worldH": 31
    },
    "model3d": null,
    "name": "爆墨蟲",
    "texture": [
-    74,
-    96
+    75,
+    103
    ],
    "anchor": [
-    36.05,
-    90.56
+    37.65,
+    97.2
    ],
    "displayH": 31,
    "feetDropPx": 2,
@@ -622,13 +964,24 @@
      "name": "body",
      "file": "art/enemies/bomber.png",
      "pivot": [
-      36.05,
-      90.56
+      37.65,
+      97.2
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/bomber.png"
+    "idle": "art/enemies/bomber.png",
+    "idle2": "art/enemies/bomber-idle2.png",
+    "move1": "art/enemies/bomber-move1.png",
+    "move2": "art/enemies/bomber-move2.png",
+    "windup": "art/enemies/bomber-windup.png",
+    "windup2": "art/enemies/bomber-windup2.png",
+    "hurt": "art/enemies/bomber-hurt.png",
+    "dead1": "art/enemies/bomber-dead1.png",
+    "dead2": "art/enemies/bomber-dead2.png",
+    "dead3": "art/enemies/bomber-dead3.png",
+    "dead4": "art/enemies/bomber-dead4.png",
+    "dead5": "art/enemies/bomber-dead5.png"
    },
    "accent": "#e0c040",
    "shadow": {
@@ -638,44 +991,85 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [
+      "windup",
+      "windup2"
+     ],
+     "fps": 8,
+     "loop": "cycle",
      "layerMotion": "crouch+shake",
-     "pose": null,
-     "loop": "hold",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 48,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 48
+     }
     },
     "act": {
+     "frames": [],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": null,
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/bomber.jpg (GenerateImage, style ref art/hero v3)"
@@ -697,19 +1091,19 @@
     "file": "art/enemies/turret.png",
     "pivot": [
      53.14,
-     115.31
+     121.87
     ],
     "worldH": 40
    },
    "model3d": null,
    "name": "墨砲台",
    "texture": [
-    124,
-    121
+    155,
+    128
    ],
    "anchor": [
     53.14,
-    115.31
+    121.87
    ],
    "displayH": 40,
    "feetDropPx": 2,
@@ -720,12 +1114,21 @@
      "file": "art/enemies/turret.png",
      "pivot": [
       53.14,
-      115.31
+      121.87
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/turret.png"
+    "idle": "art/enemies/turret.png",
+    "idle2": "art/enemies/turret-idle2.png",
+    "windup": "art/enemies/turret-windup.png",
+    "attack": "art/enemies/turret-attack.png",
+    "hurt": "art/enemies/turret-hurt.png",
+    "dead1": "art/enemies/turret-dead1.png",
+    "dead2": "art/enemies/turret-dead2.png",
+    "dead3": "art/enemies/turret-dead3.png",
+    "dead4": "art/enemies/turret-dead4.png",
+    "dead5": "art/enemies/turret-dead5.png"
    },
    "accent": "#8a6a4a",
    "shadow": {
@@ -735,44 +1138,84 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
-     "layerMotion": "crouch+shake",
-     "pose": null,
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
      "loop": "hold",
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 45,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 45
+     }
     },
     "act": {
-     "layerMotion": "stretch+lunge",
-     "pose": null,
+     "frames": [
+      "attack"
+     ],
      "loop": "oneshot",
+     "layerMotion": "stretch+lunge",
+     "pose": "attack",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": 160
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/turret.jpg (GenerateImage, style ref art/hero v3)"
@@ -823,7 +1266,13 @@
    ],
    "poses": {
     "idle": "art/enemies/guardian.png",
-    "windup": "art/enemies/guardian-windup.png"
+    "windup": "art/enemies/guardian-windup.png",
+    "dead1": "art/enemies/guardian-dead1.png",
+    "dead2": "art/enemies/guardian-dead2.png",
+    "dead3": "art/enemies/guardian-dead3.png",
+    "dead4": "art/enemies/guardian-dead4.png",
+    "dead5": "art/enemies/guardian-dead5.png",
+    "dead6": "art/enemies/guardian-dead6.png"
    },
    "accent": "#5b3a8c",
    "shadow": {
@@ -833,44 +1282,81 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "idle"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
+     "loop": "hold",
      "layerMotion": "crouch+shake",
      "pose": "windup",
-     "loop": "hold",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 48,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 48
+     }
     },
     "act": {
+     "frames": [
+      "windup"
+     ],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": "windup",
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5",
+      "dead6"
+     ],
+     "fps": 7,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "page-tear",
+     "ticks": 51,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/guardian.jpg (GenerateImage, style ref art/hero v3)"
@@ -921,7 +1407,13 @@
    ],
    "poses": {
     "idle": "art/enemies/boss.png",
-    "windup": "art/enemies/boss-windup.png"
+    "windup": "art/enemies/boss-windup.png",
+    "dead1": "art/enemies/boss-dead1.png",
+    "dead2": "art/enemies/boss-dead2.png",
+    "dead3": "art/enemies/boss-dead3.png",
+    "dead4": "art/enemies/boss-dead4.png",
+    "dead5": "art/enemies/boss-dead5.png",
+    "dead6": "art/enemies/boss-dead6.png"
    },
    "accent": "#a02a4a",
    "shadow": {
@@ -931,44 +1423,81 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "idle"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
+     "loop": "hold",
      "layerMotion": "crouch+shake",
      "pose": "windup",
-     "loop": "hold",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 48,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 48
+     }
     },
     "act": {
+     "frames": [
+      "windup"
+     ],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": "windup",
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5",
+      "dead6"
+     ],
+     "fps": 7,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "page-tear",
+     "ticks": 51,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/boss.jpg (GenerateImage, style ref art/hero v3)"
@@ -989,20 +1518,20 @@
    "billboard": {
     "file": "art/enemies/ember.png",
     "pivot": [
-     46.63,
-     109.84
+     74.42,
+     110.1
     ],
     "worldH": 38
    },
    "model3d": null,
    "name": "餘燼抄寫員",
    "texture": [
-    80,
+    111,
     116
    ],
    "anchor": [
-    46.63,
-    109.84
+    74.42,
+    110.1
    ],
    "displayH": 38,
    "feetDropPx": 2,
@@ -1012,13 +1541,24 @@
      "name": "body",
      "file": "art/enemies/ember.png",
      "pivot": [
-      46.63,
-      109.84
+      74.42,
+      110.1
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/ember.png"
+    "idle": "art/enemies/ember.png",
+    "idle2": "art/enemies/ember-idle2.png",
+    "move1": "art/enemies/ember-move1.png",
+    "move2": "art/enemies/ember-move2.png",
+    "windup": "art/enemies/ember-windup.png",
+    "attack": "art/enemies/ember-attack.png",
+    "hurt": "art/enemies/ember-hurt.png",
+    "dead1": "art/enemies/ember-dead1.png",
+    "dead2": "art/enemies/ember-dead2.png",
+    "dead3": "art/enemies/ember-dead3.png",
+    "dead4": "art/enemies/ember-dead4.png",
+    "dead5": "art/enemies/ember-dead5.png"
    },
    "accent": "#e0701a",
    "shadow": {
@@ -1028,44 +1568,86 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
-     "layerMotion": "crouch+shake",
-     "pose": null,
+     "frames": [
+      "windup"
+     ],
+     "fps": 8,
      "loop": "hold",
+     "layerMotion": "crouch+shake",
+     "pose": "windup",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": 30,
+     "eventsAt": {
+      "tell": 0,
+      "hit": 30
+     }
     },
     "act": {
-     "layerMotion": "stretch+lunge",
-     "pose": null,
+     "frames": [
+      "attack"
+     ],
      "loop": "oneshot",
+     "layerMotion": "stretch+lunge",
+     "pose": "attack",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": 160
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/ember.jpg (GenerateImage, style ref art/hero v3)"
@@ -1086,20 +1668,20 @@
    "billboard": {
     "file": "art/enemies/worm.png",
     "pivot": [
-     35.73,
-     98.82
+     45.8,
+     110.1
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "蠹蟲",
    "texture": [
-    72,
-    105
+    119,
+    116
    ],
    "anchor": [
-    35.73,
-    98.82
+    45.8,
+    110.1
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -1109,13 +1691,22 @@
      "name": "body",
      "file": "art/enemies/worm.png",
      "pivot": [
-      35.73,
-      98.82
+      45.8,
+      110.1
      ]
     }
    ],
    "poses": {
-    "idle": "art/enemies/worm.png"
+    "idle": "art/enemies/worm.png",
+    "idle2": "art/enemies/worm-idle2.png",
+    "move1": "art/enemies/worm-move1.png",
+    "move2": "art/enemies/worm-move2.png",
+    "hurt": "art/enemies/worm-hurt.png",
+    "dead1": "art/enemies/worm-dead1.png",
+    "dead2": "art/enemies/worm-dead2.png",
+    "dead3": "art/enemies/worm-dead3.png",
+    "dead4": "art/enemies/worm-dead4.png",
+    "dead5": "art/enemies/worm-dead5.png"
    },
    "accent": "#6fae3a",
    "shadow": {
@@ -1125,44 +1716,79 @@
    },
    "states": {
     "idle": {
-     "layerMotion": "breathe",
+     "frames": [
+      "idle",
+      "idle2"
+     ],
+     "fps": 2.2,
      "loop": "cycle",
+     "layerMotion": "breathe",
      "ticks": 96
     },
     "move": {
-     "layerMotion": "waddle",
+     "frames": [
+      "move1",
+      "idle",
+      "move2",
+      "idle2"
+     ],
+     "fps": 9,
      "loop": "cycle",
+     "layerMotion": "waddle",
      "ticks": 24
     },
     "windup": {
+     "frames": [],
+     "fps": 8,
+     "loop": "hold",
      "layerMotion": "crouch+shake",
      "pose": null,
-     "loop": "hold",
      "events": [
       "tell"
-     ]
+     ],
+     "ticks": null,
+     "eventsAt": null
     },
     "act": {
+     "frames": [],
+     "loop": "oneshot",
      "layerMotion": "stretch+lunge",
      "pose": null,
-     "loop": "oneshot",
      "events": [
       "hit"
-     ]
+     ],
+     "holdMs": null
     },
     "recover": {
-     "layerMotion": "sag",
-     "loop": "hold"
+     "frames": [
+      "idle"
+     ],
+     "loop": "hold",
+     "layerMotion": "sag"
     },
     "hurt": {
-     "layerMotion": "flash+recoil",
+     "frames": [
+      "hurt"
+     ],
      "loop": "oneshot",
-     "ticks": 8
+     "layerMotion": "flash+recoil",
+     "ticks": 9,
+     "holdMs": 140
     },
     "dead": {
-     "layerMotion": "squash-out",
+     "frames": [
+      "dead1",
+      "dead2",
+      "dead3",
+      "dead4",
+      "dead5"
+     ],
+     "fps": 11,
      "loop": "oneshot",
-     "ticks": 14
+     "layerMotion": "ink-dissolve",
+     "ticks": 27,
+     "presentationOnly": true,
+     "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
    "src": "art/enemies/raw/worm.jpg (GenerateImage, style ref art/hero v3)"
@@ -1225,40 +1851,6 @@
    ],
    "billboard": {
     "file": "art/cards/hard_spine.png",
-    "pivot": [
-     56.0,
-     56.0
-    ],
-    "decal": false
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
-   "placeholder": {}
-  },
-  "card:light_paper": {
-   "kind": "card",
-   "art": "light_paper",
-   "render": "sprite",
-   "texture": [
-    112,
-    112
-   ],
-   "anchor": [
-    56.0,
-    56.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/cards/light_paper.png",
-     "pivot": [
-      56.0,
-      56.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/cards/light_paper.png",
     "pivot": [
      56.0,
      56.0
@@ -1745,40 +2337,6 @@
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
    "placeholder": {}
   },
-  "card:ink_sea": {
-   "kind": "card",
-   "art": "ink_sea",
-   "render": "sprite",
-   "texture": [
-    112,
-    112
-   ],
-   "anchor": [
-    56.0,
-    56.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/cards/ink_sea.png",
-     "pivot": [
-      56.0,
-      56.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/cards/ink_sea.png",
-    "pivot": [
-     56.0,
-     56.0
-    ],
-    "decal": false
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
-   "placeholder": {}
-  },
   "card:moth_cover": {
    "kind": "card",
    "art": "moth_cover",
@@ -2206,37 +2764,6 @@
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
    "placeholder": {}
   },
-  "trap:pool": {
-   "kind": "trap",
-   "art": "pool",
-   "render": "sprite",
-   "texture": [
-    96,
-    96
-   ],
-   "anchor": [
-    48.0,
-    48.0
-   ],
-   "layers": [
-    {
-     "name": "icon",
-     "file": "art/traps/pool.png",
-     "pivot": [
-      48.0,
-      48.0
-     ]
-    }
-   ],
-   "billboard": {
-    "file": "art/traps/pool.png",
-    "pivot": null,
-    "decal": true
-   },
-   "model3d": null,
-   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
-   "placeholder": {}
-  },
   "card:sharp_edge": {
    "kind": "card",
    "art": "sharp_edge",
@@ -2266,6 +2793,105 @@
      56.0
     ],
     "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:light_paper": {
+   "kind": "card",
+   "art": "light_paper",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/light_paper.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/light_paper.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "card:ink_sea": {
+   "kind": "card",
+   "art": "ink_sea",
+   "render": "sprite",
+   "texture": [
+    112,
+    112
+   ],
+   "anchor": [
+    56.0,
+    56.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/cards/ink_sea.png",
+     "pivot": [
+      56.0,
+      56.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/cards/ink_sea.png",
+    "pivot": [
+     56.0,
+     56.0
+    ],
+    "decal": false
+   },
+   "model3d": null,
+   "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",
+   "placeholder": {}
+  },
+  "trap:pool": {
+   "kind": "trap",
+   "art": "pool",
+   "render": "sprite",
+   "texture": [
+    96,
+    96
+   ],
+   "anchor": [
+    48.0,
+    48.0
+   ],
+   "layers": [
+    {
+     "name": "icon",
+     "file": "art/traps/pool.png",
+     "pivot": [
+      48.0,
+      48.0
+     ]
+    }
+   ],
+   "billboard": {
+    "file": "art/traps/pool.png",
+    "pivot": null,
+    "decal": true
    },
    "model3d": null,
    "src": "art/icons/raw (GenerateImage sheet, style ref art/hero v3)",

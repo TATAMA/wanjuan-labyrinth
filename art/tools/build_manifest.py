@@ -13,7 +13,8 @@ ents['player'] = {
     'texture': h['texture'], 'anchor': h['feet'], 'displayH': 42, 'feetDropPx': 2,
     'layers': [{'name': 'body', 'file': 'art/hero/body.png', 'pivot': h['bodyPivot']},
                {'name': 'head', 'file': 'art/hero/head.png', 'pivot': h['headPivot']},
-               {'name': 'weapon', 'file': 'art/hero/weapon.png', 'pivot': h['weaponPivot']}],
+               {'name': 'weapon', 'file': 'art/hero/weapon.png', 'pivot': h['weaponPivot']},
+               {'name': 'hand', 'file': 'art/hero/hand.png', 'pivot': h['weaponPivot']}],
     'shadow': {'w': 26, 'h': 8, 'alpha': 0.42},
     'placeholder': {'shape': 'rect', 'fill': '#e8d9a8', 'stroke': '#3a2a14', 'strokeW': 2},
     'palette': {'dodge': '#8fd4ff', 'exhausted': '#b5a58a', 'dead': '#383048', 'hurt': '#b04838', 'stunA': '#9a9020', 'stunB': '#ffe9a0'},
@@ -21,6 +22,11 @@ ents['player'] = {
                'dodge': {'layerMotion': 'tilt'}, 'hurt': {'layerMotion': 'recoil'}, 'dead': {'layerMotion': 'fall'}},
     'billboard': None, 'model3d': None,
 }
+# M2.12: one prop layer per weapon (art/hero/build_props.py); the quill keeps the glove+feather 'weapon' layer
+pp = P('public', 'art', 'hero', 'props.json')
+if os.path.exists(pp):
+    ents['player']['props'] = json.load(open(pp))['props']
+    ents['player']['states']['attack'] = {'layerMotion': 'armSwing', 'heldItem': 'per-weapon prop layer behind the hand layer'}
 for k, d in t['enemyTypes'].items():
     boss = d.get('behavior') == 'guardian'
     ents['enemy:' + k] = {

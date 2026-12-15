@@ -24,18 +24,23 @@ TEXK = 2.75         # texture px per world px (the game draws ~2.75x smaller; cr
 tuning = json.load(open(os.path.join(ROOT, 'public', 'tuning.json')))
 
 # key: (displayH world px, accent colour = tuning colour, name, poses)
+# M2.12: `sheet` = (cols, rows, cell names in reading order, min component size as a fraction of the cell's biggest one). Each sheet is ONE
+# GenerateImage render of the approved master (Agent Sprite Forge: anchor master -> per-action poses), re-sliced by connected components
+# (create-game-assets: never trust a generated grid), converted to the master's pixel scale and feet-aligned on the shared anchor.
+S4 = (2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.04)
+S6 = (3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.04)
 SPEC = {
-    'inkblot':  dict(h=34, name='墨漬怪', rim=True),
-    'scribe':   dict(h=38, name='抄寫靈', float=True),
-    'tome':     dict(h=44, name='厚書魔'),
-    'spitter':  dict(h=34, name='噴墨靈', rim=True),
-    'charger':  dict(h=32, name='衝撞蟲'),
-    'bomber':   dict(h=31, name='爆墨蟲'),
-    'turret':   dict(h=40, name='墨砲台'),
+    'inkblot':  dict(h=34, name='墨漬怪', rim=True, sheet=(2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.004)),
+    'scribe':   dict(h=38, name='抄寫靈', float=True, sheet=S6),
+    'tome':     dict(h=44, name='厚書魔', sheet=(2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.06)),
+    'spitter':  dict(h=34, name='噴墨靈', rim=True, sheet=(3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.02)),
+    'charger':  dict(h=32, name='衝撞蟲', sheet=S6),
+    'bomber':   dict(h=31, name='爆墨蟲', sheet=(3, 2, ['idle2', 'move1', 'move2', 'windup', 'windup2', 'hurt'], 0.04)),
+    'turret':   dict(h=40, name='墨砲台', sheet=(2, 2, ['idle2', 'windup', 'attack', 'hurt'], 0.06)),
     'guardian': dict(h=64, name='守門者', poses=['windup']),
     'boss':     dict(h=82, name='館長', poses=['windup']),
-    'ember':    dict(h=38, name='餘燼抄寫員'),
-    'worm':     dict(h=34, name='蠹蟲'),
+    'ember':    dict(h=38, name='餘燼抄寫員', sheet=S6),
+    'worm':     dict(h=34, name='蠹蟲', sheet=S4),
 }
 
 
@@ -56,6 +61,59 @@ def resize_premul(img4, size):
     R = np.stack([np.array(c) for c in chans], -1)
     R = np.where(A[..., None] > 0.5, R / np.maximum(A[..., None] / 255.0, 1e-3), 0)
     return np.clip(np.dstack([R, A]), 0, 255)
+
+
+def resample_premul(img4, size, filt=Image.BICUBIC):
+    """premultiplied resample to `size` (w, h) with an arbitrary filter (used to bring a sheet cell to the master's pixel scale)"""
+    rgb = img4[..., :3] * (img4[..., 3:4] / 255.0)
+    chans = [Image.fromarray(np.ascontiguousarray(rgb[..., i]).astype(np.float32), 'F').resize(size, filt) for i in range(3)]
+    al = Image.fromarray(np.ascontiguousarray(img4[..., 3]).astype(np.float32), 'F').resize(size, filt)
+    A = np.clip(np.array(al), 0, 255)
+    R = np.stack([np.array(c) for c in chans], -1)
+    R = np.where(A[..., None] > 0.5, R / np.maximum(A[..., None] / 255.0, 1e-3), 0)
+    return np.clip(np.dstack([R, A]), 0, 255)
+
+
+def label_components(m):
+    from collections import deque
+    H, W = m.shape
+    lab = np.zeros((H, W), np.int32); sizes = [0]; n = 0
+    for y0, x0 in zip(*np.nonzero(m)):
+        if lab[y0, x0]: continue
+        n += 1; q = deque([(y0, x0)]); lab[y0, x0] = n; c = 0
+        while q:
+            y, x = q.popleft(); c += 1
+            for yy, xx in ((y+1, x), (y-1, x), (y, x+1), (y, x-1)):
+                if 0 <= yy < H and 0 <= xx < W and m[yy, xx] and not lab[yy, xx]:
+                    lab[yy, xx] = n; q.append((yy, xx))
+        sizes.append(c)
+    return lab, np.array(sizes)
+
+
+def sheet_cells(key_name, cols, rows, names, keep):
+    """key one generated sheet, slice it into cells by connected components (not by trusting the grid lines): every component goes to
+    the cell its centroid is in; inside a cell only components >= keep * the biggest one survive (drops stray sparks / speed lines)."""
+    k = key(Image.open(os.path.join(HERE, 'raw', f'{key_name}-sheet.jpg')), holes=True)
+    H, W = k.shape[:2]; F = 4
+    small = (np.asarray(Image.fromarray(np.clip(k[..., 3], 0, 255).astype('uint8')).resize((W // F, H // F), Image.BOX)) > 127)
+    lab, sizes = label_components(small)
+    Hs, Ws = small.shape
+    cell_of = {}
+    for i in range(1, len(sizes)):
+        ys, xs = np.nonzero(lab == i)
+        cell_of[i] = min(rows - 1, int(ys.mean() / Hs * rows)) * cols + min(cols - 1, int(xs.mean() / Ws * cols))
+    out = {}
+    for ci, nm in enumerate(names):
+        ids = [i for i, c in cell_of.items() if c == ci]
+        if not ids: print('  !! empty cell', key_name, nm); continue
+        big = max(sizes[i] for i in ids)
+        kept = np.isin(lab, [i for i in ids if sizes[i] >= keep * big])
+        km = np.asarray(Image.fromarray(shift_dilate(kept, 1).astype('uint8') * 255).resize((W, H), Image.NEAREST)) > 0
+        img = k.copy(); img[..., 3] = np.where(km, k[..., 3], 0)
+        ys, xs = np.nonzero(img[..., 3] > 127)
+        y0, y1, x0, x1 = max(0, ys.min() - 8), min(H, ys.max() + 9), max(0, xs.min() - 8), min(W, xs.max() + 9)
+        out[nm] = img[y0:y1, x0:x1]
+    return out
 
 
 def largest_components(alpha, keep_frac=0.01):
@@ -107,6 +165,16 @@ def build(key_name, spec):
     for p in spec.get('poses', []):
         fp = os.path.join(HERE, 'raw', f'{key_name}-{p}.jpg')
         if os.path.exists(fp): poses[p] = keyed(fp)
+    # M2.12: drawn frames from the pose sheet, brought to the master's pixel scale (mean sqrt-area ratio of the idle / walk cells)
+    if spec.get('sheet'):
+        cols, rows, names, keep = spec['sheet']
+        cells = sheet_cells(key_name, cols, rows, names, keep)
+        area = lambda a: float((a[..., 3] > 127).sum())
+        ref = [nm for nm in ('idle2', 'move1', 'move2') if nm in cells]
+        r = float(np.mean([np.sqrt(area(cells[nm]) / area(master)) for nm in ref]))
+        print(f'  {key_name}: sheet cells {list(cells)} scale ratio cell/master {r:.2f}')
+        for nm, c in cells.items():
+            poses[nm] = resample_premul(c, (max(1, int(round(c.shape[1] / r))), max(1, int(round(c.shape[0] / r)))))
     # scale from the master: its bbox height -> displayH * TEXK texture px
     y0, y1, x0, x1 = bbox(master[..., 3])
     tex_h_char = spec['h'] * TEXK
@@ -159,6 +227,33 @@ def build(key_name, spec):
     return {'texture': [tw, th], 'anchor': [float(v) for v in anchor], 'poses': out}
 
 
+def make_states(k, spec, d, poses):
+    """per-action clips (Agent Sprite Forge manifest): `frames` are keys of `poses` (same canvas, same anchor), fps = presentation rate,
+    loop = cycle | pingpong | oneshot | hold, `ticks` = duration at 60 Hz. `eventsAt` = telegraph points in ticks from the state start:
+    tell = the first tick the player may read it, hit = when the sim resolves the attack (the sim owns the real timing; this documents it)."""
+    has = lambda n: n in poses
+    fl = spec.get('float')
+    idle = ['idle'] + (['idle2'] if has('idle2') else [])
+    st = {
+        'idle': {'frames': idle, 'fps': 2.2, 'loop': 'cycle', 'layerMotion': 'float' if fl else 'breathe', 'ticks': 96},
+        'move': {'frames': (['move1', 'idle', 'move2', 'idle2' if has('idle2') else 'idle'] if has('move1') and has('move2') else idle),
+                 'fps': 9 if not fl else 6, 'loop': 'cycle', 'layerMotion': 'float' if fl else 'waddle', 'ticks': 24},
+    }
+    wu = d.get('windupMs') or d.get('fuseMs')
+    wt = round(wu * 0.06) if wu else None
+    win = [n for n in ('windup', 'windup2') if has(n)]
+    st['windup'] = {'frames': win, 'fps': 8, 'loop': 'cycle' if len(win) > 1 else 'hold', 'layerMotion': 'crouch+shake',
+                    'pose': 'windup' if has('windup') else None, 'events': ['tell'], 'ticks': wt,
+                    'eventsAt': {'tell': 0, 'hit': wt} if wt else None}
+    act = 'attack' if has('attack') else ('windup' if has('windup') and spec.get('poses') else None)
+    st['act'] = {'frames': [act] if act else [], 'loop': 'oneshot', 'layerMotion': 'stretch+lunge', 'pose': act, 'events': ['hit'],
+                 'holdMs': 160 if has('attack') else None}
+    st['recover'] = {'frames': ['idle'], 'loop': 'hold', 'layerMotion': 'sag'}
+    st['hurt'] = {'frames': ['hurt'] if has('hurt') else [], 'loop': 'oneshot', 'layerMotion': 'flash+recoil', 'ticks': 9, 'holdMs': 140}
+    st['dead'] = {'frames': [], 'loop': 'oneshot', 'layerMotion': 'squash-out', 'ticks': 14}
+    return st
+
+
 def preview(results):
     """ASF review step: every sprite over a dark floor, a light floor and a mid tone, at 1x display size and 3x."""
     bgs = [(0x1b, 0x12, 0x2b), (0x3a, 0x2c, 0x50), (0xd8, 0xc8, 0xa0)]
@@ -198,15 +293,7 @@ if __name__ == '__main__':
             'shadow': {'w': round(max(hit * 1.15, spec['h'] * 0.55)), 'h': round(max(6, hit * 0.32)), 'alpha': 0.4},
             # per-action states (60 Hz ticks). layerMotion = code rig on the shared anchor; pose = swap to an authored pose.
             # tell -> hit gap comes from the sim's telegraph timers (>= 28 ticks; bosses >= 36 = 600 ms)
-            'states': {
-                'idle':    {'layerMotion': 'float' if spec.get('float') else 'breathe', 'loop': 'cycle', 'ticks': 96},
-                'move':    {'layerMotion': 'float' if spec.get('float') else 'waddle', 'loop': 'cycle', 'ticks': 24},
-                'windup':  {'layerMotion': 'crouch+shake', 'pose': 'windup' if 'windup' in r['poses'] else None, 'loop': 'hold', 'events': ['tell']},
-                'act':     {'layerMotion': 'stretch+lunge', 'pose': 'windup' if 'windup' in r['poses'] else None, 'loop': 'oneshot', 'events': ['hit']},
-                'recover': {'layerMotion': 'sag', 'loop': 'hold'},
-                'hurt':    {'layerMotion': 'flash+recoil', 'loop': 'oneshot', 'ticks': 8},
-                'dead':    {'layerMotion': 'squash-out', 'loop': 'oneshot', 'ticks': 14},
-            },
+            'states': make_states(k, spec, d, r['poses']),
             'billboard': {'file': r['poses']['idle']['file'], 'pivot': r['anchor'], 'worldH': spec['h']},
             'model3d': None,
             'src': f'art/enemies/raw/{k}.jpg (GenerateImage, style ref art/hero v3)',

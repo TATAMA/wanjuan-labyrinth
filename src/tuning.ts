@@ -55,6 +55,12 @@ export interface SecondaryDef {
 }
 
 /** Ink puddle left by the scroll staff: ticks damage and re-applies a status to enemies standing in it. */
+/** M2.9 hero sprite (art only; the hitbox is tuning.player.size either way). sprite=false falls back to the M0 cream square. */
+export interface HeroTuning {
+  sprite: boolean; displayH: number; feetDropPx: number; bobPx: number; walkHz: number; walkSwingDeg: number;
+  swingBackDeg: number; swingFwdDeg: number; showHitboxInDebug: boolean;
+}
+
 /** M2.8 game feel: enemy intent tags, damage numbers, squash & stretch, boss bar / telegraph rules. Visual only except boss.phasePauseMs / minTelegraphMs. */
 export interface FeelTuning {
   intents: { enabled: boolean; showContact: boolean };
@@ -138,6 +144,7 @@ export interface Tuning {
     types: Record<string, { amount: number; weight: number; minFloor: number; cleanse?: 'dot' | 'all' }>;
   };
   feel: FeelTuning;
+  hero: HeroTuning;
   status: {
     player: PlayerStatusTuning;
     enemy: { poison: { dps: number; maxStacks: number; tickMs: number; durationMs: number }; slow: { power: number }; bleed: { dmgPerPx: number } };

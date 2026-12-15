@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { EXTRA_WEAPONS, loadTuning, WEAPON_IDS, type EnemyType, type SecondaryDef, type PuddleDef, type StatusId, type SwingStats, type TrapKind, type Tuning, type WeaponId } from '../tuning';
 import { STATUS_DEFS, StatusSet, statusDef } from '../status';
 import { DrainBar, Squash, fmtDamage } from '../feel';
+import { HeroSprite, type HeroMeta } from '../hero';
 import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/traps';
 import weaponDoc from '../data/weapons.json';
 import {
@@ -100,6 +101,11 @@ const CORE_PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
 ];
 const EXTRA_PEDESTAL_COLS = [12, 10];
 
+const lerpColor = (a: number, b: number, t: number): number => {
+  const r = ((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t, g = ((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t, bl = (a & 255) * (1 - t) + (b & 255) * t;
+  return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(bl);
+};
+
 export interface GameState {
   ready: boolean;
   mode: Mode;
@@ -118,6 +124,11 @@ export interface GameState {
   /** First enemy in the room (M0 compatibility). x/y = -1 when the room has none. */
   enemy: { x: number; y: number; chase: boolean; backoffLeftMs: number };
   enemies: Array<{ id: number; type: string; behavior: string; x: number; y: number; hp: number; maxHp: number; active: boolean; state: string; tele: { kind: string; k: number; total: number; flash: boolean } | null; phase2: boolean; intent: Intent | null; sy: number; spring: number }>;
+  hero: {
+    loaded: boolean; active: boolean; configured: boolean; override: boolean | null; flip: number; size: { w: number; h: number } | null;
+    pose: { flip: number; weaponDeg: number; headDeg: number; headDy: number; bodyDy: number; rootAngle: number; fill: boolean; tint: number; alpha: number } | null;
+    hitbox: { w: number; h: number }; hitboxMarkerVisible: boolean; textures: Array<{ k: string; w: number; h: number }>;
+  };
   feel: {
     pops: Array<{ eid: number; style: string; text: string; val: number; color: string }>; popsCreated: number; popsMerged: number; playerSy: number; playerSpring: number;
     boss: { visible: boolean; type: string; name: string; label: string; hp: number; maxHp: number; loss: number; notches: number[]; phase: number };
@@ -369,6 +380,11 @@ export class GameScene extends Phaser.Scene {
   private sec = { state: 'none' as 'none' | 'charge' | 'thrust', t: 0, dx: 1, dy: 0, sx: 0, sy: 0, power: 1, hit: new Set<number>() };
   private rings: Ring[] = [];
   private quiet = false;
+  private hero: HeroSprite | null = null;
+  private heroLoadFailed = false;
+  private heroActive = false;
+  private heroFlip: 1 | -1 = 1;
+  private heroOverride: boolean | null = null;   // ?hero=off / ?hero=on (tests, comparison shots)
   // M2.8 feel: damage numbers, player squash, boss bar
   private pops: Pop[] = [];
   private popPool: Phaser.GameObjects.Text[] = [];
@@ -444,6 +460,11 @@ export class GameScene extends Phaser.Scene {
 
   preload(): void {
     this.load.font('Wanjuan UI', `${import.meta.env.BASE_URL}fonts/wanjuan-ui.ttf`, 'truetype');
+    // M2.9 hero cutout layers (if anything fails to load the game keeps the M0 square)
+    const art = `${import.meta.env.BASE_URL}art/hero/`;
+    this.load.json('hero-meta', `${art}hero.json`);
+    for (const k of ['body', 'head', 'weapon']) this.load.image(`hero-${k}`, `${art}${k}.png`);
+    this.load.on('loaderror', (f: { key: string }) => { if (f.key.startsWith('hero-')) this.heroLoadFailed = true; });
   }
 
   create(): void {
@@ -470,6 +491,11 @@ export class GameScene extends Phaser.Scene {
     this.pickupGfx = this.add.graphics().setDepth(3);
     this.fxGfx = this.add.graphics().setDepth(4);
     this.playerRect = this.add.rectangle(0, 0, this.tuning.player.size, this.tuning.player.size, 0xe8d9a8).setStrokeStyle(2, 0x3a2a14).setDepth(6);
+    const hp = qs.get('hero');
+    this.heroOverride = hp === 'off' ? false : hp === 'on' ? true : null;
+    if (!this.heroLoadFailed && this.cache.json.has('hero-meta') && ['body', 'head', 'weapon'].every((k) => this.textures.exists(`hero-${k}`))) {
+      this.hero = new HeroSprite(this, this.tuning.hero, this.cache.json.get('hero-meta') as HeroMeta);
+    }
     this.aimGfx = this.add.graphics().setDepth(7);
     this.slashGfx = this.add.graphics().setDepth(8);
     this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7);
@@ -3208,7 +3234,7 @@ export class GameScene extends Phaser.Scene {
     const sg = this.slashGfx.clear();
     if (this.dead || this.won) return;
     const a = Math.atan2(this.aim.y, this.aim.x);
-    const r = this.tuning.player.size / 2 + 12;
+    const r = this.tuning.player.size / 2 + 12 + (this.heroActive ? 8 : 0);   // art only: keep the aim arrow clear of the hero's quill
     const ready = this.attackCd <= 0;
     const wcol = this.weaponColor();
     const col = ready ? wcol : 0x5a7a72;
@@ -3705,6 +3731,7 @@ export class GameScene extends Phaser.Scene {
     this.drawDoors();
     this.hintBox.setVisible(this.startHintVisible());
     this.playerRect.setPosition(this.px, this.py);
+    const heroOn = !!this.hero && (this.heroOverride ?? this.tuning.hero.sprite);
     const flicker = this.hitInvulnLeft > 0 && Math.floor(this.hitInvulnLeft / 70) % 2 === 0;
     this.playerRect.setAlpha(this.dead ? 0.8 : this.inIFrameWindow() ? 0.45 : flicker ? 0.3 : 1);
     this.playerRect.setFillStyle(this.dead ? 0x1a1224 : this.state === 'dodge' ? 0x6ec1e4 : this.state === 'hurt' ? 0xff8a7a : this.exhausted ? 0xb5a58a : 0xe8d9a8);
@@ -3720,6 +3747,7 @@ export class GameScene extends Phaser.Scene {
     this.playerRect.setScale(1 / psy, psy).setPosition(this.px, this.py + half * (1 - psy));
     const lean = q.enabled && !this.dead ? Phaser.Math.Clamp(this.vx / this.tuning.player.maxSpeed, -1, 1) * q.leanDeg : 0;
     this.playerRect.setAngle(this.dead ? 45 : lean);
+    this.renderHero(heroOn, psy, lean);
     this.deathOverlay.setVisible(this.dead);
     this.victoryUi.setVisible(this.won);
     this.debugText.setVisible(this.debugOn && !this.dead);
@@ -3813,6 +3841,48 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Status visuals on the player and every enemy (body effects + chips with a timer bar). The HUD row repeats the player's with numbers. */
+  // ------------------------------------------------------------------ M2.9 hero sprite (art only)
+
+  /** Draw the hero puppet over the (unchanged) hitbox. The cream square stays as the hitbox marker: hidden when the sprite is on, shown in F3 debug. */
+  private renderHero(on: boolean, psy: number, lean: number): void {
+    const H = this.tuning.hero;
+    this.heroActive = !!this.hero && on;
+    if (!this.hero || !on) {
+      this.hero?.setVisible(false);
+      this.playerRect.setVisible(true);
+      return;
+    }
+    // facing: the aim side (mouse or last move); while rolling, the roll direction
+    const fx = this.state === 'dodge' ? this.dodgeDir.x : this.aim.x;
+    if (Math.abs(fx) > 0.2) this.heroFlip = fx < 0 ? -1 : 1;
+    // tint: same cues as the old square, but as sprite tints
+    let tint: { color: number; mode: 'mul' | 'add' | 'fill' } | null = null;
+    const pulse = Math.floor(this.time.now / 90) % 2 === 0;
+    if (this.dead) tint = { color: 0x383048, mode: 'mul' };
+    else if (this.hitInvulnLeft > this.tuning.hit.invulnMs - 160) tint = { color: 0xb04838, mode: 'add' };   // first 160 ms of a hit: the hero lights up red (details stay visible)
+    else if (this.pst.has('stun')) tint = pulse ? { color: 0x9a9020, mode: 'add' } : { color: 0xffe9a0, mode: 'mul' };
+    else if (this.dotFlash > 0) tint = { color: this.pst.has('burn') ? 0x9a4a10 : this.pst.has('poison') ? 0x3a7a20 : 0x902030, mode: 'add' };
+    else if (this.state === 'dodge') tint = { color: 0x8fd4ff, mode: 'mul' };
+    else if (this.exhausted) tint = { color: 0xb5a58a, mode: 'mul' };
+    else {
+      const sid = (['burn', 'poison', 'bleed', 'slow', 'weaken', 'fatigue'] as StatusId[]).find((id) => this.pst.has(id));
+      if (sid) { const c = statusDef(sid).color; tint = { color: lerpColor(0xffffff, c, 0.4), mode: 'mul' }; }
+    }
+    const flicker = this.hitInvulnLeft > 0 && Math.floor(this.hitInvulnLeft / 70) % 2 === 0;
+    const swing = this.attackSwing > 0 ? 1 - this.attackSwing / this.attackSwingTotal : -1;
+    this.hero.setVisible(true);
+    this.hero.update({
+      x: this.px, y: this.py, half: this.tuning.player.size / 2, flip: this.heroFlip, nowMs: this.time.now,
+      moving: (this.state === 'move' || this.state === 'dodge') && Math.hypot(this.vx, this.vy) > 8,
+      speedFrac: Math.hypot(this.vx, this.vy) / this.tuning.player.maxSpeed, sy: psy, leanDeg: lean,
+      dodging: this.state === 'dodge', dodgeDirX: this.dodgeDir.x, swing, aimY: this.aim.y, dead: this.dead,
+      alpha: this.dead ? 0.85 : this.inIFrameWindow() ? 0.5 : flicker ? 0.3 : 1, tint,
+      hurt: this.hitInvulnLeft > 0 ? Math.min(1, this.hitInvulnLeft / this.tuning.hit.invulnMs) : 0,
+    });
+    // the hitbox marker: invisible in play, a thin outline in F3 debug so you can see the real (unchanged) collision box
+    this.playerRect.setVisible(this.debugOn && H.showHitboxInDebug).setFillStyle(0xe8d9a8, 0.18);
+  }
+
   // ------------------------------------------------------------------ M2.8 game feel
   // Concepts adapted from Game DNA (MIT, github.com/lucemia/game-dna): card-battle intents (made real-time), boss telegraphs +
   // phase bar, bouncing damage numbers, squash & stretch. Our own implementation; see CREDITS.md.
@@ -4115,6 +4185,12 @@ export class GameScene extends Phaser.Scene {
         state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k, total: e.tele.total, flash: this.teleFlash(e.tele) } : null, phase2: e.phase2,
         intent: this.intentOf(e), sy: e.sq.sy(this.tuning.feel.squash, this.time.now, e.id * 1.7, e.st === 'act'), spring: e.sq.s,
       })),
+      hero: {
+        loaded: !!this.hero, active: this.heroActive, configured: this.tuning.hero.sprite, override: this.heroOverride, flip: this.heroFlip,
+        size: this.hero ? { w: this.hero.info.w, h: this.hero.info.h } : null, pose: this.hero ? { ...this.hero.info } : null,
+        hitbox: { w: this.tuning.player.size, h: this.tuning.player.size }, hitboxMarkerVisible: this.playerRect.visible,
+        textures: ['body', 'head', 'weapon'].map((k) => { const t = this.textures.exists(`hero-${k}`) ? this.textures.get(`hero-${k}`).getSourceImage() : null; return t ? { k, w: t.width, h: t.height } : { k, w: 0, h: 0 }; }),
+      },
       feel: {
         pops: this.pops.map((p) => ({ eid: p.eid, style: p.style, text: p.t.text, val: p.val, color: p.color })), popsCreated: this.popsCreated, popsMerged: this.popsMerged,
         playerSy: this.psq.sy(this.tuning.feel.squash, this.time.now, 0, this.state === 'move' || this.state === 'dodge'), playerSpring: this.psq.s,

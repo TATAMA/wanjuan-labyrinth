@@ -40,6 +40,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Art (M2.9)
+
+The hero sprite (`public/art/hero/*`, sources in `art/hero/`) was generated with an image-generation tool from our own text prompts
+(see `art/hero/README.md`), then keyed, cut into layers and outlined by our own scripts. No third-party artwork is included.
+
 ## Libraries
 
 [Phaser](https://phaser.io/) (MIT), [Vite](https://vite.dev/) (MIT), [TypeScript](https://www.typescriptlang.org/) (Apache-2.0),

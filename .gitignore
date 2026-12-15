@@ -3,3 +3,5 @@ dist
 playtest-output
 *.log
 .DS_Store
+art/hero/*-keyed.png
+art/hero/preview-composite.png

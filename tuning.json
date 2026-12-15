@@ -891,5 +891,16 @@
       "minTelegraphMs": 600,
       "impactFlashMs": 130
     }
+  },
+  "hero": {
+    "sprite": true,
+    "displayH": 42,
+    "feetDropPx": 2,
+    "bobPx": 1.3,
+    "walkHz": 2.6,
+    "walkSwingDeg": 4,
+    "swingBackDeg": 35,
+    "swingFwdDeg": 70,
+    "showHitboxInDebug": true
   }
 }

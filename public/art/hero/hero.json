@@ -1,23 +1,23 @@
 {
  "texture": [
-  110,
+  109,
   120
  ],
  "feet": [
-  39.75,
-  112.48
+  39.12,
+  114.09
  ],
  "weaponPivot": [
-  71.59,
-  69.81
+  71.95,
+  70.11
  ],
  "headPivot": [
-  39.75,
-  53.25
+  39.12,
+  53.04
  ],
  "bodyPivot": [
-  39.75,
-  112.48
+  39.12,
+  114.09
  ],
  "src": "hero-v3-raw.jpg (GenerateImage), chroma-keyed, cut into layers by art/hero/build_hero.py"
 }

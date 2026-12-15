@@ -5,11 +5,13 @@ Usage: python3 art/hero/chroma_key.py art/hero/hero-v2-raw.jpg art/hero/hero-v2-
 import json, os, sys
 import numpy as np
 from PIL import Image
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
+from inkcut import defringe, edge_stats
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get('OUT') or os.path.join(HERE, '..', '..', 'public', 'art', 'hero')
-RIM = float(os.environ.get('RIM', 1.2))          # optional parchment-cream halo outside the ink outline (final-texture px)
-RIMC = (236, 222, 178)
+# M2.10: the M2.9 parchment-cream halo (RIM) is gone for good - user rule: no white / light fringe on any cut-out. Contrast on dark
+# floors now comes from a soft dark drop shadow drawn by the game under the feet (PlayerView2D), never from a light outline.
 os.makedirs(OUT, exist_ok=True)
 TEX_H = int(os.environ.get('TEX_H', 120))     # final texture height (px); the game draws it ~2.5x smaller
 SS = 2                                         # supersample for the ring so edges antialias
@@ -61,7 +63,7 @@ L = {'body': layer(body_only), 'head': layer(head_ext), 'weapon': layer(weapon_e
 # ---- common crop (character bbox + margin for the ring)
 bb = np.argwhere(solid)
 y0, x0 = bb.min(0); y1, x1 = bb.max(0) + 1
-pad = 44 + int(RIM * 12)
+pad = 44
 y0 -= pad; x0 -= pad; y1 += pad; x1 += pad
 scale = (TEX_H * SS) / (y1 - y0)
 w_ss = int(round((x1 - x0) * scale)); h_ss = TEX_H * SS
@@ -95,6 +97,7 @@ def ring_for(layer_a):
     return ring
 
 out_info = {}
+FIN = {}
 for k, img in S.items():
     ring = ring_for(img[..., 3])
     rgb = img[..., :3].copy(); al = img[..., 3].copy()
@@ -102,15 +105,18 @@ for k, img in S.items():
     free = ring & (al < 255)
     for i in range(3): rgb[..., i] = np.where(free, INK[i] * 1.0, rgb[..., i])
     al = np.where(free, 255.0, al)
-    if RIM > 0:   # halo only outside the full silhouette + ink ring (so cutout seams stay clean)
-        full_ring = shift_dilate(full_bin, ring_r)
-        halo = shift_dilate(img[..., 3] > 0.5, ring_r + RIM * SS) & ~full_ring & ~(al > 128)
-        for i in range(3): rgb[..., i] = np.where(halo, RIMC[i], rgb[..., i])
-        al = np.where(halo, 255.0, al)
     # soften: 2x supersampled -> premultiplied downscale
     big = np.dstack([rgb, al])
-    fin = resize_premul(big.astype(np.float32), (tw, th))
-    Image.fromarray(fin.astype('uint8'), 'RGBA').save(os.path.join(OUT, f'{k}.png'), optimize=True)
+    FIN[k] = resize_premul(big.astype(np.float32), (tw, th))
+
+# defringe the OUTER silhouette only (where the composite is not fully opaque); seams between layers stay untouched
+comp_a = np.maximum.reduce([FIN[k][..., 3] for k in FIN]) / 255.0
+outer = comp_a < 0.999
+for k, fin in FIN.items():
+    fin = defringe(fin, INK, outer=outer)
+    u8 = np.clip(fin, 0, 255).round().astype('uint8')
+    Image.fromarray(u8, 'RGBA').save(os.path.join(OUT, f'{k}.png'), optimize=True)
+    print(k, edge_stats(u8))
     out_info[k] = True
 
 def to_tex(px, py): return [round((px - x0) * scale / SS, 2), round((py - y0) * scale / SS, 2)]

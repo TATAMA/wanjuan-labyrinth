@@ -145,6 +145,8 @@ export interface Tuning {
   };
   feel: FeelTuning;
   hero: HeroTuning;
+  /** M2.10 presentation layer: '2d' = Phaser sprites, 'null' = draw nothing (tests). ?render=2d|null overrides. */
+  render?: { mode: '2d' | 'null' | 'billboard' | '3d'; simRng?: 'seeded' | 'legacy' };
   status: {
     player: PlayerStatusTuning;
     enemy: { poison: { dps: number; maxStacks: number; tickMs: number; durationMs: number }; slow: { power: number }; bleed: { dmgPerPx: number } };

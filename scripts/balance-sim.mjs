@@ -10,17 +10,30 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 const arg = (k, d) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? Number(a.split('=')[1]) : d; };
 const SEEDS = arg('seeds', 6), CPF = arg('cards', 2), BLIND = arg('blind', 0) === 1;   // blind=1: the bot ignores traps (an upper bound for careless play)
 const WSEL = process.argv.find((x) => x.startsWith('--weapons='))?.split('=')[1].split(',');
-const server = await preview({ preview: { port: 4197, open: false } });
+// M2.10: --det=1 freezes the real-time loop and seeds Math.random, so the table is reproducible (used to prove the render refactor changed
+// nothing); --dist=<dir> serves another build; --out=<prefix> writes <prefix>.md/.json instead of playtest-output/balance-sim*.
+const SIMRNG = process.argv.find((x) => x.startsWith('--simrng='))?.slice(9);   // legacy = pre-M2.10 Math.random crit rolls
+const DET = arg('det', 0) === 1, DIST = process.argv.find((x) => x.startsWith('--dist='))?.slice(7), OUTP = process.argv.find((x) => x.startsWith('--out='))?.slice(6);
+const server = await preview({ ...(DIST ? { build: { outDir: DIST } } : {}), preview: { port: 4197, open: false } });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'] });
 const page = await (await browser.newContext({ viewport: { width: 1000, height: 600 } })).newPage();
+if (DET) {
+  await page.addInitScript(() => {
+    let a = 99;
+    Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => (window.__FREEZE__ ? 0 : raf(cb));
+  });
+}
 const base = server.resolvedUrls.local[0];
 const POOL = ['sharp_edge', 'speed_read', 'hard_spine', 'light_paper', 'ink_soak', 'paper_cut', 'thorn_bookmark', 'ember_footnote', 'double_binding', 'dust_jacket', 'piercing_mark', 'pressed_flower', 'chain_cite'];
 const rows = [];
 const WEAPONS = WSEL ?? ['quill', 'tome', 'pen', 'whip', 'scissors', 'staff', 'boomerang'];
 for (const weapon of WEAPONS) {
   for (let seed = 1; seed <= SEEDS; seed++) {
-    await page.goto(`${base}?seed=${seed}&weapon=${weapon}`);
+    await page.goto(`${base}?seed=${seed}&weapon=${weapon}${SIMRNG ? `&simrng=${SIMRNG}` : ''}`);
     await page.waitForFunction(() => window.__GAME_STATE__?.ready === true);
+    if (DET) { await page.evaluate(() => { window.__FREEZE__ = true; }); await new Promise((r) => setTimeout(r, 120)); }
     await page.evaluate(() => { window.__OWN__ = 0; });
     for (let floor = 1; floor <= 5; floor++) {
       const res = await page.evaluate(async ([floor, seed, cpf, pool, blind]) => {
@@ -75,5 +88,5 @@ table('Guardian / 館長 rooms (all weapons)', (x) => x.type === 'exit');
 const md = lines.join('\n');
 console.log(md);
 mkdirSync('playtest-output', { recursive: true });
-writeFileSync(BLIND ? 'playtest-output/balance-sim-blind.md' : 'playtest-output/balance-sim.md', `cards per floor cleared: ${CPF}, seeds: ${SEEDS}${BLIND ? ', bot ignores traps' : ''}\n${md}\n`);
-writeFileSync(BLIND ? 'playtest-output/balance-sim-blind.json' : 'playtest-output/balance-sim.json', JSON.stringify(rows));
+writeFileSync(OUTP ? `${OUTP}.md` : BLIND ? 'playtest-output/balance-sim-blind.md' : 'playtest-output/balance-sim.md', `cards per floor cleared: ${CPF}, seeds: ${SEEDS}${BLIND ? ', bot ignores traps' : ''}\n${md}\n`);
+writeFileSync(OUTP ? `${OUTP}.json` : BLIND ? 'playtest-output/balance-sim-blind.json' : 'playtest-output/balance-sim.json', JSON.stringify(rows));

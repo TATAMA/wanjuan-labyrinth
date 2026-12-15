@@ -5,6 +5,7 @@
  */
 import Phaser from 'phaser';
 import type { HeroTuning } from './tuning';
+import { heroRigPose } from './view/rig';
 
 export interface HeroMeta { texture: [number, number]; feet: [number, number]; weaponPivot: [number, number]; headPivot: [number, number] }
 
@@ -53,29 +54,12 @@ export class HeroSprite {
   setVisible(v: boolean): void { this.root.setVisible(v); }
 
   update(p: HeroPose): void {
-    const c = this.cfg, t = p.nowMs / 1000;
-    const walk = p.moving && !p.dead ? Math.max(0.35, p.speedFrac) : 0;
-    const ph = t * c.walkHz * Math.PI * 2;
-    // body: hop with each step (feet stay planted on the idle pose), tiny sway
-    const bodyDy = -Math.abs(Math.sin(ph)) * c.bobPx * walk - p.hurt * 1.2;
-    // head: follows with a lag (opposite phase) and a little lean delay -> reads as a separate piece
-    const headDy = -Math.sin(ph - 0.9) * c.bobPx * 0.6 * walk + p.hurt * 1.6;
-    const headDeg = -p.leanDeg * 0.6 + Math.sin(ph - 0.9) * 1.5 * walk - p.hurt * 6 * p.flip;
-    // weapon arm: idle sway, walk swing, tilt toward the aim, and the attack swing (wind back -> sweep -> settle)
-    let weaponDeg = Math.sin(t * 1.9) * 1.5 + Math.sin(ph) * c.walkSwingDeg * walk + p.aimY * 12;
-    if (p.swing >= 0 && !p.dead) {
-      const s = p.swing;
-      const back = s < 0.22 ? -c.swingBackDeg * easeOut(s / 0.22) : 0;
-      const fwd = s < 0.22 ? 0 : (s < 0.7 ? (c.swingFwdDeg + c.swingBackDeg) * easeOut((s - 0.22) / 0.48) - c.swingBackDeg : c.swingFwdDeg * (1 - easeOut((s - 0.7) / 0.3)));
-      weaponDeg += back + fwd;
-    }
-    if (p.dodging) weaponDeg = -25;
+    const c = this.cfg;
+    const { bodyDy, headDy, headDeg, weaponDeg, rootAngle } = heroRigPose(c, p);
     this.body.setY(this.yOf(this.meta.feet) + bodyDy);
     this.head.setPosition(this.xOf(this.meta.headPivot), this.yOf(this.meta.headPivot) + bodyDy + headDy).setAngle(headDeg);
     this.weapon.setPosition(this.xOf(this.meta.weaponPivot), this.yOf(this.meta.weaponPivot) + bodyDy).setAngle(weaponDeg);
     // root: stands on the hitbox's feet line; squash/stretch about the feet (hitbox untouched)
-    const dodgeTilt = p.dodging ? 16 * p.dodgeDirX : 0;
-    const rootAngle = p.dead ? 82 * p.flip : p.leanDeg + dodgeTilt;
     this.root.setPosition(p.x, p.y + p.half + c.feetDropPx).setScale(p.flip / p.sy, p.sy).setAngle(rootAngle).setAlpha(p.alpha);
     for (const im of [this.body, this.head, this.weapon]) {
       if (p.tint) im.setTint(p.tint.color).setTintMode(p.tint.mode === 'fill' ? Phaser.TintModes.FILL : p.tint.mode === 'add' ? Phaser.TintModes.ADD : Phaser.TintModes.MULTIPLY);
@@ -89,5 +73,3 @@ export class HeroSprite {
 
   destroy(): void { this.root.destroy(); }
 }
-
-function easeOut(x: number): number { const c = Math.max(0, Math.min(1, x)); return 1 - (1 - c) * (1 - c); }

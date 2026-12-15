@@ -1,0 +1,143 @@
+# 萬卷迷城 architecture (M2.10): simulation / presentation split
+
+Goal: the game rules know nothing about how they are drawn, so the 2D Phaser look of today can later be replaced by a
+2.5D (billboard sprites in a 3D scene) or full 3D renderer **without touching gameplay**, and tests / bots / balance sims can
+run the rules with no renderer at all.
+
+```
+                 input (keys / mouse / bot)                     public/art/manifest.json
+                           |                                              |
+                           v                                              v
+  +--------------------- src/sim (no Phaser) -------------------+   +----------- src/view ------------+
+  | GameSim       all rules, world units, fixed 60 Hz step()    |   | types.ts      EntityView /      |
+  | defs.ts       records: Enemy, Bolt, FloorTrap, Puddle ...   |   |               Renderer contract |
+  | snapshot.ts   EntityState[] for views (x,y,z,facing,hitbox, |-->| EntityViews   one view per id,  |
+  |               hp, state, statuses, flags)                   |   |               reconciled/frame  |
+  | events.ts     EventBus: hit/attack/dodge/death/status...,   |-->| manifest.ts   art / layers /    |
+  |               fx (spark, ring, shake, sound), ui (banner,   |   |               pivots / palette  |
+  |               roomChanged, choiceOpened ...)                |   | NullRenderer  draws nothing     |
+  | scenario.ts   deterministic test route + fingerprint        |   | phaser2d/     Renderer2D,       |
+  | headless.ts   Node entry (no DOM)                           |   |               PlayerView2D (hero|
+  +-------------------------------------------------------------+   |               puppet), Enemy-   |
+                           ^                                         |               View2D, bolts     |
+                           |  sim.step(dt) / sim.simulate()          +---------------------------------+
+  +-- src/scenes/GameScene.ts (Phaser host) ------------------------------------------------+
+  | reads keys -> sim.keyDir, calls sim.step(), then presents: entity views (via a Renderer   |
+  | picked by tuning.render.mode / ?render=), room backdrop, traps, pickups, weapon FX,       |
+  | damage numbers, HUD, panels; turns bus events into pixels/sound; publishes the test state |
+  +-------------------------------------------------------------------------------------------+
+```
+
+## The layers
+
+| Layer | Files | Allowed to | Never |
+|---|---|---|---|
+| **Simulation** | `src/sim/*`, plus the pure helpers it uses (`tuning.ts`, `status.ts`, `cards.ts`, `items.ts`, `feel.ts` types, `dungeon/*`) | change game state; emit events | import Phaser, draw, read the clock, read presentation state |
+| **Snapshot** | `src/sim/snapshot.ts` | build a read-only `EntityState` per actor every frame | mutate the sim |
+| **Events** | `src/sim/events.ts` | carry one-off moments from the sim to listeners, synchronously, in order | be required for correctness (the sim works with no listener) |
+| **View** | `src/view/*` | create / update / destroy visuals per entity from `EntityState` + manifest; react to events | write into the sim |
+| **Host** | `src/scenes/GameScene.ts` | own the Phaser game, input, HUD/panels and the 2D world backdrop; drive the sim | contain game rules |
+
+Rules that keep it honest (enforced by `scripts/playtest-m210.mjs`):
+
+* `src/sim/*` has no `phaser` import and no `Phaser.` reference (static scan).
+* The sim is bundled and **run in Node** (no Phaser, no DOM) and in a **bare Chromium page** (no Phaser, no canvas).
+* The same scenario (`src/sim/scenario.ts`) through the real game with the **2D renderer**, with the **null renderer**
+  (`?render=null`) and in the bare page gives **byte-identical** state fingerprints. (Node vs Chromium are compared on
+  rooms played/cleared only: the two V8 builds' `Math.sin/cos/atan2/exp` differ by 1 ulp, which a chaotic 60 Hz sim
+  amplifies - measured, see the test.)
+* Combat randomness (crit / status-proc rolls) uses the sim's own seeded RNG (`GameSim.rand`, reseeded from run seed +
+  floor). Before M2.10 it used `Math.random`, which Phaser also consumes (one UUID per `Text` object), so showing a damage
+  number could change the next crit. `?simrng=legacy` / `tuning.render.simRng: "legacy"` restores the old dice, and with it
+  the refactor is byte-identical to M2.9 (`scripts/sim-equivalence.mjs`, `balance-sim.mjs --det=1 --simrng=legacy`).
+
+## Entity state (what any renderer gets)
+
+`EntityState` (`src/sim/snapshot.ts`), per actor, per frame, world units (32 px = 1 tile, y down on the floor plane):
+
+* `id`, `kind` (player / enemy / boss), `type` (manifest key `player`, `enemy:<type>`)
+* `x, y` hitbox centre on the floor, **`z` height** (0 today; `Enemy.z`, `GameSim.pz`), `vx, vy`
+* **`facing`** radians (0 = +x / east, PI/2 = +y / toward the 2D camera) - aim or roll direction for the player, locked
+  attack direction or toward the player for enemies
+* `size {w,h,d}` the unchanged hitbox (d = height for 3D)
+* `hp, maxHp, state, statuses[]`, `swing` (attack progress 0..1), `aim`
+* flags `f`: dead, dodging, iframe, hurtFlash, hurt (0..1), flicker, exhausted, stunned, dotFlash, spawning, flash,
+  winding, recovering, acting, phase2, crouch (wind-up 0..1); `statusColor`
+
+## Events (what any renderer can react to)
+
+Entity: `hit {id, amount, style, squash}`, `attack {angle, weapon}`, `dodge {dx, dy}`, `death`, `statusChanged`, `squash`,
+`feelTick {dtMs}` (mid-step tick for springs). FX: `floatText`, `spark`, `burst`, `ring`, `slash`, `fan`, `shake`, `sound`.
+UI: `banner`, `roomChanged`, `minimapChanged`, `heartsChanged`, `cardsChanged`, `bagChanged`, `choiceOpened/Closed`,
+`panelsClosed`, `runReset`, `entitiesCleared`, `victory`.
+
+## Asset manifest
+
+`public/art/manifest.json` (generated by `art/tools/build_manifest.py`; type in `src/view/manifest.ts`). One entry per entity
+type: `art` key, `render` (`puppet` cutout layers / `sprite` / `placeholder`), `texture`, `anchor` (feet / ground contact,
+the shared baseline, texture px), `displayH` (world px), `layers[] {name, file, pivot}`, `shadow`, `placeholder` colours,
+`palette` (state tints), `states` (per action: layer motion today, `frames/fps/loop` reserved for frame clips) and the
+reserved **`billboard {file, pivot, worldH}`** and **`model3d {file, scale, yaw0}`** fields. The 2D view reads art data only
+from here (enemy placeholder colours included).
+
+## Render modes
+
+`tuning.render.mode` (`"2d"` default) or `?render=2d|null`.
+
+* `2d` - `Renderer2D` (Phaser): `PlayerView2D` (M2.9 cutout hero over the 20x20 hitbox, contact shadow, tints),
+  `EnemyView2D` (placeholder squares with squash & stretch, telegraph colours), `ProjectileLayer2D` (pooled bolts).
+* `null` - `NullRenderer`: views exist (bookkeeping, event counts) but draw nothing; the host skips world drawing.
+* `billboard` / `3d` - reserved names; **not implemented** (no three.js or other 3D dependency was added).
+
+## What a 2.5D (billboard) renderer needs to implement
+
+A 3D scene (e.g. three.js, later) with an orthographic or low-angle perspective camera looking at the floor plane.
+
+1. **Coordinates**: world `(x, y, z)` -> scene `(X = x, Y = z, Z = y)` (floor = XZ plane, up = Y), 1 unit = 1 px or 1/32 tile.
+2. **Renderer** implementing `Renderer.createView(state)` and returning an `EntityView` per actor:
+   * `update(state, dt, ctx)`: place a camera-facing quad at `(x, z, y)`, bottom-centre at the manifest `anchor`, height
+     `displayH` (or `billboard.worldH`); mirror the quad when `cos(facing) < 0`; pick the texture / cutout layers from the
+     manifest (`billboard.file` if present, else the 2D layers); apply the `palette` tint for the flags; draw the contact
+     shadow as a ground decal of `shadow.w x shadow.h`; sort by camera depth instead of Phaser depth.
+   * `tick(state, dt)`: advance squash springs (reuse `src/feel.ts` `Squash`).
+   * `playEvent(e)`: hit flash / squash, attack swing, dodge tilt, death, status VFX.
+   * The cutout pose maths is already renderer-agnostic (`src/view/rig.ts` `heroRigPose`, no Phaser); reuse it to drive
+     quad offsets / rotations around the pivots (each layer = one quad, same pivots).
+3. **World view** (today in GameScene, must be re-implemented): room tiles from `sim.grid` / `sim.template` (walls as
+   boxes or tall billboards), doors (`sim.roomDoors()`, `sim.doorRect()`), floor traps (`sim.floorTraps` phases),
+   pickups (`sim.drops`, `sim.itemDrops`, `sim.groundWeapons`, `sim.pedestalsHere()`), weapon FX data (`sim.puddles`,
+   `sim.lobs`, `sim.booms`, `sim.whirlBooks()`, telegraphs `enemy.tele`), and the FX events (`ring`, `slash`, `fan`,
+   `spark`, `burst`, `shake`).
+4. **Overlay**: damage numbers, intent tags, boss bar, HUD and panels can stay a 2D layer (Phaser or DOM) drawn on top,
+   projecting world points with the 3D camera.
+5. Register the mode in `GameScene.create()` (where `Renderer2D` / `NullRenderer` are chosen) and add `billboard` art
+   paths to the manifest.
+
+Nothing in `src/sim` changes; `playtest-m210` keeps proving outcomes are identical.
+
+## What a full 3D renderer needs on top of that
+
+* `model3d` entries in the manifest (glTF path, scale, `yaw0` model forward offset); rotate models by `facing`, lift by `z`.
+* Map `state` / flags to animation clips (idle, walk by speed, wind-up from `f.crouch` / `f.winding`, act, recover, hurt
+  from `hit`, death) - the manifest `states` table is the place to name them.
+* Hitboxes stay `size {w,h,d}` boxes on the floor plane: art may be bigger (as the hero already is) but collisions don't
+  change unless `GameSim` changes.
+* Telegraph geometry (lines / circles in `enemy.tele`) becomes ground decals; projectiles become meshes / billboards at
+  `z = d/2`.
+
+## Running the sim headless
+
+```js
+import { createSim, simApi } from './src/sim/headless';   // bundle with vite (see scripts/playtest-m210.mjs)
+const sim = createSim(tuningJson, { seed: 7, weapon: 'quill' });
+const api = simApi(sim);
+api.setFloor(1); api.god(true); api.bot(true);
+api.gotoRoom(sim.layout.rooms.find((r) => r.type === 'combat').id);
+api.simulate(60000, 'cleared');
+```
+
+## Known limits
+
+* The room backdrop, traps, pickups, weapon FX, damage numbers, intents and HUD are drawn by `GameScene` directly from sim
+  state (read-only) rather than through `EntityView`s; a 3D renderer re-implements them (list above).
+* Damage-number styling hints (`popNext`, `popColor`, `popTag`) still live on the sim as event metadata.

@@ -1,0 +1,41 @@
+/**
+ * M2.10 asset manifest (public/art/manifest.json): one entry per entity type - art key, cutout layers, anchor / pivots, scale,
+ * palette and placeholder look. The 2D view reads art data ONLY from here; `billboard` and `model3d` are reserved for a 2.5D or
+ * 3D renderer and ignored today. Pivots are texture pixels; displayH is world px (32 px per tile).
+ */
+export interface ManifestLayer { name: string; file: string; pivot: [number, number] }
+export interface ManifestPlaceholder { shape: 'rect' | 'circle'; fill: string; stroke?: string; strokeW?: number; winding?: string; flash?: string; recover?: string }
+/** One animation state for future frame-based art (Agent-Sprite-Forge style): frames share `anchor` (baseline) so they align. */
+export interface ManifestAnimState { frames?: string[]; fps?: number; loop?: boolean; layerMotion?: string }
+export interface ManifestEntity {
+  kind: 'player' | 'enemy' | 'boss' | 'item' | 'trap' | 'card';
+  art: string | null;                 // art key (folder under public/art) or null = placeholder only
+  render: 'puppet' | 'sprite' | 'placeholder';
+  texture?: [number, number];         // texture size of every layer (px)
+  anchor?: [number, number];          // feet / ground-contact point in texture px (the shared baseline)
+  displayH?: number;                  // drawn height in world px
+  feetDropPx?: number;
+  layers?: ManifestLayer[];
+  /** soft dark contact shadow under the feet (world px) - contrast on dark floors without any light outline */
+  shadow?: { w: number; h: number; alpha: number };
+  placeholder: ManifestPlaceholder;
+  palette?: Record<string, string>;
+  states?: Record<string, ManifestAnimState>;
+  billboard?: { file: string; pivot: [number, number]; worldH: number } | null;   // reserved: 2.5D camera-facing quad
+  model3d?: { file: string; scale: number; yaw0: number } | null;                    // reserved: glTF path etc.
+}
+export interface AssetManifest {
+  version: number;
+  doc?: string;
+  entities: Record<string, ManifestEntity>;
+  projectiles?: Record<string, { placeholder: ManifestPlaceholder }>;
+}
+
+export const hex = (s: string | undefined, d = 0): number => (s ? parseInt(s.replace('#', '').slice(0, 6), 16) : d);
+
+export const EMPTY_MANIFEST: AssetManifest = { version: 0, entities: {} };
+
+/** Entry for a type, falling back to a plain placeholder (so a missing manifest never breaks the game). */
+export function entry(m: AssetManifest, type: string, fallbackFill = '#c0c0c0'): ManifestEntity {
+  return m.entities[type] ?? { kind: type === 'player' ? 'player' : 'enemy', art: null, render: 'placeholder', placeholder: { shape: 'rect', fill: fallbackFill, stroke: '#2a0d0a', strokeW: 2 } };
+}

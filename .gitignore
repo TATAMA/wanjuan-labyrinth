@@ -5,3 +5,5 @@ playtest-output
 .DS_Store
 art/hero/*-keyed.png
 art/hero/preview-composite.png
+__pycache__
+art/*/preview

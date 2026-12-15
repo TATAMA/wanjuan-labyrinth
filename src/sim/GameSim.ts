@@ -1,0 +1,2492 @@
+/**
+ * M2.10 simulation layer: ALL game rules (movement, collision, AI, combat, statuses, items, cards, dungeon flow) in world units.
+ * No Phaser import and no display calls: anything the player should see or hear is emitted on `bus` (see events.ts) and drawn by
+ * whatever renderer is listening (2D Phaser today, null in tests, billboard / 3D later). See docs/ARCHITECTURE.md.
+ */
+import { EXTRA_WEAPONS, loadTuning, WEAPON_IDS, type EnemyType, type SecondaryDef, type PuddleDef, type StatusId, type SwingStats, type TrapKind, type Tuning, type WeaponId } from '../tuning';
+import { STATUS_DEFS, StatusSet, statusDef } from '../status';
+import { DrainBar, Squash, fmtDamage } from '../feel';
+import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/traps';
+import weaponDoc from '../data/weapons.json';
+import {
+  CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
+  type CardStats,
+} from '../cards';
+import { parseSeed } from '../dungeon/rng';
+import { checkLayout, generateFloor, type FloorLayout, type RoomNode } from '../dungeon/generate';
+import {
+  COLS, DIRS, DIR_VEC, OPPOSITE, ROWS, TEMPLATES, TILE, doorCells, entryTile, markers, templateById, validateTemplate,
+  type Dir, type RoomType, type Template,
+} from '../dungeon/templates';
+import { FlowField, UNREACHABLE } from '../dungeon/pathfind';
+import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
+
+import {
+  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, CORE_PEDESTALS, EXTRA_PEDESTAL_COLS, lerpColor, GameState,
+} from './defs';
+import { EventBus } from './events';
+import { clamp, degToRad, wrapAngle, linear, radToDeg, hexColor } from './math';
+
+export type StepResult = 'won' | 'paused' | 'hitstop' | 'dead' | 'ok';
+
+export class GameSim {
+  readonly bus = new EventBus();
+  /** Host input: normalised key direction (the bot overrides it). */
+  keyDir = { x: 0, y: 0 };
+
+  constructor(tuning: Tuning) { this.tuning = tuning; }
+
+  /**
+   * M2.10 combat RNG (crit + status-proc rolls). Before M2.10 these used Math.random, which Phaser ALSO consumes (a UUID per Text
+   * object), so merely showing a damage number could change the next crit. 'seeded' (default) = mulberry32 reseeded from the run
+   * seed + floor, independent of any renderer. 'legacy' = Math.random, kept only so tests can prove the refactor is otherwise exact.
+   */
+  rngMode: 'seeded' | 'legacy' = 'seeded';
+  rngState = 1;
+  reseedRng(seed: number): void { this.rngState = (Math.imul(seed >>> 0, 2654435761) ^ 0x5bd1e995) >>> 0; }
+  rand(): number {
+    if (this.rngMode === 'legacy') return Math.random();
+    this.rngState = (this.rngState + 0x6d2b79f5) >>> 0;
+    let t = this.rngState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  tuning!: Tuning;
+
+  mode: Mode = 'dungeon';
+
+  feelTemplateId = 'm0_feel';
+
+  urlSeed: number | null = null;
+
+  // player sim state (M0)
+  px = 0; py = 0; vx = 0; vy = 0;
+  /** M2.10: player height above the floor (0; reserved for jumps / a 2.5D-3D view). */
+  pz = 0;
+
+  hp = 0;
+
+  state: PState = 'idle';
+
+  facing = { x: 1, y: 0 };
+
+  dodgeT = -1;
+
+  dodgeDir = { x: 1, y: 0 };
+
+  cooldownLeft = 0;
+
+  hitInvulnLeft = 0;
+
+  stunLeft = 0;
+
+  dodgeBuffer = 0;
+
+  dead = false;
+
+  // attack (M1)
+  attackBuffer = 0;
+
+  attackActive = 0;
+
+  attackCd = 0;
+
+  attackHit = new Set<number>();
+
+  attackDir = { x: 1, y: 0 };
+
+  swings = 0;
+
+  attackHits = 0;
+
+  attackSwing = 0;       // ms left of the visible swing effect
+
+  attackSwingTotal = 1;
+
+  // mouse aiming
+  mouseSeen = false;
+
+  cursorWorld: { x: number; y: number } | null = null;
+
+  mouseDown = false;
+
+  aim = { x: 1, y: 0 };
+
+  hitStopLeft = 0;
+
+  simSteps = 0;
+
+  // weapons (M2)
+  weaponId: WeaponSlot = 'quill';
+
+  urlWeapon: WeaponId | null = null;
+
+  curSwing!: SwingStats;
+
+  comboStep = -1;
+
+  sinceSwing = 1e9;
+
+  swingCrit = false;
+
+  playerBolts: PBolt[] = [];
+
+  // page cards (M2)
+  owned = new Map<string, number>();
+
+  stats: CardStats = computeStats(new Map());
+
+  choice: { open: boolean; source: ChoiceSource | null; offers: string[]; roomId: number } = { open: false, source: null, offers: [], roomId: -1 };
+
+  choiceHistory: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> = [];
+
+  tabOpen = false;
+
+  codexOpen = false;
+
+  codex = new Set<string>();
+
+  gold = 0;
+
+  kills = 0;
+
+  killsTowardHeal = 0;
+
+  shield = 0;
+
+  dodgeCharges = 1;
+
+  critReady = false;
+
+  lastHitBlocked = false;
+
+  traps: Trap[] = [];
+
+  drops: CardDrop[] = [];
+
+  groundWeapons: GroundWeapon[] = [];
+
+  lastKill = { x: 400, y: 240 };
+
+  // run structure (M2.5)
+  runFloors = 5;
+
+  won = false;
+
+  runMs = 0;
+
+  damageTaken = 0;
+
+  hitsTaken = 0;
+
+  godMode = false;
+
+  botOn = false;
+
+  botDir = { x: 0, y: 0 };
+
+  botReact = 0;
+
+  tonicForce: boolean | null = null;
+
+  // stamina (體力) + consumables (M2.6)
+  stamina = 100;
+
+  staminaIdle = 0;
+
+  exhausted = false;
+
+  staminaFlash = 0;
+
+  denyCd = 0;
+
+  denied = 0;
+
+  exhaustedMs = 0;
+
+  staminaSpent = 0;
+
+  secPaid = 0;
+
+  bag = new Backpack(12, 6);
+
+  hotbar: Array<string | null> = [null, null, null, null];
+
+  useCd = 0;
+
+  itemUses = 0;
+
+  itemRefused = 0;
+
+  fullMsgCd = 0;
+
+  itemDrops: ItemDrop[] = [];
+
+  lying = new Set<number>();
+
+  roomKills = 0;
+
+  bagOpen = false;
+
+  bagSel: string | null = null;
+
+  hotFlash: Array<{ ms: number; color: number }> = [{ ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }];
+
+  // statuses (M2.7)
+  pst = new StatusSet();
+
+  ward = 0;
+
+  stunImmune = 0;
+
+  dotFlash = 0;
+
+  wardMsgCd = 0;
+
+  bleedLast = { x: 0, y: 0 };
+
+  statusDamage = 0;
+
+  statusApplied = 0;
+
+  enemyStatusApplied = 0;
+
+  botBlind = false;
+
+  trapHits = 0;
+
+  // floor traps + new weapons (M2.7)
+  floorTraps: FloorTrap[] = [];
+
+  arrows: Arrow[] = [];
+
+  nextTrapId = 1;
+
+  puddles: Puddle[] = [];
+
+  lobs: Lob[] = [];
+
+  booms: Boom[] = [];
+
+  whirl: Whirl | null = null;
+
+  delayed: Array<{ t: number; fn: () => void }> = [];
+
+  extraPed: WeaponId[] = [];
+
+  weaponsSeen = new Set<string>();
+
+  // secondary attack (right click / K)
+  rightDown = false;
+
+  keyK = false;
+
+  secBuffer = 0;
+
+  secCd = 0;
+
+  secUses = 0;
+
+  sec = { state: 'none' as 'none' | 'charge' | 'thrust', t: 0, dx: 1, dy: 0, sx: 0, sy: 0, power: 1, hit: new Set<number>() };
+
+  quiet = false;
+
+  popNext: PopStyle | null = null;
+
+  popColor = '';
+
+  popTag = '';   // word shown next to a big number (暴擊 / 鞭梢)
+
+  // enemies
+  enemies: Enemy[] = [];
+
+  bolts: Bolt[] = [];
+
+  enemyChase = true;
+
+  nextEnemyId = 1;
+
+  flow = new FlowField(COLS, ROWS);
+
+  flowTile = { c: -1, r: -1 };
+
+  flowAge = 0;
+
+  // dungeon
+  seed = 0;
+
+  floor = 1;
+
+  layout!: FloorLayout;
+
+  roomId = 0;
+
+  grid: number[][] = [];
+
+  template!: Template;
+
+  doorsLocked = false;
+
+  cleared = new Set<number>();
+
+  visited = new Set<number>();
+
+  collected = new Set<number>(); // treasure rooms whose page was taken
+
+  pages = 0;
+
+  transitions = 0;
+
+  leftStartOnce = false;          // start-room hint hidden after leaving the start room the first time
+
+  /** Fresh run. Feel mode: reload the M0 test room. Dungeon: floor 1 (same seed if ?seed= was given). */
+  restart(): void {
+    const t = this.tuning;
+    this.closeChoiceUi();
+    this.closePanels();
+    this.won = false; this.runMs = 0; this.damageTaken = 0; this.hitsTaken = 0;
+    this.secCd = 0; this.secBuffer = 0; this.secUses = 0; this.sec.state = 'none'; this.rightDown = false; this.keyK = false;
+    this.bus.emit({ type: 'runReset' });
+    this.owned.clear();
+    this.stats = computeStats(this.owned);
+    this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
+    this.drops = []; this.groundWeapons = []; this.choiceHistory = [];
+    this.pst.clear(); this.ward = 0; this.stunImmune = 0; this.dotFlash = 0; this.statusDamage = 0; this.statusApplied = 0; this.enemyStatusApplied = 0; this.trapHits = 0;
+    this.floorTraps = []; this.arrows = []; this.puddles = []; this.lobs = []; this.booms = []; this.whirl = null; this.delayed = [];
+    this.extraPed = [];
+    this.itemDrops = []; this.lying.clear(); this.bag.clear(); this.hotbar = [null, null, null, null]; this.useCd = 0; this.itemUses = 0; this.itemRefused = 0;
+    this.bagSel = null; this.stamina = t.stamina.max; this.exhausted = false; this.staminaIdle = 0; this.staminaFlash = 0; this.denyCd = 0;
+    this.denied = 0; this.exhaustedMs = 0; this.staminaSpent = 0; this.secPaid = 0; this.syncBag();
+    this.setWeapon(this.mode === 'feel' ? (this.urlWeapon ?? 'practice') : (this.urlWeapon ?? t.weapons.startWeapon), false);
+    this.rebuildCardIcons();
+    this.hp = this.maxHp();
+    this.dead = false;
+    this.resetPlayerTimers();
+    this.facing = { x: 1, y: 0 };
+    this.vx = this.vy = 0;
+    this.state = 'idle';
+    this.enemyChase = t.enemy.chase;
+    this.rebuildHearts();
+    if (this.mode === 'feel') {
+      this.reseedRng(this.urlSeed ?? 1);
+      this.setupFeelRoom();
+    } else {
+      this.leftStartOnce = false;
+      this.floor = 1;
+    this.seed = this.urlSeed ?? (Math.floor(Math.random() * 2 ** 31) >>> 0);
+      this.extraPed = this.rollPedestalExtras();
+      this.pages = 0;
+      this.startFloor(1);
+    }
+  }
+
+  resetPlayerTimers(): void {
+    this.dodgeT = -1; this.cooldownLeft = 0; this.hitInvulnLeft = 0; this.stunLeft = 0; this.dodgeBuffer = 0;
+    this.attackBuffer = 0; this.attackActive = 0; this.attackCd = 0; this.attackHit.clear();
+    this.sec.state = 'none'; this.secBuffer = 0;
+    this.dodgeCharges = this.stats.dodgeCharges; this.comboStep = -1; this.sinceSwing = 1e9; this.hitStopLeft = 0;
+  }
+
+  setupFeelRoom(): void {
+    this.template = templateById(this.feelTemplateId)!;
+    this.grid = this.buildGrid(this.template, { n: -1, e: -1, s: -1, w: -1 });
+    this.doorsLocked = false;
+    this.clearEnemies();
+    this.shield = this.stats.shieldPerRoom;
+    this.px = 3 * TILE; this.py = 7.5 * TILE;
+    const ms = markers(this.template).filter((m) => 'crh'.includes(m.ch));
+    if (ms.length) {
+      for (const m of ms) this.spawnEnemy(this.markerType(m.ch), (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, 0);
+    } else {
+      this.spawnEnemy('inkblot', 21 * TILE, 7.5 * TILE, 0); // M0 position
+    }
+    this.drawRoom();
+    this.drawMinimap();
+  }
+
+  startFloor(floor: number): void {
+    this.floor = floor;
+    this.reseedRng(this.seed * 31 + floor);
+    this.layout = generateFloor(this.seed, floor);
+    this.pst.clear(); this.ward = 0; this.stunImmune = 0; // a new floor starts clean
+    this.cleared.clear();
+    this.visited.clear();
+    this.collected.clear();
+    this.drops = [];
+    this.itemDrops = [];
+    this.lying.clear();
+    this.groundWeapons = [];
+    this.enterRoom(this.layout.startId, null);
+    this.px = 12.5 * TILE; this.py = 7.5 * TILE;
+    this.showBanner(floor === 1 ? '第 1 層' : `第 ${floor} 層`);
+  }
+
+  nextFloor(): void {
+    this.resetPlayerTimers();
+    this.vx = this.vy = 0;
+    this.startFloor(this.floor + 1);
+  }
+
+  anyDoorDir(id: number): Dir {
+    const r = this.layout.rooms[id];
+    return DIRS.find((d) => r.doors[d] >= 0) ?? 'w';
+  }
+
+  /** Enter a room. fromDir = the side of the NEW room the player comes in through (null = spawn in centre). */
+  enterRoom(id: number, fromDir: Dir | null): void {
+    const node = this.layout.rooms[id];
+    if (this.mode === 'dungeon' && this.transitions > 0 && this.roomId === this.layout.startId && id !== this.roomId) this.leftStartOnce = true;
+    this.roomId = id;
+    this.template = templateById(node.templateId)!;
+    this.grid = this.buildGrid(this.template, node.doors);
+    const firstVisit = !this.visited.has(id);
+    this.visited.add(id);
+    this.clearEnemies();
+    this.roomKills = 0;
+    this.shield = this.stats.shieldPerRoom;
+    this.buildFloorTraps(id);
+    if (firstVisit && node.type === 'treasure') this.rollTreasureWeapon(id);
+    if (fromDir) {
+      const e = entryTile(fromDir);
+      this.px = (e.c + 0.5) * TILE; this.py = (e.r + 0.5) * TILE;
+    } else {
+      this.px = 12.5 * TILE; this.py = 7.5 * TILE;
+    }
+    if (!this.cleared.has(id)) {
+      if (this.spawnRoomEnemies(id) === 0) this.cleared.add(id);
+    }
+    if (firstVisit && this.mode === 'dungeon') this.spawnLyingItem(id);
+    this.doorsLocked = this.enemies.length > 0;
+    this.flowTile = { c: -1, r: -1 };
+    this.transitions++;
+    this.drawRoom();
+    this.drawMinimap();
+  }
+
+  markerType(ch: string): string {
+    return ch === 'r' ? 'scribe' : ch === 'h' ? 'tome' : 'inkblot';
+  }
+
+  /** Per-floor multipliers (all in tuning.scaling). Windups are never scaled, so telegraphs stay equally readable. */
+  floorMult(): { hp: number; dmg: number; spd: number; cd: number } {
+    const s = this.tuning.scaling, f = Math.max(0, this.floor - 1);
+    return { hp: 1 + s.hpPerFloor * f, dmg: 1 + s.damagePerFloor * f, spd: 1 + s.speedPerFloor * f, cd: Math.max(s.minCooldownMult, 1 - s.cooldownPerFloor * f) };
+  }
+
+  dmgOf(base: number): number {
+    return base <= 0 ? 0 : Math.max(1, Math.min(base + 1, Math.round(base * this.floorMult().dmg)));
+  }
+
+  pickSpawn(ch: 'c' | 'r' | 'h' | 'extra', rng: () => number): string {
+    const rows = this.tuning.dungeon.spawnTable[ch].filter((r) => r.from <= this.floor);
+    const total = rows.reduce((a, r) => a + r.weight, 0);
+    let x = rng() * total;
+    for (const r of rows) { x -= r.weight; if (x < 0) return r.type; }
+    return rows[rows.length - 1].type;
+  }
+
+  /** Spawn a room's enemies from its markers (type picked by floor + seed), plus floor-scaled extras in combat rooms. Returns the count. */
+  spawnRoomEnemies(id: number): number {
+    const node = this.layout.rooms[id];
+    const delay = this.tuning.dungeon.enemySpawnDelayMs;
+    const rng = rewardRng(this.seed, this.floor, id, 'spawns');
+    const isBoss = node.type === 'exit' && this.floor >= this.runFloors;
+    let n = 0;
+    for (const m of markers(this.template).filter((k) => 'crh'.includes(k.ch))) {
+      const type = m.ch === 'h' && node.type === 'exit' ? (isBoss ? 'boss' : 'guardian') : this.pickSpawn(m.ch as 'c' | 'r' | 'h', rng);
+      if (isBoss && m.ch !== 'h') continue; // the final guardian fights alone
+      this.spawnEnemy(type, (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, delay);
+      n++;
+    }
+    if (node.type === 'combat') {
+      const sc = this.tuning.scaling;
+      let extra = Math.floor(sc.extraEnemiesPerFloor * (this.floor - 1) + rng());
+      extra = Math.min(extra, Math.max(0, sc.maxEnemies - n));
+      for (let tries = 0; extra > 0 && tries < 60; tries++) {
+        const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
+        if (this.grid[r][c] !== FLOOR || this.floorTraps.some((tr) => tr.c === c && tr.r === r)) continue;
+        const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
+        if (Math.hypot(x - this.px, y - this.py) < sc.minExtraDistancePx) continue;
+        if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
+        this.spawnEnemy(this.pickSpawn('extra', rng), x, y, delay);
+        extra--; n++;
+      }
+    }
+    return n;
+  }
+
+  buildGrid(t: Template, doors: Record<Dir, number>): number[][] {
+    const g: number[][] = t.rows.map((row) => [...row].map((ch): number => (ch === "#" ? WALL : FLOOR)));
+    for (const d of DIRS) if (doors[d] >= 0) for (const c of doorCells(d)) g[c.r][c.c] = DOOR;
+    return g;
+  }
+
+  findMarker(ch: string): { x: number; y: number } | null {
+    const m = markers(this.template).find((k) => k.ch === ch);
+    return m ? { x: (m.c + 0.5) * TILE, y: (m.r + 0.5) * TILE } : null;
+  }
+
+  spawnEnemy(type: string, x: number, y: number, delay: number): void {
+    const def = this.tuning.enemyTypes[type] ?? this.tuning.enemyTypes.inkblot;
+    const color = hexColor(def.color);
+    const m = this.floorMult();
+    const hp = Math.max(1, Math.round(def.hp * m.hp));
+    this.enemies.push({
+      id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp,
+      backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, color, z: 0,
+      fx: new StatusSet(), lx: x, ly: y,
+      st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
+      maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null,
+    });
+  }
+
+  clearEnemies(): void {
+    this.enemies = [];
+    this.bus.emit({ type: 'entitiesCleared' });
+    this.bolts = [];
+    this.playerBolts = [];
+    this.traps = [];
+    this.puddles = []; this.lobs = []; this.booms = []; this.whirl = null; this.delayed = []; this.arrows = [];
+  }
+
+  /** Raw damage + knockback + stun. kb/stun default to the current swing. Handles kills. */
+  damageEnemy(e: Enemy, dmg: number, nx: number, ny: number, kb?: number, stun?: number): void {
+    const style = this.popNext ?? 'hit', tag = this.popTag;
+    this.popNext = null; this.popTag = '';
+    if (!this.enemies.includes(e)) return;
+    const sw = this.curSwing;
+    e.hp -= dmg;
+    e.flashLeft = 90;
+    if (dmg < 999) {
+      this.bus.emit({ type: 'hit', id: e.id, x: e.x, y: e.y - e.def.size / 2 - 6, z: 0, amount: dmg, style, color: style === 'dot' ? this.popColor : '', tag,
+        squash: -this.tuning.feel.squash.hitSquash * (style === 'dot' ? 0.25 : Math.min(1.4, 0.55 + dmg * 0.25)) });
+    }
+    let st = stun ?? sw.enemyStunMs;
+    let k = kb ?? sw.knockbackSpeed;
+    if (e.def.armor) { st = 0; k *= 0.2; }          // guardians don't flinch
+    if (e.def.behavior === 'turret') k = 0;
+    if (st > 0) { e.stunLeft = Math.max(e.stunLeft, st); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null; } // a hit interrupts a wind-up
+    if (k > 0) { e.vx = nx * k; e.vy = ny * k; }
+    if (e.hp <= 1e-6) {
+      this.enemies = this.enemies.filter((q) => q !== e);
+      this.bus.emit({ type: 'death', id: e.id, x: e.x, y: e.y, kind: e.type });
+      this.onEnemyKilled(e);
+      if (this.enemies.length === 0 && this.mode === 'dungeon') this.onRoomCleared();
+    }
+  }
+
+  /** A weapon hit (melee swing or ink bolt): card multipliers, crit, statuses, then damage. */
+  hitEnemy(e: Enemy, base: number, nx: number, ny: number, sw: SwingStats): void {
+    const s = this.stats;
+    let dmg = base * s.dmgMult * this.weakMult();
+    const crit = this.swingCrit || (s.crit > 0 && this.rand() < s.crit);
+    if (crit) dmg *= s.critMult;
+    if (e.fx.has('slow')) dmg *= s.soakDmgMult;
+    if (s.burnDps > 0) this.applyBurn(e, s.burnDps, s.burnMs);
+    if (s.soakSlow > 0) this.applyEnemyStatus(e, 'slow', s.soakMs, s.soakSlow);
+    if (s.venomStacks > 0) this.applyEnemyStatus(e, 'poison', undefined, undefined, s.venomStacks);
+    if (sw.fx && (sw.fx.chance ?? 1) >= this.rand()) this.applyEnemyStatus(e, sw.fx.status, sw.fx.ms, sw.fx.power);
+    const ex = e.x, ey = e.y;
+    this.popNext = crit || this.popNext === 'big' ? 'big' : 'hit';
+    if (crit) this.popTag = '暴擊';
+    this.damageEnemy(e, dmg, nx, ny, sw.knockbackSpeed, sw.enemyStunMs);
+    if (crit && !this.tuning.feel.damageNumbers.enabled) this.floatText(ex, ey - 22, '暴擊', '#ffd34a');
+  }
+
+  applyBurn(e: Enemy, dps: number, ms: number): void {
+    this.applyEnemyStatus(e, 'burn', ms, dps);
+  }
+
+  /** Put a status on an enemy (cards, weapons, traps). Armoured enemies (guardians, boss) shrug off stun. */
+  applyEnemyStatus(e: Enemy, id: StatusId, ms?: number, power?: number, stacks = 1): void {
+    if (!this.enemies.includes(e)) return;
+    const T = this.tuning.status.enemy;
+    const fresh = !e.fx.has(id);
+    if (id === 'burn') e.fx.apply('burn', ms ?? 2500, { power: power ?? 1, tickMs: this.tuning.cards.burnTickMs });
+    else if (id === 'poison') e.fx.apply('poison', ms ?? T.poison.durationMs, { power: power ?? T.poison.dps, stacks, maxStacks: T.poison.maxStacks, tickMs: T.poison.tickMs });
+    else if (id === 'slow') e.fx.apply('slow', ms ?? 1500, { power: power ?? T.slow.power });
+    else if (id === 'bleed') { if (fresh) { e.lx = e.x; e.ly = e.y; } e.fx.apply('bleed', ms ?? 3000, { power: 1 }); }
+    else if (id === 'stun') {
+      if (e.def.armor) return;
+      const d = ms ?? 500;
+      e.stunLeft = Math.max(e.stunLeft, d); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null;
+      e.fx.apply('stun', d);
+    } else return;
+    if (fresh) this.enemyStatusApplied++;
+    this.bus.emit({ type: 'statusChanged', id: e.id, status: id, on: true });
+  }
+
+  /** Damage multiplier from the player's own 虛弱 status. */
+  weakMult(): number { return this.pst.has('weaken') ? this.tuning.status.player.weaken.dmgMult : 1; }
+
+  /** Per-frame status work for one enemy: bleed (distance moved), then the timers with burn / poison ticks. False if it died. */
+  tickEnemyStatus(e: Enemy, dtMs: number): boolean {
+    if (e.fx.list.length === 0) { e.lx = e.x; e.ly = e.y; return true; }
+    const T = this.tuning.status.enemy;
+    const bl = e.fx.get('bleed');
+    if (bl) {
+      bl.acc += Math.hypot(e.x - e.lx, e.y - e.ly) * T.bleed.dmgPerPx;
+      if (bl.acc >= 0.2) { const d = bl.acc; bl.acc = 0; this.popNext = 'dot'; this.popColor = statusDef('bleed').css; this.damageEnemy(e, d, 0, 0, 0, 0); if (!this.enemies.includes(e)) return false; }
+    }
+    e.lx = e.x; e.ly = e.y;
+    const bt = this.tuning.cards.burnTickMs;
+    e.fx.update(dtMs, (s) => (s.id === 'burn' ? bt : s.id === 'poison' ? T.poison.tickMs : 0), (s) => {
+      if (s.id === 'burn') {
+        const wet = e.fx.has('slow') && this.stats.synergies.includes('wet_ink') ? 1.5 : 1;
+        this.popNext = 'dot'; this.popColor = statusDef('burn').css;
+        this.damageEnemy(e, s.power * (bt / 1000) * this.stats.burnMult * wet, 0, 0, 0, 0);
+      } else if (s.id === 'poison') {
+        this.popNext = 'dot'; this.popColor = statusDef('poison').css;
+        this.damageEnemy(e, s.power * s.stacks * (T.poison.tickMs / 1000), 0, 0, 0, 0);
+      }
+    });
+    return this.enemies.includes(e);
+  }
+
+  onEnemyKilled(e: Enemy): void {
+    const s = this.stats;
+    this.lastKill = { x: e.x, y: e.y };
+    this.kills++;
+    this.gold += this.tuning.cards.goldPerKill + s.goldBonus;
+    if (s.healEvery > 0) {
+      this.killsTowardHeal++;
+      if (this.killsTowardHeal >= s.healEvery) {
+        this.killsTowardHeal = 0;
+        if (!this.dead && this.hp < this.maxHp()) { this.hp++; this.floatText(this.px, this.py - 24, '+1', '#7fff8a'); }
+      }
+    }
+    // 焚書之火: burning enemies pass the fire on
+    if (e.fx.has('burn') && s.burnSpread > 0) {
+      const dps = Math.max(e.fx.get('burn')?.power ?? 1, 1);
+      for (const o of this.enemies) if (Math.hypot(o.x - e.x, o.y - e.y) < s.burnSpread) this.applyBurn(o, dps, Math.max(s.burnMs, 1500));
+    }
+    // a few enemies drop a consumable
+    if (this.mode === 'dungeon' && e.def.behavior !== 'guardian') {
+      this.roomKills++;
+      const it = this.tuning.items, r = rewardRng(this.seed, this.floor, this.roomId, `edrop:${this.roomKills}`);
+      if (r() < it.enemyDropChance) this.spawnItemDrop(rollItemId(r, it.types, this.floor), e.x, e.y);
+    }
+    // 連鎖引用: ink burst
+    if (s.chainDmg > 0) {
+      this.fxBurst(e.x, e.y, s.chainRadius, 0x6b4ad8);
+      for (const o of [...this.enemies]) {
+        const d = Math.hypot(o.x - e.x, o.y - e.y);
+        if (d < s.chainRadius + o.def.size / 2) this.damageEnemy(o, s.chainDmg * s.dmgMult, (o.x - e.x) / (d || 1), (o.y - e.y) / (d || 1), 120, 80);
+      }
+    }
+  }
+
+  onRoomCleared(): void {
+    if (this.cleared.has(this.roomId)) return;
+    this.cleared.add(this.roomId);
+    const type = this.layout.rooms[this.roomId].type;
+    if (type === 'combat') {
+      const c = this.tuning.cards;
+      const id = rollDrop(this.seed, this.floor, this.roomId, Math.min(1, c.combatDropChance + this.stats.dropBonus), c.dropWeights);
+      if (id) {
+        const p = this.nearestFloor(this.lastKill.x, this.lastKill.y);
+        this.drops.push({ roomId: this.roomId, x: p.x, y: p.y, cardId: id });
+      }
+    }
+    if (this.mode === 'dungeon' && (type === 'combat' || (type === 'exit' && this.floor < this.runFloors))) {
+      const it = this.tuning.items, r = rewardRng(this.seed, this.floor, this.roomId, 'itemdrop');
+      if (r() < (type === 'combat' ? it.clearDropChance : it.guardianDropChance)) this.spawnItemDrop(rollItemId(r, it.types, this.floor), this.lastKill.x + 30, this.lastKill.y);
+    }
+    this.doorsLocked = false;
+    this.bolts = [];
+    this.showBanner(type === 'exit' ? '樓梯打開了' : '房間已清除');
+    this.drawRoom();
+    this.drawMinimap();
+    if (type === 'exit') {
+      if (this.floor >= this.runFloors) { this.victory(); return; }
+      const heal = this.tuning.run.healOnFloorClear;
+      if (heal > 0 && this.hp < this.maxHp()) { this.hp = Math.min(this.maxHp(), this.hp + heal); this.floatText(this.px, this.py - 24, `+${heal} 生命`, '#7fff8a'); }
+      this.openChoice('guardian', rollOffer(this.seed, this.floor, this.roomId, 'guardian', this.tuning.cards.guardianWeights));
+    }
+  }
+
+  victory(): void {
+    this.won = true;
+    this.mouseDown = false; this.rightDown = false; this.attackBuffer = 0; this.sec.state = 'none';
+    this.bolts = [];
+    this.bus.emit({ type: 'victory' });
+    this.showBanner('通關！');
+  }
+
+  /** Run summary shown on the victory screen. */
+  victorySummary(): string {
+    const sec = Math.floor(this.runMs / 1000);
+    const cards = [...this.owned.values()].reduce((a, n) => a + n, 0);
+    return (`通關 ${this.runFloors} 層    用時 ${Math.floor(sec / 60)} 分 ${sec % 60} 秒\n擊倒 ${this.kills} 個敵人    書頁 ${this.pages}    墨錠 ${this.gold}\n書頁卡 ${cards} 張    武器：${this.weaponName(this.weaponId)}    受傷 ${this.hitsTaken} 次`);
+  }
+
+  solidAt(x: number, y: number): boolean {
+    return this.solidTile(Math.floor(x / TILE), Math.floor(y / TILE));
+  }
+
+  solidTile(c: number, r: number): boolean {
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return true;
+    const v = this.grid[r][c];
+    return v === WALL || (v === DOOR && this.doorsLocked);
+  }
+
+  boxHitsWall(cx: number, cy: number, half: number): boolean {
+    const e = 0.001;
+    return (
+      this.solidAt(cx - half, cy - half) || this.solidAt(cx + half - e, cy - half) ||
+      this.solidAt(cx - half, cy + half - e) || this.solidAt(cx + half - e, cy + half - e)
+    );
+  }
+
+  /** Axis-separated move with wall collision, in small steps so fast dodges can't tunnel. */
+  moveWithCollision(dx: number, dy: number, size: number, p: { x: number; y: number }): { x: number; y: number; hitX: boolean; hitY: boolean } {
+    const half = size / 2;
+    let hitX = false, hitY = false;
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 4));
+    const sx = dx / steps, sy = dy / steps;
+    for (let i = 0; i < steps; i++) {
+      if (!this.boxHitsWall(p.x + sx, p.y, half)) p.x += sx; else hitX = true;
+      if (!this.boxHitsWall(p.x, p.y + sy, half)) p.y += sy; else hitY = true;
+    }
+    return { x: p.x, y: p.y, hitX, hitY };
+  }
+
+  movePlayer(dx: number, dy: number): void {
+    const r = this.moveWithCollision(dx, dy, this.tuning.player.size, { x: this.px, y: this.py });
+    this.px = r.x; this.py = r.y;
+    if (r.hitX) this.vx = 0;
+    if (r.hitY) this.vy = 0;
+  }
+
+  moveEnemy(e: Enemy, dx: number, dy: number): void {
+    const r = this.moveWithCollision(dx, dy, e.def.size, { x: e.x, y: e.y });
+    e.x = r.x; e.y = r.y;
+    if (r.hitX) e.vx = 0;
+    if (r.hitY) e.vy = 0;
+  }
+
+  /** True if a box of `half` can slide in a straight line from a to b without touching a wall. */
+  clearLine(ax: number, ay: number, bx: number, by: number, half: number): boolean {
+    const d = Math.hypot(bx - ax, by - ay);
+    const steps = Math.max(1, Math.ceil(d / 6));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (this.boxHitsWall(ax + (bx - ax) * t, ay + (by - ay) * t, half)) return false;
+    }
+    return true;
+  }
+
+  awayFromPlayer(e: Enemy): { x: number; y: number } {
+    const dx = e.x - this.px, dy = e.y - this.py;
+    const d = Math.hypot(dx, dy);
+    return d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
+  }
+
+  /** Push the enemy out to separationPx from the player, trying other directions if a wall blocks. */
+  separateEnemy(e: Enemy): void {
+    const sep = this.tuning.enemy.separationPx;
+    if (Math.hypot(e.x - this.px, e.y - this.py) >= sep) return;
+    const n = this.awayFromPlayer(e);
+    const base = Math.atan2(n.y, n.x);
+    for (const off of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4, Math.PI]) {
+      const a = base + off;
+      const cx = this.px + Math.cos(a) * sep, cy = this.py + Math.sin(a) * sep;
+      if (!this.boxHitsWall(cx, cy, e.def.size / 2)) { e.x = cx; e.y = cy; return; }
+    }
+  }
+
+  inputDir(): { x: number; y: number } {
+    if (this.botOn) return { ...this.botDir };
+    const x = this.keyDir.x, y = this.keyDir.y;   // host input: -1 / 0 / +1 per axis (raw keys, not normalised)
+    const len = Math.hypot(x, y);
+    return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
+  }
+
+  isInvulnerable(): boolean {
+    return this.hitInvulnLeft > 0 || this.inIFrameWindow();
+  }
+
+  inIFrameWindow(): boolean {
+    const d = this.tuning.dodge;
+    return this.dodgeT >= 0 && this.dodgeT >= d.iFrameStartMs && this.dodgeT < Math.min(d.durationMs, d.iFrameEndMs + this.stats.iframeBonusMs);
+  }
+
+  /** Apply a hit to the player from a source point. Returns true if it landed. */
+  hurtPlayer(srcX: number, srcY: number, dmg: number, enemy: Enemy | null, fx?: { status: StatusId; ms?: number }): boolean {
+    this.lastHitBlocked = false;
+    if (this.isInvulnerable() || this.hp <= 0 || this.dead) return false;
+    const t = this.tuning;
+    if (this.shield > 0) {
+      // 書衣護盾: block this hit completely
+      this.shield--;
+      this.lastHitBlocked = true;
+      this.hitInvulnLeft = t.hit.invulnMs;
+      this.fxBurst(this.px, this.py, 26, 0x7fe8ff);
+      this.floatText(this.px, this.py - 26, '護盾', '#7fe8ff');
+      if (enemy) {
+        const dx = enemy.x - this.px, dy = enemy.y - this.py, d = Math.hypot(dx, dy) || 1;
+        enemy.vx = (dx / d) * t.enemy.knockbackSpeed; enemy.vy = (dy / d) * t.enemy.knockbackSpeed;
+        enemy.backoffLeft = t.enemy.backoffMs;
+        this.separateEnemy(enemy);
+      }
+      return true;
+    }
+    this.hp = Math.max(0, this.hp - dmg);
+    this.damageTaken += dmg; this.hitsTaken++;
+    this.bus.emit({ type: 'hit', id: 0, x: this.px, y: this.py - 18, z: 0, amount: dmg, style: 'player', color: '', tag: '', squash: -this.tuning.feel.squash.hitSquash });
+    if (this.godMode) this.hp = this.maxHp();
+    this.hitInvulnLeft = t.hit.invulnMs;
+    this.stunLeft = t.hit.stunMs;
+    if (this.dodgeT >= 0) { this.dodgeT = -1; if (this.cooldownLeft <= 0) this.cooldownLeft = t.dodge.cooldownMs; } // hit in recovery cancels the roll
+    const dx = this.px - srcX, dy = this.py - srcY;
+    const d = Math.hypot(dx, dy);
+    const n = d > 0.5 ? { x: dx / d, y: dy / d } : { x: -this.facing.x, y: -this.facing.y };
+    this.vx = n.x * t.hit.knockbackSpeed; this.vy = n.y * t.hit.knockbackSpeed;
+    if (enemy) {
+      if (!enemy.def.armor && enemy.def.behavior !== 'turret') {
+        enemy.vx = -n.x * t.enemy.knockbackSpeed; enemy.vy = -n.y * t.enemy.knockbackSpeed;
+        enemy.backoffLeft = t.enemy.backoffMs;
+      }
+      if (enemy.st === 'act') this.setSt(enemy, 'rec');   // a dash that connected ends in recovery
+    }
+    this.state = 'hurt';
+    if (this.hp <= 0) this.die(enemy);
+    else {
+      if (enemy && !enemy.def.armor) this.separateEnemy(enemy);
+      if (fx) this.inflictPlayer(fx.status, fx.ms);   // a status only ever comes from a hit that actually landed (not rolled through, not shield-blocked)
+    }
+    return true;
+  }
+
+  slowMult(): number { return this.pst.has('slow') ? this.tuning.status.player.slow.speedMult : 1; }
+
+  /** Inflict a status on the player. Honors the 淨化墨水 ward, stun immunity and the 防蠹書套 resist. Returns true if it took hold. */
+  inflictPlayer(id: StatusId, ms?: number): boolean {
+    if (this.dead || this.won) return false;
+    const T = this.tuning.status.player;
+    if (this.ward > 0) {
+      if (this.wardMsgCd <= 0) { this.wardMsgCd = 700; this.floatText(this.px, this.py - 32, '抵抗', '#bfe8ff'); }
+      return false;
+    }
+    if (id === 'stun' && this.stunImmune > 0) return false;
+    const base: Record<StatusId, number> = { burn: T.burn.durationMs, poison: T.poison.durationMs, slow: T.slow.durationMs, stun: T.stun.durationMs, bleed: T.bleed.durationMs, weaken: T.weaken.durationMs, fatigue: T.fatigue.durationMs };
+    const keep = 1 - this.stats.statusResist;
+    const dur = Math.max(200, (ms ?? base[id]) * keep);
+    const before = this.pst.get(id)?.stacks ?? 0;
+    const r = this.pst.apply(id, dur, {
+      tickMs: id === 'burn' ? T.burn.tickMs : id === 'poison' ? T.poison.tickMs : undefined,
+      maxStacks: id === 'poison' ? T.poison.maxStacks : 1, power: id === 'slow' ? T.slow.speedMult : 0,
+    });
+    let fresh = r.fresh;
+    if (id === 'poison' && !r.fresh && before < T.poison.maxStacks) {   // each extra stack adds a tick's worth of time
+      r.entry.left += T.poison.stackAddMs * keep; r.entry.total = Math.max(r.entry.total, r.entry.left); fresh = true;
+    }
+    if (id === 'stun') {
+      this.stunLeft = Math.max(this.stunLeft, dur);
+      this.stunImmune = dur + T.stun.immuneMs;
+      this.attackActive = 0; this.attackBuffer = 0; this.dodgeBuffer = 0;
+    }
+    if (id === 'bleed' && r.fresh) this.bleedLast = { x: this.px, y: this.py };
+    if (fresh) {
+      const d = statusDef(id);
+      this.statusApplied++;
+      this.floatText(this.px, this.py - 32, d.name + (id === 'poison' ? ` ×${r.entry.stacks}` : ''), d.css);
+      this.fxBurst(this.px, this.py, 16, d.color);
+      this.beep(id === 'stun' ? 330 : id === 'burn' ? 260 : 210, 120, 'sawtooth', 0.04, 140);
+    }
+    this.bus.emit({ type: 'statusChanged', id: 0, status: id, on: true });
+    return true;
+  }
+
+  /** Damage over time: never lethal (leaves 1 HP) unless tuning.status.player.dotLethal. */
+  dotHurt(n: number): void {
+    if (this.dead || n <= 0) return;
+    const before = this.hp;
+    this.hp = this.tuning.status.player.dotLethal ? Math.max(0, this.hp - n) : Math.max(1, this.hp - n);
+    const lost = before - this.hp;
+    if (lost > 0) {
+      this.damageTaken += lost; this.statusDamage += lost; this.dotFlash = 200;
+      this.bus.emit({ type: 'hit', id: 0, x: this.px + 10, y: this.py - 20, z: 0, amount: lost, style: 'player', color: '#ff6a5a', tag: '', squash: 0 });
+      this.beep(120, 90, 'square', 0.035, 90);
+    }
+    if (this.godMode) this.hp = this.maxHp();
+    if (this.hp <= 0) this.die(null);
+  }
+
+  updatePlayerStatus(dtMs: number): void {
+    this.ward = Math.max(0, this.ward - dtMs);
+    this.stunImmune = Math.max(0, this.stunImmune - dtMs);
+    this.dotFlash = Math.max(0, this.dotFlash - dtMs);
+    this.wardMsgCd = Math.max(0, this.wardMsgCd - dtMs);
+    if (this.pst.list.length === 0) { this.bleedLast = { x: this.px, y: this.py }; return; }
+    const T = this.tuning.status.player;
+    const bl = this.pst.get('bleed');
+    if (bl) {
+      bl.acc += Math.hypot(this.px - this.bleedLast.x, this.py - this.bleedLast.y) / T.bleed.pxPerDmg;
+      if (bl.acc >= 1) { bl.acc -= 1; this.dotHurt(1); }
+    }
+    this.bleedLast = { x: this.px, y: this.py };
+    this.pst.update(dtMs, (e) => (e.id === 'burn' ? T.burn.tickMs : e.id === 'poison' ? T.poison.tickMs : 0), (e) => {
+      this.dotHurt(e.id === 'burn' ? T.burn.dmg : T.poison.dmg);
+    });
+  }
+
+  /** 解毒書籤 (dot: burn / poison / bleed) and 淨化墨水 (all of them + a short ward against new statuses). */
+  cleansePlayer(mode: 'dot' | 'all'): number {
+    const ids: StatusId[] = mode === 'all' ? STATUS_DEFS.map((s) => s.id) : ['burn', 'poison', 'bleed'];
+    const gone = this.pst.clear(ids);
+    if (gone.includes('stun')) this.stunLeft = 0;
+    if (mode === 'all') this.ward = this.tuning.status.player.wardMs;
+    return gone.length;
+  }
+
+  die(killer: Enemy | null): void {
+    this.dead = true;
+    this.state = 'dead';
+    this.dodgeT = -1;
+    this.dodgeBuffer = 0;
+    this.attackBuffer = 0;
+    this.attackActive = 0;
+    this.stunLeft = 0;
+    this.vx = this.vy = 0;
+    for (const e of this.enemies) { e.vx = e.vy = 0; e.backoffLeft = 0; e.windupLeft = 0; }
+    if (killer) this.separateEnemy(killer);
+    this.bolts = [];
+  }
+
+  /**
+   * Advance the world by one frame (deltaMs is clamped to 50 ms). Returns which path the frame took so the host can present it
+   * exactly like the pre-M2.10 scene did: 'won' / 'paused' / 'hitstop' froze the world, 'dead' only counts time, 'ok' = full step.
+   */
+  step(deltaMs: number): StepResult {
+    const dtMs = Math.min(deltaMs, 50);
+    const dt = dtMs / 1000;
+    const t = this.tuning;
+
+    // victory screen: the world freezes
+    if (this.won) return 'won';
+
+    // card choice / TAB / codex panels pause the whole simulation
+    if (this.isPaused()) return 'paused';
+
+    if (this.cooldownLeft > 0) {
+      this.cooldownLeft = Math.max(0, this.cooldownLeft - dtMs);
+      if (this.cooldownLeft <= 0) this.dodgeCharges = Math.min(this.stats.dodgeCharges, this.dodgeCharges + 1);
+    }
+    if (this.dodgeCharges < this.stats.dodgeCharges && this.cooldownLeft <= 0 && this.dodgeT < 0) this.cooldownLeft = t.dodge.cooldownMs;
+    this.hitInvulnLeft = Math.max(0, this.hitInvulnLeft - dtMs);
+    this.stunLeft = Math.max(0, this.stunLeft - dtMs);
+    this.attackCd = Math.max(0, this.attackCd - dtMs);
+    this.secCd = Math.max(0, this.secCd - dtMs);
+    this.secBuffer = Math.max(0, this.secBuffer - dtMs);
+    this.useCd = Math.max(0, this.useCd - dtMs);
+    this.denyCd = Math.max(0, this.denyCd - dtMs);
+    this.staminaFlash = Math.max(0, this.staminaFlash - dtMs);
+    this.fullMsgCd = Math.max(0, this.fullMsgCd - dtMs);
+    for (const f of this.hotFlash) f.ms = Math.max(0, f.ms - dtMs);
+
+    // hit-stop: briefly freeze the simulation after a melee hit so it feels punchy
+    if (this.hitStopLeft > 0 && !this.dead) {
+      this.hitStopLeft = Math.max(0, this.hitStopLeft - deltaMs);
+      this.attackSwing = Math.max(0, this.attackSwing - deltaMs * 0.35); // swing lingers during the freeze
+      return 'hitstop';
+    }
+    this.simSteps++;
+    if (!this.dead) this.runMs += dtMs;
+
+    if (this.dead) {
+      this.state = 'dead';
+      this.dodgeBuffer = 0;
+      this.attackBuffer = 0;
+      return 'dead';
+    }
+
+    if (this.botOn) this.botControl(dtMs);
+    const dir = this.inputDir();
+    if (dir.x !== 0 || dir.y !== 0) this.facing = dir;
+
+    this.updateAim();
+
+    // ---- dodge start (movement direction; if standing still, toward the cursor)
+    if (this.dodgeBuffer > 0 && this.dodgeT < 0 && this.dodgeCharges > 0 && this.stunLeft <= 0 && this.hp > 0 && this.spend(t.stamina.costs.dodge)) {
+      this.dodgeT = 0;
+      this.dodgeCharges--;
+      this.dodgeDir = dir.x !== 0 || dir.y !== 0 ? dir : (this.mouseSeen ? { ...this.aim } : this.facing);
+      this.bus.emit({ type: 'dodge', id: 0, dx: this.dodgeDir.x, dy: this.dodgeDir.y });
+      this.state = 'dodge';
+      this.dodgeBuffer = 0;
+      this.attackActive = 0;
+      if (this.sec.state === 'charge') this.refund(this.secPaid); // a cancelled slam charge gives its stamina back
+      if (this.tuning.status.player.burn.douseOnDodge && this.pst.remove('burn')) { this.floatText(this.px, this.py - 30, '撲滅', '#9fe8ff'); this.beep(500, 80, 'triangle', 0.03, 300); } // roll to put the fire out
+      this.sec.state = 'none'; // dodging cancels a charge / thrust
+      const s = this.stats;
+      if (s.trapDmg > 0) this.traps.push({ x: this.px, y: this.py, r: s.trapRadius, left: s.trapMs, total: s.trapMs, tick: 0 }); // 墨水陷阱
+      if (s.critAfterDodge) this.critReady = true; // 時停書籤
+    }
+    this.dodgeBuffer = Math.max(0, this.dodgeBuffer - dtMs);
+
+    // ---- attack start: left mouse (auto-repeat while held) or J / Z, aimed at the cursor
+    this.sinceSwing += dtMs;
+    const heldRepeat = this.mouseDown && t.attack.holdRepeat;
+    this.updateSecondary(dtMs);
+    if ((this.attackBuffer > 0 || heldRepeat) && this.dodgeT < 0 && this.stunLeft <= 0 && this.attackCd <= 0 && this.sec.state === 'none') this.startAttack();
+    this.attackBuffer = Math.max(0, this.attackBuffer - dtMs);
+    this.attackSwing = Math.max(0, this.attackSwing - dtMs);
+
+    // ---- movement (M0)
+    const walking = this.dodgeT < 0 && this.sec.state !== 'thrust' && this.stunLeft <= 0 && (dir.x !== 0 || dir.y !== 0);
+    if (this.dodgeT >= 0) {
+      const speed = t.dodge.distance / (t.dodge.durationMs / 1000);
+      this.vx = this.dodgeDir.x * speed; this.vy = this.dodgeDir.y * speed;
+      const step = Math.min(dtMs, t.dodge.durationMs - this.dodgeT);
+      this.movePlayer(this.vx * step / 1000, this.vy * step / 1000);
+      this.dodgeT += dtMs;
+      if (this.dodgeT >= t.dodge.durationMs) {
+        this.dodgeT = -1;
+        if (this.cooldownLeft <= 0) this.cooldownLeft = t.dodge.cooldownMs;
+        this.vx *= 0.2; this.vy *= 0.2;
+        this.state = 'idle';
+      }
+    } else if (this.sec.state === 'thrust') {
+      // 突刺: a fast straight lunge, hitting everything on the line
+      const sd = this.secDef();
+      const speed = (sd.dashPx ?? 96) / ((sd.durationMs ?? 150) / 1000);
+      const step = Math.min(dtMs, (sd.durationMs ?? 150) - this.sec.t);
+      this.vx = this.sec.dx * speed; this.vy = this.sec.dy * speed;
+      this.movePlayer(this.vx * step / 1000, this.vy * step / 1000);
+      this.sec.t += dtMs;
+      this.thrustHits();
+      if (this.sec.t >= (sd.durationMs ?? 150)) { this.sec.state = 'none'; this.vx *= 0.2; this.vy *= 0.2; }
+    } else if (this.stunLeft > 0) {
+      this.state = 'hurt';
+      this.applyFriction(t.player.friction * dt);
+      this.movePlayer(this.vx * dt, this.vy * dt);
+    } else {
+      if (dir.x !== 0 || dir.y !== 0) {
+        const slow = this.sec.state === 'charge' ? (this.secDef().moveMult ?? 0.4) : 1;
+        const maxSp = t.player.maxSpeed * this.stats.moveMult * slow * (this.exhausted ? t.stamina.exhaustedMoveMult : 1) * this.slowMult();
+        this.vx += dir.x * t.player.accel * this.stats.moveMult * dt;
+        this.vy += dir.y * t.player.accel * this.stats.moveMult * dt;
+        const sp = Math.hypot(this.vx, this.vy);
+        if (sp > maxSp) { this.vx *= maxSp / sp; this.vy *= maxSp / sp; }
+        this.state = 'move';
+      } else {
+        this.applyFriction(t.player.friction * dt);
+        this.state = Math.hypot(this.vx, this.vy) > 1 ? 'move' : 'idle';
+      }
+      this.movePlayer(this.vx * dt, this.vy * dt);
+    }
+
+    this.updateStamina(dtMs, walking, dir.x === 0 && dir.y === 0);
+    this.updatePlayerStatus(dtMs);
+
+    // ---- attack hit window: sector in front of the player (rangePx, arcDeg) centred on the aim direction
+    if (this.attackActive > 0) {
+      const sw = this.curSwing;
+      const half = degToRad(sw.arcDeg / 2);
+      const range = sw.rangePx * this.stats.rangeMult;
+      const aimA = Math.atan2(this.attackDir.y, this.attackDir.x);
+      let landed = false;
+      for (const e of [...this.enemies]) {
+        if (this.attackHit.has(e.id) || e.spawnLeft > 0) continue;
+        const dx = e.x - this.px, dy = e.y - this.py;
+        const d = Math.hypot(dx, dy);
+        const er = e.def.size / 2;
+        if (d > range + er) continue;
+        const diff = Math.abs(wrapAngle(Math.atan2(dy, dx) - aimA));
+        const slack = d > er ? Math.asin(Math.min(1, er / d)) : Math.PI; // the enemy's body width counts
+        if (diff > half + slack) continue;
+        this.attackHit.add(e.id);
+        this.attackHits++;
+        const sx = e.x, sy = e.y;
+        const wd = this.weaponId === 'practice' ? null : this.tuning.weapons[this.weaponId];
+        const tip = !!wd?.tipFrac && d > range * wd.tipFrac;     // 書籤鞭: the last stretch of the lash hits harder
+        if (tip) { this.popNext = 'big'; this.popTag = '鞭梢'; }
+        this.hitEnemy(e, sw.damage * (tip ? (wd?.tipMult ?? 1.5) : 1), this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
+        if (tip && !this.tuning.feel.damageNumbers.enabled) this.floatText(sx, sy - 24, '鞭梢', '#ff9ab8');
+        if (wd?.pullSpeed) this.pullEnemy(e, wd.pullSpeed, 34);
+        this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+        landed = true;
+      }
+      if (landed && this.weaponId === 'tome') this.shake(90, this.tuning.weapons.tome.shake ?? 0.005);
+      this.attackActive = Math.max(0, this.attackActive - dtMs);
+    }
+
+    this.updatePlayerBolts(dt);
+    this.updateDelayed(dtMs);
+    this.updateLobs(dtMs);
+    this.updatePuddles(dtMs);
+    this.updateBooms(dt, dtMs);
+    this.updateWhirl(dtMs);
+    this.updateFloorTraps(dtMs);
+    this.updateTraps(dtMs);
+    this.updateEnemies(dtMs);
+    this.bus.emit({ type: 'feelTick', dtMs });   // visual springs advance here (same point in the frame as pre-M2.10)
+    this.updateBolts(dt);
+
+    // ---- contact damage (AABB overlap)
+    for (const e of this.enemies) {
+      if (e.spawnLeft > 0) continue;
+      const reach = (t.player.size + e.def.size) / 2;
+      if (e.dmg > 0 && Math.abs(this.px - e.x) < reach && Math.abs(this.py - e.y) < reach) {
+        if (this.hurtPlayer(e.x, e.y, e.dmg, e, this.enemyFx(e, 'contact'))) {
+          if (this.stats.thorns > 0 && !this.dead) {
+            // 荊棘書籤 (x3 with 荊棘書衣 when the shield blocked it)
+            const mult = this.lastHitBlocked && this.stats.synergies.includes('thorn_jacket') ? 3 : 1;
+            const n = this.awayFromPlayer(e);
+            this.floatText(e.x, e.y - 20, '荊棘', '#9fdc6a');
+            this.damageEnemy(e, this.stats.thorns * mult, n.x, n.y, 0, 0);
+          }
+          break;
+        }
+      }
+    }
+
+    if (!this.dead) this.checkPickups();
+    if (!this.dead && this.mode === 'dungeon') this.checkRoomEvents();
+    return 'ok';
+  }
+
+  updateEnemies(dtMs: number): void {
+    const dt = dtMs / 1000;
+    const t = this.tuning;
+    // flow field toward the player's tile (rebuilt when the player changes tile, or periodically)
+    const pc = Math.floor(this.px / TILE), pr = Math.floor(this.py / TILE);
+    this.flowAge += dtMs;
+    if (pc !== this.flowTile.c || pr !== this.flowTile.r || this.flowAge > t.dungeon.pathRepathMs * 4) {
+      this.flow.build((c, r) => this.solidTile(c, r), pc, pr);
+      this.flowTile = { c: pc, r: pr };
+      this.flowAge = 0;
+    }
+
+    for (const e of [...this.enemies]) {
+      e.flashLeft = Math.max(0, e.flashLeft - dtMs);
+      if (e.spawnLeft > 0) { e.spawnLeft = Math.max(0, e.spawnLeft - dtMs); continue; }
+      if (!this.tickEnemyStatus(e, dtMs)) continue;   // burn / poison / bleed ticks, timers (and the enemy may have died)
+      e.backoffLeft = Math.max(0, e.backoffLeft - dtMs);
+      e.stunLeft = Math.max(0, e.stunLeft - dtMs);
+      e.fireCd = Math.max(0, e.fireCd - dtMs);
+
+      if (e.backoffLeft > 0 || e.stunLeft > 0) {
+        if (e.st !== 'move' && !e.def.armor) this.setSt(e, 'move');
+        e.tele = null;
+        this.moveEnemy(e, e.vx * dt, e.vy * dt);
+        const sp = Math.hypot(e.vx, e.vy);
+        const dec = 900 * dt;
+        if (sp <= dec) { e.vx = e.vy = 0; } else { e.vx -= (e.vx / sp) * dec; e.vy -= (e.vy / sp) * dec; }
+        continue;
+      }
+      if (!this.enemyChase) continue;
+
+      const dist = Math.hypot(this.px - e.x, this.py - e.y);
+      const los = this.clearLine(e.x, e.y, this.px, this.py, e.def.size / 2);
+      if (e.def.behavior !== 'chase' && e.def.behavior !== 'ranged') {
+        this.updateAi(e, dtMs, dist, los);
+      } else if (e.def.behavior === 'ranged') {
+        if (e.windupLeft > 0) {
+          e.windupLeft -= dtMs;
+          const total = e.def.windupMs ?? 300;
+          const l = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+          e.tele = { kind: 'lines', x: e.x, y: e.y, angles: [Math.atan2(this.py - e.y, this.px - e.x)], len: Math.min(240, l), w: 2, r: 0, k: 1 - e.windupLeft / total, total };
+          if (e.windupLeft <= 0) { e.windupLeft = 0; e.tele = null; this.fireBolt(e); }
+          continue;
+        }
+        const pref = e.def.preferredRangePx ?? 160;
+        if (los && dist < pref - 40) {
+          const n = this.awayFromPlayer(e);
+          this.moveEnemy(e, n.x * this.enemySpeed(e) * dt, n.y * this.enemySpeed(e) * dt);
+        } else if (!los || dist > pref + 40) {
+          this.stepToward(e, los, this.enemySpeed(e) * dt);
+        }
+        if (los && e.fireCd <= 0 && dist < pref + 140) e.windupLeft = e.def.windupMs ?? 300;
+
+      } else {
+        this.stepToward(e, los, this.enemySpeed(e) * dt);
+      }
+    }
+
+    // keep enemies from stacking on each other
+    for (let i = 0; i < this.enemies.length; i++) {
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const a = this.enemies[i], b = this.enemies[j];
+        if (a.def.speed === 0 || b.def.speed === 0 || a.st === 'act' || b.st === 'act') continue;
+        const min = (a.def.size + b.def.size) / 2;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d < min && d > 0.01) {
+          const push = (min - d) / 2;
+          this.moveEnemy(a, (-dx / d) * push, (-dy / d) * push);
+          this.moveEnemy(b, (dx / d) * push, (dy / d) * push);
+        }
+      }
+    }
+  }
+
+  /** Move straight at the player when the line is clear, otherwise follow the flow field around walls. */
+  stepToward(e: Enemy, los: boolean, step: number): void {
+    let tx = this.px, ty = this.py;
+    if (!los) {
+      const c = Math.floor(e.x / TILE), r = Math.floor(e.y / TILE);
+      const nxt = this.flow.at(c, r) < UNREACHABLE ? this.flow.next((cc, rr) => this.solidTile(cc, rr), c, r) : null;
+      if (nxt) {
+        tx = (nxt.c + 0.5) * TILE; ty = (nxt.r + 0.5) * TILE;
+        // if the enemy is off-centre in its tile, first re-centre on the blocked axis so its box clears corners
+        const cx = (c + 0.5) * TILE, cy = (r + 0.5) * TILE;
+        if (nxt.c !== c && Math.abs(e.y - cy) > 2 && this.boxHitsWall(e.x + Math.sign(tx - e.x) * 4, e.y, e.def.size / 2)) tx = e.x, ty = cy;
+        else if (nxt.r !== r && Math.abs(e.x - cx) > 2 && this.boxHitsWall(e.x, e.y + Math.sign(ty - e.y) * 4, e.def.size / 2)) tx = cx, ty = e.y;
+      }
+    }
+    const dx = tx - e.x, dy = ty - e.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 1) this.moveEnemy(e, (dx / d) * Math.min(step, d), (dy / d) * Math.min(step, d));
+  }
+
+  /** The status an enemy's attack of this kind inflicts on the player, if its floor has been reached. */
+  enemyFx(e: Enemy, kind: 'contact' | 'bolt' | 'blast' | 'slam' | 'ring'): { status: StatusId; ms?: number } | undefined {
+    const f = e.def.inflict?.[kind];
+    return f && this.floor >= f.fromFloor ? { status: f.status, ms: f.ms } : undefined;
+  }
+
+  fireBolt(e: Enemy): void {
+    const d = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+    const sp = e.def.boltSpeed ?? 200;
+    const r = e.def.boltRadius ?? 5;
+    const fx = this.enemyFx(e, 'bolt');
+    const stroke = e.def.boltColor ? parseInt(e.def.boltColor.replace('#', ''), 16) : 0xb48cd8;
+    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.dmgOf(e.def.boltDamage ?? 1), fill: 0x1a0f2e, stroke, fx });
+    e.fireCd = (e.def.fireCooldownMs ?? 1500) * e.cdm;
+  }
+
+  enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8, fx?: { status: StatusId; ms?: number }): void {
+    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg, fill: 0x1a0f2e, stroke, fx });
+  }
+
+  setSt(e: Enemy, st: Enemy['st']): void {
+    e.st = st; e.stT = 0;
+    if (st === 'move' || st === 'rec') e.tele = null;
+  }
+
+  /** Bosses (guardian / curator) never telegraph for less than feel.boss.minTelegraphMs. */
+  teleMs(e: Enemy, total: number): number {
+    return e.def.behavior === 'guardian' ? Math.max(total, this.tuning.feel.boss.minTelegraphMs) : total;
+  }
+
+  teleLines(e: Enemy, angles: number[], len: number, w: number, total: number): void {
+    total = this.teleMs(e, total);
+    e.tele = { kind: 'lines', x: e.x, y: e.y, angles, len, w, r: 0, k: 0, total };
+  }
+
+  teleCircle(e: Enemy, x: number, y: number, r: number, total: number): void {
+    total = this.teleMs(e, total);
+    e.tele = { kind: 'circle', x, y, angles: [], len: 0, w: 0, r, k: 0, total };
+  }
+
+  /** Straight dash used by chargers and the guardian. Returns true when the dash is over. */
+  dashStep(e: Enemy, dt: number, maxPx: number): boolean {
+    const sp = (e.def.dashSpeed ?? 400) * dt;
+    const bx = e.x, by = e.y;
+    this.moveEnemy(e, e.dx * sp, e.dy * sp);
+    const moved = Math.hypot(e.x - bx, e.y - by);
+    e.vx = e.vy = 0;
+    e.combo += moved; // distance travelled while dashing
+    return moved < sp * 0.4 || e.combo >= maxPx;
+  }
+
+  /** New enemy behaviours. Every dangerous move: visible red telegraph (>= 600 ms), locked direction, then a recovery window. */
+  updateAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
+    const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
+    e.stT += dtMs;
+    if (e.tele) e.tele.k = Math.min(1, e.stT / Math.max(1, e.tele.total));
+    const aimAt = () => { const l = Math.hypot(this.px - e.x, this.py - e.y) || 1; e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l; };
+    switch (d.behavior) {
+      case 'spitter': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 650)) {
+            const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = degToRad(d.fanDeg ?? 24);
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8, this.enemyFx(e, 'bolt'));
+            e.fireCd = (d.fireCooldownMs ?? 2300) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        const pref = d.preferredRangePx ?? 150;
+        if (los && dist < pref - 40) { const n = this.awayFromPlayer(e); this.moveEnemy(e, n.x * sp * dt, n.y * sp * dt); }
+        else if (!los || dist > pref + 40) this.stepToward(e, los, sp * dt);
+        if (los && e.fireCd <= 0 && dist < pref + 120) {
+          aimAt(); this.setSt(e, 'wind');
+          const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = degToRad(d.fanDeg ?? 24);
+          this.teleLines(e, Array.from({ length: n }, (_, i) => a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0)), 280, 3, d.windupMs ?? 650);
+        }
+        return;
+      }
+      case 'turret': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) {
+            e.pat++;
+            const a0 = Math.atan2(e.dy, e.dx);
+            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
+            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
+            e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        if (los && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind');
+          const a0 = Math.atan2(e.dy, e.dx);
+          this.teleLines(e, (e.pat + 1) % 3 === 0 ? Array.from({ length: 8 }, (_, i) => a0 + (i * Math.PI) / 4) : [a0], (e.pat + 1) % 3 === 0 ? 120 : 420, 3, d.windupMs ?? 750);
+        }
+        return;
+      }
+      case 'charger': {
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) { this.setSt(e, 'act'); e.tele = null; e.combo = 0; }
+          return;
+        }
+        if (e.st === 'act') { if (this.dashStep(e, dt, d.dashMaxPx ?? 300)) { this.setSt(e, 'rec'); } return; }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 1000)) { e.fireCd = (d.fireCooldownMs ?? 1200) * e.cdm; this.setSt(e, 'move'); } return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 250) && dist > 60 && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 300, d.size, d.windupMs ?? 750);
+        }
+        return;
+      }
+      case 'bomber': {
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          if (e.stT >= (d.fuseMs ?? 800)) {
+            const r = d.blastRadiusPx ?? 58;
+            this.fxRing(e.x, e.y, 8, r, 260, 0xffa030);
+            this.fxBurst(e.x, e.y, r, 0xff7a1a);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.dmgOf(d.blastDamage ?? 1), null, this.enemyFx(e, 'blast'));
+            this.damageEnemy(e, 9999, 0, 0, 0, 0);
+          }
+          return;
+        }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 54)) { this.setSt(e, 'wind'); this.teleCircle(e, e.x, e.y, d.blastRadiusPx ?? 58, d.fuseMs ?? 800); }
+        return;
+      }
+      case 'guardian': { this.guardianAi(e, dtMs, dist, los); return; }
+      default: return;
+    }
+  }
+
+  guardPatterns(e: Enemy): Array<'slam' | 'ring' | 'charge'> {
+    if (e.type === 'boss') return ['slam', 'ring', 'charge'];
+    if (this.floor <= 1) return ['slam'];
+    if (this.floor === 2) return ['slam', 'ring'];
+    return ['slam', 'ring', 'charge'];
+  }
+
+  guardianAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
+    const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
+    if (!e.phase2 && d.phase2Hp && e.hp <= e.maxHp * d.phase2Hp) {
+      // phase change: cancel whatever was coming, stagger for a beat (free hits), then the faster pattern starts
+      e.phase2 = true; this.fxRing(e.x, e.y, 10, 120, 400, 0xff3a5a); this.showBanner('館長發怒了！第二階段');
+      this.setSt(e, 'rec'); e.tele = null; e.ty = 0; e.dy = 0; e.combo = 0;
+      e.stT = (d.recoverMs ?? 600) - this.tuning.feel.boss.phasePauseMs;
+      this.bus.emit({ type: 'squash', id: e.id, amount: -0.35 });
+      this.shake(160, 0.005);
+    }
+    const mult = e.phase2 ? (d.phase2PauseMult ?? 0.6) : 1;
+    const startSlam = (windup: number) => {
+      // target is locked at the wind-up start: a visible circle you can simply walk out of
+      e.tx = this.px; e.ty = this.py;
+      this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.slamRadiusPx ?? 66, windup);
+    };
+    if (e.st === 'wind') {
+      const total = e.tele?.total ?? 800;
+      if (e.stT < total) return;
+      const pat = this.guardPatterns(e)[(e.pat - 1 + 30) % this.guardPatterns(e).length];
+      if (pat === 'slam') {
+        const r = d.slamRadiusPx ?? 66;
+        this.fxRing(e.tx, e.ty, 6, r, 260, 0xff5a3a);
+        this.fxBurst(e.tx, e.ty, r, 0xff3a2a);
+        this.shake(120, 0.006);
+        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.dmgOf(d.slamDamage ?? 1), null, this.enemyFx(e, 'slam'));
+        e.combo = 0;
+        if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(650, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
+        e.dy = 0; this.setSt(e, 'rec'); return;
+      }
+      if (pat === 'ring') {
+        const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0);
+        const off = (e.pat % 2) * (Math.PI / n);
+        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a, this.enemyFx(e, 'ring'));
+        this.fxRing(e.x, e.y, 10, 60, 240, 0xff7a9a);
+        this.setSt(e, 'rec'); return;
+      }
+      this.setSt(e, 'act'); e.combo = 0; return; // charge
+    }
+    if (e.st === 'act') { if (this.dashStep(e, dt, d.dashMaxPx ?? 280)) { this.setSt(e, 'rec'); e.ty = -1; } return; } // ty = -1: recovering from a charge (longer)
+    if (e.st === 'rec') {
+      if (e.stT >= (e.ty === -1 ? (d.chargeRecoverMs ?? 900) : (d.recoverMs ?? 600))) { e.ty = 0; this.setSt(e, 'move'); }
+      return;
+    }
+    // move: chase until the pause is over, then pick the next pattern (fixed order, so it can be learned)
+    this.stepToward(e, los, sp * dt);
+    if (e.stT >= (d.pauseMs ?? 1400) * e.cdm * mult && (los || dist < 200)) {
+      const pats = this.guardPatterns(e);
+      const pat = pats[e.pat % pats.length];
+      e.pat++;
+      const l = Math.hypot(this.px - e.x, this.py - e.y) || 1;
+      e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l;
+      if (pat === 'slam') startSlam(d.slamWindupMs ?? 900);
+      else if (pat === 'ring') {
+        this.setSt(e, 'wind');
+        const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0), off = (e.pat % 2) * (Math.PI / n);
+        e.tele = { kind: 'lines', x: e.x, y: e.y, angles: Array.from({ length: n }, (_, i) => off + (i * 2 * Math.PI) / n), len: 110, w: 3, r: 0, k: 0, total: this.teleMs(e, d.ringWindupMs ?? 750) };
+      } else { this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 280, d.size, d.windupMs ?? 800); }
+    }
+  }
+
+  updateBolts(dt: number): void {
+    const half = this.tuning.player.size / 2;
+    for (const b of [...this.bolts]) {
+      b.x += b.vx * dt; b.y += b.vy * dt;
+      let gone = this.solidAt(b.x, b.y);
+      if (!gone && Math.abs(b.x - this.px) < half + b.r && Math.abs(b.y - this.py) < half + b.r) {
+        if (this.hurtPlayer(b.x - b.vx * 0.05, b.y - b.vy * 0.05, b.dmg, null, b.fx)) gone = true;
+      }
+      if (gone) { this.bolts = this.bolts.filter((k) => k !== b); }
+    }
+  }
+
+  /** Doors, treasure pickup and exit stairs. */
+  checkRoomEvents(): void {
+    const node = this.layout.rooms[this.roomId];
+    if (!this.doorsLocked) {
+      const edge = TILE * 0.6;
+      let dir: Dir | null = null;
+      if (this.px < edge) dir = 'w';
+      else if (this.px > COLS * TILE - edge) dir = 'e';
+      else if (this.py < edge) dir = 'n';
+      else if (this.py > ROWS * TILE - edge) dir = 's';
+      if (dir && node.doors[dir] >= 0) { this.enterRoom(node.doors[dir], OPPOSITE[dir]); return; }
+    }
+    if (node.type === 'treasure' && !this.collected.has(this.roomId)) {
+      const p = this.findMarker('T');
+      if (p && Math.hypot(p.x - this.px, p.y - this.py) < 22) {
+        this.collected.add(this.roomId);
+        this.pages++;
+        this.showBanner('書頁 +1');
+        this.drawRoom();
+        this.drawMinimap();
+        const run = this.tuning.run;
+        const tonic = this.tonicForce ?? rewardRng(this.seed, this.floor, this.roomId, 'treasure-kind')() < run.treasureTonicChance;
+        if (tonic) {
+          // some treasure rooms hold a restorative instead of a card
+          this.hp = Math.min(this.maxHp(), this.hp + run.tonicHeal);
+          this.gold += run.tonicGold;
+          this.showBanner(`墨水補劑：生命 +${run.tonicHeal}，墨錠 +${run.tonicGold}`);
+          this.floatText(this.px, this.py - 24, `+${run.tonicHeal} 生命`, '#7fff8a');
+          return;
+        }
+        this.openChoice('treasure', rollOffer(this.seed, this.floor, this.roomId, 'treasure', this.tuning.cards.offerWeights));
+        return;
+      }
+    }
+    if (node.type === 'exit' && this.cleared.has(this.roomId)) {
+      const p = this.findMarker('X');
+      if (p && Math.abs(p.x - this.px) < 16 && Math.abs(p.y - this.py) < 16) this.nextFloor();
+    }
+  }
+
+  /** Aim direction: toward the mouse cursor (full 360°) once the mouse has moved; otherwise the last movement direction. */
+  updateAim(): void {
+    if (this.mouseSeen && this.cursorWorld) {
+      const dx = this.cursorWorld.x - this.px, dy = this.cursorWorld.y - this.py;
+      const d = Math.hypot(dx, dy);
+      if (d > 4) this.aim = { x: dx / d, y: dy / d };
+    } else {
+      this.aim = { ...this.facing };
+    }
+  }
+
+  startAttack(): boolean {
+    this.updateAim();
+    const w = this.weaponId === 'practice' ? null : this.tuning.weapons[this.weaponId];
+    // 羽毛筆短劍 combo: swings within (cooldown + windowMs) of the last one chain 1 -> 2 -> finisher
+    let sw: SwingStats = this.weaponStats(this.weaponId);
+    let step = 0;
+    if (w?.combo) {
+      const chained = this.sinceSwing <= this.curSwing.cooldownMs + w.combo.windowMs;
+      step = chained && this.comboStep >= 0 && this.comboStep < w.combo.hits - 1 ? this.comboStep + 1 : 0;
+    }
+    const finisher = !!w?.combo && step === w.combo.hits - 1;
+    const cs = this.tuning.stamina.costs;
+    if (w?.kind === 'throw' && this.booms.length >= (w.maxBooks ?? 2)) return false;   // both books are still in the air: the throw simply waits
+    const cost = this.weaponId === 'quill' ? (finisher ? cs.quillFinisher : cs.quill) : cs[this.weaponId];
+    if (!this.spend(cost)) return false;   // can't afford it: feedback (bar flash + 體力不足), the input is NOT silently eaten
+    if (w?.combo) {
+      this.comboStep = step;
+      if (finisher) sw = { ...w.combo.finisher };
+    } else {
+      this.comboStep = this.weaponId === 'scissors' ? (this.comboStep === 0 ? 1 : 0) : 0;   // scissors alternate left / right blade
+    }
+    this.curSwing = sw;
+    this.sinceSwing = 0;
+    this.swingCrit = this.critReady;
+    this.critReady = false;
+    this.attackCd = sw.cooldownMs / this.stats.atkSpeedMult;
+    this.attackDir = { ...this.aim };
+    this.attackHit.clear();
+    this.attackBuffer = 0;
+    this.swings++;
+    if (w?.kind === 'ranged') {
+      // 墨水筆: an ink bolt that travels; hits the first enemy it touches
+      this.attackActive = 0;
+      this.attackSwing = 90;
+      this.attackSwingTotal = 90;
+      const r = w.boltRadius ?? 5;
+      const sp = w.boltSpeed ?? 400;
+      const sx = this.px + this.aim.x * 14, sy = this.py + this.aim.y * 14;
+      this.playerBolts.push({ x: sx, y: sy, vx: this.aim.x * sp, vy: this.aim.y * sp, r, dist: 0, maxDist: sw.rangePx, pierce: this.stats.pierce, hit: new Set(), sw, fill: 0x2b1b55, stroke: 0x9fe8ff });
+    } else if (w?.kind === 'lob') {
+      // 卷軸法杖: lob an ink ball to the cursor; it lands after flightMs and leaves a puddle
+      this.attackActive = 0; this.attackSwing = 110; this.attackSwingTotal = 110;
+      this.lobAt(this.lobTarget(w.rangePx), w.flightMs ?? 380, w.impactRadiusPx ?? 34, sw, w.puddle, false);
+    } else if (w?.kind === 'throw') {
+      // 迴旋書: flies out, turns around at max range (or a wall), comes back to the player; hits on both legs
+      this.attackActive = 0; this.attackSwing = 80; this.attackSwingTotal = 80;
+      this.booms.push({ x: this.px + this.aim.x * 14, y: this.py + this.aim.y * 14, dx: this.aim.x, dy: this.aim.y, phase: 'out', dist: 0, max: w.rangePx * this.stats.rangeMult, hit: new Set(), sw, spin: 0, age: 0 });
+    } else {
+      this.attackActive = sw.activeMs;
+      this.attackSwing = sw.swingMs;
+      this.attackSwingTotal = Math.max(1, sw.swingMs);
+    }
+    this.bus.emit({ type: 'attack', id: 0, angle: Math.atan2(this.aim.y, this.aim.x), weapon: this.weaponId, stretch: this.tuning.feel.squash.attackStretch });
+    return true;
+  }
+
+  /** Base swing stats of a weapon slot (practice = the legacy tuning.attack block, used by the M0 feel room). */
+  weaponStats(id: WeaponSlot): SwingStats {
+    if (id === 'practice') {
+      const a = this.tuning.attack;
+      return { damage: a.damage, rangePx: a.rangePx, arcDeg: a.arcDeg, cooldownMs: a.cooldownMs, activeMs: a.activeMs, swingMs: a.swingMs, hitStopMs: a.hitStopMs, knockbackSpeed: a.knockbackSpeed, enemyStunMs: a.enemyStunMs };
+    }
+    const w = this.tuning.weapons[id];
+    return { damage: w.damage, rangePx: w.rangePx, arcDeg: w.arcDeg, cooldownMs: w.cooldownMs, activeMs: w.activeMs, swingMs: w.swingMs, hitStopMs: w.hitStopMs, knockbackSpeed: w.knockbackSpeed, enemyStunMs: w.enemyStunMs, fx: w.inflict };
+  }
+
+  weaponName(id: WeaponSlot): string {
+    return id === 'practice' ? '練習木劍' : this.tuning.weapons[id].name;
+  }
+
+  setWeapon(id: WeaponSlot, announce: boolean): void {
+    this.weaponId = id;
+    this.curSwing = this.weaponStats(id);
+    this.comboStep = -1;
+    this.sinceSwing = 1e9;
+    this.booms = []; this.whirl = null; this.lobs = [];
+    if (id !== 'practice' && !this.weaponsSeen.has(id)) {
+      this.weaponsSeen.add(id);
+      try { window.localStorage.setItem(WEAPONS_KEY, JSON.stringify([...this.weaponsSeen])); } catch { /* private mode: the weapon codex just won't persist */ }
+    }
+    if (announce) this.showBanner(`裝備：${this.weaponName(id)}`);
+  }
+
+  secKind(): SecKind {
+    return SEC_KIND[this.weaponId] ?? 'thrust';
+  }
+
+  secDef() {
+    return this.tuning.weapons[this.weaponId === 'practice' ? 'quill' : this.weaponId].secondary;
+  }
+
+  secSwing(): SwingStats {
+    const s = this.secDef();
+    return { damage: s.damage, rangePx: s.rangePx ?? 0, arcDeg: s.arcDeg ?? 0, cooldownMs: s.cooldownMs, activeMs: 0, swingMs: 0, hitStopMs: s.hitStopMs, knockbackSpeed: s.knockbackSpeed, enemyStunMs: s.enemyStunMs, fx: s.inflict };
+  }
+
+  updateSecondary(dtMs: number): void {
+    const sd = this.secDef(), kind = this.secKind();
+    const held = this.rightDown || this.keyK;
+    const free = this.dodgeT < 0 && this.stunLeft <= 0;
+    if (this.sec.state === 'charge') {
+      if (!free) { this.sec.state = 'none'; this.refund(this.secPaid); return; }       // hurt / dodge cancels the charge (stamina refunded)
+      this.sec.t += dtMs;
+      if (!held || this.sec.t >= (sd.chargeMs ?? 700)) this.releaseSlam();
+      return;
+    }
+    if (this.sec.state === 'thrust') return;
+    if (this.secBuffer <= 0 || this.secCd > 0 || !free) return;
+    const scs = this.tuning.stamina.costs;
+    const scost = scs[kind];
+    if (!this.spend(scost)) { this.secBuffer = 0; return; }
+    this.secPaid = scost * this.stats.staminaCostMult;
+    this.updateAim();
+    this.secBuffer = 0;
+    this.attackActive = 0; this.attackSwing = 0; this.attackBuffer = 0;
+    this.attackCd = Math.max(this.attackCd, 200);
+    this.swingCrit = this.critReady; this.critReady = false;
+    if (kind === 'slam') { this.sec.state = 'charge'; this.sec.t = 0; return; }
+    this.secCd = sd.cooldownMs; this.secUses++;
+    if (kind === 'thrust') {
+      this.sec = { state: 'thrust', t: 0, dx: this.aim.x, dy: this.aim.y, sx: this.px, sy: this.py, power: 1, hit: new Set() };
+      this.attackDir = { ...this.aim };
+      return;
+    }
+    this.attackDir = { ...this.aim };
+    if (kind === 'lasso') { this.doLasso(sd); return; }
+    if (kind === 'snip') { this.doSnip(sd); return; }
+    if (kind === 'drench') {
+      this.attackSwing = 110; this.attackSwingTotal = 110;
+      this.lobAt(this.lobTarget(sd.rangePx ?? 210), sd.flightMs ?? 420, sd.impactRadiusPx ?? 48, this.secSwing(), sd.puddle, true);
+      return;
+    }
+    if (kind === 'whirl') { this.startWhirl(sd); return; }
+    // spread: a fan of short-range ink pellets
+    const n = sd.pellets ?? 5, spread = degToRad(sd.spreadDeg ?? 46), a0 = Math.atan2(this.aim.y, this.aim.x);
+    const sw = this.secSwing();
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (i - (n - 1) / 2) * (n > 1 ? spread / (n - 1) : 0);
+      const sx = this.px + Math.cos(a) * 14, sy = this.py + Math.sin(a) * 14, sp = sd.boltSpeed ?? 460;
+      this.playerBolts.push({ x: sx, y: sy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 4, dist: 0, maxDist: sd.rangePx ?? 230, pierce: this.stats.pierce, hit: new Set(), sw, fill: 0x2b1b55, stroke: 0xb89cff });
+    }
+    this.bus.emit({ type: 'fan', a: a0, spread, len: sd.rangePx ?? 230 });
+    this.attackDir = { ...this.aim };
+    this.attackSwing = 90; this.attackSwingTotal = 90;
+  }
+
+  angleOk(e: Enemy, a0: number, halfRad: number): boolean {
+    const dx = e.x - this.px, dy = e.y - this.py, d = Math.hypot(dx, dy), er = e.def.size / 2;
+    const slack = d > er ? Math.asin(Math.min(1, er / d)) : Math.PI;
+    return Math.abs(wrapAngle(Math.atan2(dy, dx) - a0)) <= halfRad + slack;
+  }
+
+  /** Instant sector hit (secondary attacks). Returns how many enemies it hit. */
+  sectorHit(sw: SwingStats, dir: { x: number; y: number }, range: number, arcDeg: number, hit: Set<number>): number {
+    const a0 = Math.atan2(dir.y, dir.x), half = degToRad(arcDeg / 2);
+    let n = 0;
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || hit.has(e.id)) continue;
+      const d = Math.hypot(e.x - this.px, e.y - this.py);
+      if (d > range + e.def.size / 2 || !this.angleOk(e, a0, half)) continue;
+      hit.add(e.id); this.attackHits++; n++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, sw.damage, d > 0.5 ? (e.x - this.px) / d : dir.x, d > 0.5 ? (e.y - this.py) / d : dir.y, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+    return n;
+  }
+
+  /** Yank an enemy toward the player (stops pullTo px away). Guardians and turrets don't budge. */
+  pullEnemy(e: Enemy, maxSpeed: number, stopPx: number): void {
+    if (!this.enemies.includes(e) || e.def.armor || e.def.behavior === 'turret') return;
+    const dx = this.px - e.x, dy = this.py - e.y, d = Math.hypot(dx, dy) || 1;
+    const need = d - stopPx - e.def.size / 2;
+    if (need < 2) return;
+    const v = Math.min(maxSpeed, Math.sqrt(2 * 900 * need));   // enemy knockback decays at 900 px/s^2
+    e.vx = (dx / d) * v; e.vy = (dy / d) * v;
+    e.stunLeft = Math.max(e.stunLeft, (v / 900) * 1000 + 20); e.windupLeft = 0; e.tele = null;
+  }
+
+  addSlash(a: number, arc: number, r0: number, r1: number, ms: number, color: number, w = 3): void {
+    this.bus.emit({ type: 'slash', a, arc, r0, r1, ms, color, w });
+  }
+
+  /** 捲拉: hook up to maxTargets enemies in a narrow cone and drag them to the player. */
+  doLasso(sd: SecondaryDef): void {
+    const range = (sd.rangePx ?? 150) * this.stats.rangeMult, half = degToRad((sd.arcDeg ?? 56) / 2), a0 = Math.atan2(this.aim.y, this.aim.x);
+    const cand = this.enemies.filter((e) => e.spawnLeft <= 0 && Math.hypot(e.x - this.px, e.y - this.py) <= range + e.def.size / 2 && this.angleOk(e, a0, half))
+      .sort((a, b) => Math.hypot(a.x - this.px, a.y - this.py) - Math.hypot(b.x - this.px, b.y - this.py)).slice(0, sd.maxTargets ?? 3);
+    if (!cand.length) {
+      // whiffed: the stamina comes back and the cooldown is short, so a miss never costs much
+      this.refund(this.secPaid); this.secCd = 450; this.secUses--;
+      this.floatText(this.px, this.py - 26, '落空', '#cfc3a0');
+      this.addSlash(a0, 0, 10, range * 0.55, 160, 0x9a8aa8, 2);
+      return;
+    }
+    const sw = this.secSwing();
+    this.addSlash(a0, 0, 10, Math.min(range, Math.max(...cand.map((e) => Math.hypot(e.x - this.px, e.y - this.py)))), 200, 0xe86a8a, 4);
+    for (const e of cand) {
+      const d = Math.hypot(e.x - this.px, e.y - this.py) || 1, sx = e.x, sy = e.y;
+      this.attackHits++;
+      this.hitEnemy(e, sd.damage, (e.x - this.px) / d, (e.y - this.py) / d, sw);
+      this.pullEnemy(e, sd.pullSpeed ?? 560, sd.pullToPx ?? 40);
+      this.spawnHitSpark(sx, sy);
+    }
+    this.hitStopLeft = Math.max(this.hitStopLeft, sd.hitStopMs);
+  }
+
+  /** 雙剪: two wide crossing cuts, a moment apart (each can hit and re-apply bleed). */
+  doSnip(sd: SecondaryDef): void {
+    const sw = this.secSwing(), range = (sd.rangePx ?? 60) * this.stats.rangeMult, arc = sd.arcDeg ?? 170;
+    const dir = { ...this.aim }, a0 = Math.atan2(dir.y, dir.x);
+    const cut = (flip: number) => {
+      if (this.dead) return;
+      this.sectorHit(sw, dir, range, arc, new Set());
+      this.addSlash(a0 + flip * 0.55, degToRad(arc * 0.55), range - 18, range, 150, 0xe8f2ff, 4);
+    };
+    cut(-1);
+    this.delayed.push({ t: sd.gapMs ?? 130, fn: () => cut(1) });
+  }
+
+  updateDelayed(dtMs: number): void {
+    for (const d of [...this.delayed]) {
+      d.t -= dtMs;
+      if (d.t <= 0) { this.delayed = this.delayed.filter((q) => q !== d); d.fn(); }
+    }
+  }
+
+  /** Where a lobbed ink ball lands: the cursor, clamped to range and stopped at the first wall. */
+  lobTarget(range: number): { x: number; y: number } {
+    const maxR = range * this.stats.rangeMult;
+    let dx = this.aim.x, dy = this.aim.y, d = maxR * 0.7;
+    if (this.mouseSeen && this.cursorWorld) { dx = this.cursorWorld.x - this.px; dy = this.cursorWorld.y - this.py; d = Math.hypot(dx, dy); }
+    if (d < 1) { dx = this.aim.x; dy = this.aim.y; d = 1; }
+    const ux = dx / d, uy = dy / d, lim = Math.min(d, maxR);
+    let t = 0;
+    for (let s = 6; s <= lim; s += 6) { if (this.solidAt(this.px + ux * s, this.py + uy * s)) break; t = s; }
+    return { x: this.px + ux * t, y: this.py + uy * t };
+  }
+
+  lobAt(tgt: { x: number; y: number }, flightMs: number, rad: number, sw: SwingStats, def: PuddleDef | undefined, big: boolean): void {
+    this.lobs.push({ x0: this.px, y0: this.py, x1: tgt.x, y1: tgt.y, t: 0, total: flightMs, rad, sw, def, big });
+  }
+
+  updateLobs(dtMs: number): void {
+    for (const l of [...this.lobs]) {
+      l.t += dtMs;
+      if (l.t < l.total) continue;
+      this.lobs = this.lobs.filter((q) => q !== l);
+      this.fxRing(l.x1, l.y1, 6, l.rad, 280, l.big ? 0x7ad33a : 0x58c4a8);
+      this.fxBurst(l.x1, l.y1, l.rad, l.big ? 0x7ad33a : 0x58c4a8);
+      for (const e of [...this.enemies]) {
+        const d = Math.hypot(e.x - l.x1, e.y - l.y1);
+        if (e.spawnLeft > 0 || d > l.rad + e.def.size / 2) continue;
+        this.attackHits++;
+        const sx = e.x, sy = e.y;
+        this.hitEnemy(e, l.sw.damage, d > 0.5 ? (e.x - l.x1) / d : this.aim.x, d > 0.5 ? (e.y - l.y1) / d : this.aim.y, l.sw);
+        this.hitStopLeft = Math.max(this.hitStopLeft, l.sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+      }
+      if (l.def) {
+        this.puddles.push({ x: l.x1, y: l.y1, r: l.def.radiusPx, left: l.def.durationMs, total: l.def.durationMs, tick: 0, def: l.def, big: l.big });
+        const same = this.puddles.filter((p) => p.big === l.big);
+        for (let i = 0; i < same.length - l.def.max; i++) this.puddles = this.puddles.filter((p) => p !== same[i]);
+      }
+    }
+  }
+
+  updatePuddles(dtMs: number): void {
+    for (const p of [...this.puddles]) {
+      p.left -= dtMs; p.tick -= dtMs;
+      if (p.tick <= 0) {
+        p.tick += p.def.tickMs;
+        for (const e of [...this.enemies]) {
+          if (e.spawnLeft > 0 || Math.hypot(e.x - p.x, e.y - p.y) > p.r + e.def.size / 4) continue;
+          this.applyEnemyStatus(e, p.def.status, p.def.ms, p.def.power > 0 ? p.def.power : undefined);
+          this.damageEnemy(e, p.def.dmg * this.stats.dmgMult * this.weakMult(), 0, 0, 0, 0);
+        }
+      }
+      if (p.left <= 0) this.puddles = this.puddles.filter((q) => q !== p);
+    }
+  }
+
+  boomHit(b: Boom): void {
+    const half = this.tuning.weapons.boomerang.boltRadius ?? 10;
+    const dir = b.phase === 'out' ? { x: b.dx, y: b.dy } : (() => { const d = Math.hypot(this.px - b.x, this.py - b.y) || 1; return { x: (this.px - b.x) / d, y: (this.py - b.y) / d }; })();
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || b.hit.has(e.id)) continue;
+      if (Math.abs(e.x - b.x) > e.def.size / 2 + half || Math.abs(e.y - b.y) > e.def.size / 2 + half) continue;
+      b.hit.add(e.id); this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, b.sw.damage, dir.x, dir.y, b.sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, b.sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+  }
+
+  updateBooms(dt: number, dtMs: number): void {
+    const wd = this.tuning.weapons.boomerang;
+    for (const b of [...this.booms]) {
+      b.age += dtMs; b.spin += dt * 16;
+      const sp = (b.phase === 'out' ? wd.outSpeed : wd.backSpeed) ?? 450, total = sp * dt, steps = Math.max(1, Math.ceil(total / 4));
+      let caught = false;
+      for (let i = 0; i < steps && !caught; i++) {
+        const s = total / steps;
+        if (b.phase === 'out') {
+          const nx = b.x + b.dx * s, ny = b.y + b.dy * s;
+          if (this.solidAt(nx, ny) || b.dist >= b.max) { b.phase = 'back'; b.hit.clear(); }
+          else { b.x = nx; b.y = ny; b.dist += s; }
+        } else {
+          const tx = this.px - b.x, ty = this.py - b.y, d = Math.hypot(tx, ty);
+          if (d < 16) { caught = true; break; }
+          b.x += (tx / d) * Math.min(s, d); b.y += (ty / d) * Math.min(s, d);
+        }
+        this.boomHit(b);
+      }
+      if (caught || b.age > 4000) {
+        this.booms = this.booms.filter((q) => q !== b);
+        if (caught && (wd.catchRefund ?? 0) > 0 && this.stamina < this.tuning.stamina.max) {
+          this.stamina = Math.min(this.tuning.stamina.max, this.stamina + (wd.catchRefund ?? 0)); this.updateExhausted();
+          this.fxBurst(this.px, this.py, 14, 0xe8b04a); this.beep(780, 50, 'triangle', 0.03);
+        }
+      }
+    }
+  }
+
+  startWhirl(sd: SecondaryDef): void {
+    this.whirl = { left: sd.durationMs ?? 2400, total: sd.durationMs ?? 2400, ang: Math.atan2(this.aim.y, this.aim.x), rehit: new Map(), sw: this.secSwing(), orbit: sd.orbitPx ?? 54, radius: sd.hitRadiusPx ?? 16, rehitMs: sd.rehitMs ?? 350 };
+    this.fxRing(this.px, this.py, 8, (sd.orbitPx ?? 54) + 14, 260, 0xe8b04a);
+  }
+
+  whirlBooks(): Array<{ x: number; y: number }> {
+    const w = this.whirl;
+    return w ? [0, Math.PI].map((o) => ({ x: this.px + Math.cos(w.ang + o) * w.orbit, y: this.py + Math.sin(w.ang + o) * w.orbit })) : [];
+  }
+
+  updateWhirl(dtMs: number): void {
+    const w = this.whirl;
+    if (!w) return;
+    w.left -= dtMs;
+    w.ang += (this.tuning.weapons.boomerang.secondary.spinRadPerSec ?? 8) * (dtMs / 1000);
+    for (const [id, ms] of [...w.rehit]) { if (ms - dtMs <= 0) w.rehit.delete(id); else w.rehit.set(id, ms - dtMs); }
+    for (const bk of this.whirlBooks()) {
+      for (const b of [...this.bolts]) if (Math.hypot(b.x - bk.x, b.y - bk.y) < w.radius + b.r + 4) { this.bolts = this.bolts.filter((q) => q !== b); this.fxBurst(b.x, b.y, 10, 0xe8b04a); }
+      for (const e of [...this.enemies]) {
+        if (e.spawnLeft > 0 || w.rehit.has(e.id) || Math.hypot(e.x - bk.x, e.y - bk.y) > w.radius + e.def.size / 2) continue;
+        w.rehit.set(e.id, w.rehitMs); this.attackHits++;
+        const d = Math.hypot(e.x - this.px, e.y - this.py) || 1, sx = e.x, sy = e.y;
+        this.hitEnemy(e, w.sw.damage, (e.x - this.px) / d, (e.y - this.py) / d, w.sw);
+        this.hitStopLeft = Math.max(this.hitStopLeft, w.sw.hitStopMs);
+        this.spawnHitSpark(sx, sy);
+      }
+    }
+    if (w.left <= 0) this.whirl = null;
+  }
+
+  thrustHits(): void {
+    const sd = this.secDef(), sw = this.secSwing();
+    const { dx, dy } = this.sec;
+    const cur = (this.px - this.sec.sx) * dx + (this.py - this.sec.sy) * dy;
+    for (const e of [...this.enemies]) {
+      if (this.sec.hit.has(e.id) || e.spawnLeft > 0) continue;
+      const rx = e.x - this.sec.sx, ry = e.y - this.sec.sy;
+      const along = rx * dx + ry * dy, perp = Math.abs(rx * dy - ry * dx);
+      if (along < -6 || along > cur + 24 + e.def.size / 2 || perp > (sd.widthPx ?? 24) / 2 + e.def.size / 2) continue;
+      this.sec.hit.add(e.id);
+      this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, sw.damage, dx, dy, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+  }
+
+  /** 重壓: release the charge. Power (damage and radius) scales with how long it was held. */
+  releaseSlam(): void {
+    const sd = this.secDef();
+    const power = clamp(this.sec.t / (sd.chargeMs ?? 700), sd.minPower ?? 0.35, 1);
+    const radius = linear(sd.minRadiusPx ?? 56, sd.radiusPx ?? 104, power);
+    const dmg = Math.max(1, Math.round(sd.damage * power));
+    this.sec.state = 'none';
+    this.secCd = sd.cooldownMs; this.secUses++;
+    this.fxRing(this.px, this.py, 10, radius, 300, 0xf0c060);
+    this.fxBurst(this.px, this.py, radius, 0xd9a441);
+    this.shake(140, (sd.shake ?? 0.01) * (0.4 + 0.6 * power));
+    this.attackCd = Math.max(this.attackCd, 300);
+    // the shockwave also wipes enemy projectiles
+    for (const b of [...this.bolts]) if (Math.hypot(b.x - this.px, b.y - this.py) < radius) { this.bolts = this.bolts.filter((q) => q !== b); }
+    const sw: SwingStats = { ...this.secSwing(), knockbackSpeed: sd.knockbackSpeed * (0.5 + 0.5 * power), enemyStunMs: sd.enemyStunMs * power };
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0) continue;
+      const rx = e.x - this.px, ry = e.y - this.py, d = Math.hypot(rx, ry);
+      if (d > radius + e.def.size / 2) continue;
+      this.attackHits++;
+      const sx = e.x, sy = e.y;
+      this.hitEnemy(e, dmg, d > 0.5 ? rx / d : this.aim.x, d > 0.5 ? ry / d : this.aim.y, sw);
+      this.hitStopLeft = Math.max(this.hitStopLeft, sd.hitStopMs);
+      this.spawnHitSpark(sx, sy);
+    }
+    this.sec.power = power;
+  }
+
+  fxRing(x: number, y: number, r0: number, r1: number, ms: number, color: number): void {
+    this.bus.emit({ type: 'ring', x, y, r0, r1, ms, color });
+  }
+
+  updateExhausted(): void {
+    const s = this.tuning.stamina;
+    if (!this.exhausted && this.stamina < s.exhaustedBelow) this.exhausted = true;
+    else if (this.exhausted && this.stamina >= s.exhaustRecover) this.exhausted = false;
+  }
+
+  /** Walking drains slowly (no regen while moving); standing still regenerates faster; spending restarts the regen delay. */
+  updateStamina(dtMs: number, walking: boolean, still: boolean): void {
+    const s = this.tuning.stamina, dt = dtMs / 1000;
+    this.staminaIdle += dtMs;
+    if (walking) {
+      this.staminaIdle = 0;
+      this.stamina = Math.max(0, this.stamina - s.walkDrainPerSec * this.stats.staminaCostMult * dt);
+      if (this.exhausted) this.stamina = Math.min(s.max, this.stamina + s.exhaustedTrickle * dt); // catching your breath while shuffling along
+    } else if (this.staminaIdle >= s.regenDelayMs) {
+      this.stamina = Math.min(s.max, this.stamina + s.regenPerSec * (still ? s.idleRegenMult : 1) * (this.pst.has('fatigue') ? this.tuning.status.player.fatigue.regenMult : 1) * dt);
+    }
+    this.updateExhausted();
+    if (this.exhausted) this.exhaustedMs += dtMs;
+  }
+
+  /** Pay for an action. Returns false (with visible + audible feedback, never a silent drop) when it can't be afforded. */
+  spend(base: number): boolean {
+    const cost = base * this.stats.staminaCostMult;
+    if (this.stamina + 1e-6 < cost) { this.denyStamina(); return false; }
+    this.stamina = Math.max(0, this.stamina - cost);
+    this.staminaIdle = 0; this.staminaSpent += cost;
+    this.updateExhausted();
+    return true;
+  }
+
+  refund(x: number): void {
+    this.stamina = Math.min(this.tuning.stamina.max, this.stamina + x);
+    this.secPaid = 0;
+    this.updateExhausted();
+  }
+
+  denyStamina(): void {
+    if (this.denyCd > 0) return;
+    this.denyCd = 380; this.staminaFlash = 350; this.denied++;
+    this.floatText(this.px, this.py - 26, '體力不足', '#ff8a7a');
+    this.beep(150, 130, 'sawtooth', 0.05, 105);
+  }
+
+  syncBag(): void {
+    this.bag.slots = this.tuning.items.backpackSlots;
+    this.bag.cap = this.tuning.items.stackCap;
+  }
+
+  /** Put an item in the backpack. New item types go to the first empty hotkey slot automatically. */
+  addItem(id: string, n = 1, announce = false): boolean {
+    const def = itemById(id);
+    if (!def || !this.bag.add(id, n)) return false;
+    if (!this.hotbar.includes(id)) { const e = this.hotbar.indexOf(null); if (e >= 0) { this.hotbar[e] = id; this.hotFlash[e] = { ms: 500, color: 0x7fd8ff }; } }
+    if (announce) {
+      const slot = this.hotbar.indexOf(id);
+      this.floatText(this.px, this.py - 26, `+${def.name}${slot >= 0 ? `（${slot + 1}）` : ''}`, def.color);
+      this.beep(660, 70, 'triangle', 0.045, 990);
+    }
+    this.refreshBag();
+    return true;
+  }
+
+  spawnItemDrop(id: string, x: number, y: number): void {
+    let p = this.nearestFloor(x, y);
+    for (let k = 0; k < 4 && this.itemDrops.some((d) => d.roomId === this.roomId && Math.hypot(d.x - p.x, d.y - p.y) < 22); k++) p = this.nearestFloor(p.x + 28, p.y + 14);
+    this.itemDrops.push({ roomId: this.roomId, x: p.x, y: p.y, itemId: id });
+  }
+
+  /** First visit of a combat / treasure room: sometimes a consumable is simply lying there (seeded). */
+  spawnLyingItem(roomId: number): void {
+    const node = this.layout.rooms[roomId];
+    if (node.type === 'exit' && this.floor >= this.runFloors && !this.lying.has(roomId)) {
+      // supply cache at the door of the final room: 濃茶 + 濃縮墨水 before the 館長 fight
+      this.lying.add(roomId);
+      const dx = Math.sign(400 - this.px) || 1;
+      this.spawnItemDrop('st_large', this.px + dx * 46, this.py - 18);
+      this.spawnItemDrop('hp_large', this.px + dx * 46, this.py + 18);
+      return;
+    }
+    if (this.lying.has(roomId) || (node.type !== 'combat' && node.type !== 'treasure')) return;
+    this.lying.add(roomId);
+    const it = this.tuning.items, r = rewardRng(this.seed, this.floor, roomId, 'lying');
+    if (r() >= (node.type === 'combat' ? it.lyingChanceCombat : it.lyingChanceTreasure)) return;
+    const id = rollItemId(r, it.types, this.floor);
+    if (node.type === 'treasure') {
+      const tm = markers(templateById(node.templateId)!).find((m) => m.ch === 'T');
+      const p = tm ? this.nearestFloor((tm.c - 2.5) * TILE, (tm.r + 2) * TILE) : this.nearestFloor(12.5 * TILE, 9 * TILE);
+      this.itemDrops.push({ roomId, x: p.x, y: p.y, itemId: id });
+      return;
+    }
+    for (let tries = 0; tries < 80; tries++) {
+      const c = 2 + Math.floor(r() * (COLS - 4)), rr = 2 + Math.floor(r() * (ROWS - 4));
+      if (this.grid[rr][c] !== FLOOR) continue;
+      const x = (c + 0.5) * TILE, y = (rr + 0.5) * TILE;
+      if (Math.hypot(x - this.px, y - this.py) < 110 || this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 60)) continue;
+      this.itemDrops.push({ roomId, x, y, itemId: id });
+      return;
+    }
+  }
+
+  useHotkey(i: number): void {
+    if (this.dead || this.won || this.isPaused() || i < 0 || i >= HOTBAR_SLOTS) return;
+    const id = this.hotbar[i];
+    if (!id) { this.hotFlash[i] = { ms: 250, color: 0x8a7a9a }; return; }
+    this.useItem(id, i);
+  }
+
+  /** Use one unit. Refused (item kept, with feedback) when it would be wasted at full HP / full stamina. */
+  useItem(id: string, slot = -1): boolean {
+    const def = itemById(id), tun = this.tuning.items.types[id];
+    if (!def || !tun || this.dead || this.won) return false;
+    const flash = (color: number) => { if (slot >= 0) this.hotFlash[slot] = { ms: 320, color }; };
+    const refuse = (msg: string) => { this.itemRefused++; flash(0xff5a4a); this.floatText(this.px, this.py - 26, msg, '#ffb070'); this.beep(190, 110, 'square', 0.04, 140); return false; };
+    if (this.useCd > 0) { flash(0x8a7a9a); return false; }   // the dark overlay on the slot is the feedback
+    if (this.bag.count(id) <= 0) return refuse('沒有了');
+    if (def.kind === 'hp' && this.hp >= this.maxHp()) return refuse('生命已滿');
+    if (def.kind === 'stamina' && this.stamina >= this.tuning.stamina.max - 0.5) return refuse('體力已滿');
+    const cleanseIds: StatusId[] = tun.cleanse === 'all' ? STATUS_DEFS.map((s) => s.id) : ['burn', 'poison', 'bleed'];
+    if (def.kind === 'cleanse' && !this.pst.list.some((s) => cleanseIds.includes(s.id))) return refuse('沒有異常狀態');
+    this.bag.take(id);
+    let msg = `+${tun.amount} ${def.kind === 'hp' ? '生命' : '體力'}`;
+    if (def.kind === 'hp') this.hp = Math.min(this.maxHp(), this.hp + tun.amount);
+    else if (def.kind === 'stamina') { this.stamina = Math.min(this.tuning.stamina.max, this.stamina + tun.amount); this.updateExhausted(); }
+    else { const n = this.cleansePlayer(tun.cleanse ?? 'dot'); msg = tun.cleanse === 'all' ? `淨化 ×${n}` : `解除 ×${n}`; }
+    this.useCd = this.tuning.items.useCooldownMs;
+    this.itemUses++;
+    flash(0x7fff8a);
+    this.fxBurst(this.px, this.py, 22, cssToInt(def.color));
+    this.floatText(this.px, this.py - 26, msg, def.kind === 'hp' ? '#7fff8a' : def.kind === 'stamina' ? '#9fe8ff' : '#bfe8ff');
+    this.beep(520, 90, 'triangle', 0.05, 880);
+    this.refreshBag();
+    return true;
+  }
+
+  /** Bot helper: use the best-fitting item of a kind. */
+  useBest(kind: 'hp' | 'stamina' | 'cleanse'): boolean {
+    if (kind === 'cleanse') {
+      const c = ITEMS.find((d) => d.kind === 'cleanse' && this.bag.count(d.id) > 0);
+      return c ? this.useItem(c.id, this.hotbar.indexOf(c.id)) : false;
+    }
+    const need = kind === 'hp' ? this.maxHp() - this.hp : this.tuning.stamina.max - this.stamina;
+    const opts = ITEMS.filter((d) => d.kind === kind && this.bag.count(d.id) > 0).map((d) => ({ id: d.id, a: this.tuning.items.types[d.id].amount })).sort((a, b) => a.a - b.a);
+    if (!opts.length) return false;
+    return this.useItem((opts.find((o) => o.a >= need) ?? opts[opts.length - 1]).id, this.hotbar.indexOf(opts[0].id));
+  }
+
+  assignHot(slot: number, id: string): void {
+    const prev = this.hotbar[slot], other = this.hotbar.indexOf(id);
+    if (other >= 0 && other !== slot) this.hotbar[other] = prev;
+    this.hotbar[slot] = id;
+    this.hotFlash[slot] = { ms: 450, color: 0x7fd8ff };
+    this.beep(660, 50, 'triangle', 0.035);
+    this.refreshBag();
+  }
+
+  botControl(dtMs: number): void {
+    let best: Enemy | null = null, bd = Infinity;
+    for (const e of this.enemies) if (e.spawnLeft <= 0) { const d = Math.hypot(e.x - this.px, e.y - this.py); if (d < bd) { bd = d; best = e; } }
+    this.botDir = { x: 0, y: 0 };
+    // quaff like a person would: a stamina item when drained, ink when hurt
+    if (this.useCd <= 0) {
+      if (this.stamina < 15 && this.useBest('stamina')) { /* done */ } else if (this.hp <= 2 && this.useBest('hp')) { /* done */ }
+      else if (this.hp <= 3 && this.pst.list.some((s) => s.id === 'burn' || s.id === 'poison' || s.id === 'bleed') && this.useBest('cleanse')) { /* done */ }
+    }
+    if (!best) {
+      this.mouseDown = false;
+      let tgt: ItemDrop | null = null, td = Infinity;
+      for (const d of this.itemDrops) { const dd = Math.hypot(d.x - this.px, d.y - this.py); if (d.roomId === this.roomId && dd < td && this.bag.canAdd(d.itemId)) { td = dd; tgt = d; } }
+      if (tgt && td > 4) this.botDir = { x: (tgt.x - this.px) / td, y: (tgt.y - this.py) / td };
+      return;
+    }
+    this.cursorWorld = { x: best.x, y: best.y }; this.mouseSeen = true;
+    const whip = this.weaponId === 'whip', pen = this.weaponId === 'pen', staff = this.weaponId === 'staff', boom = this.weaponId === 'boomerang', far = pen || staff || boom || whip;
+    const reach = pen ? 280 : whip ? this.curSwing.rangePx * this.stats.rangeMult : staff ? 240 : boom ? 200 * this.stats.rangeMult : this.curSwing.rangePx * this.stats.rangeMult * 1.1 + best.def.size / 2;
+    this.mouseDown = bd <= reach; // like a person: swing when something is in reach
+    const want = pen ? 150 : whip ? this.curSwing.rangePx * this.stats.rangeMult * 0.8 : staff ? 170 : boom ? 140 : this.curSwing.rangePx * (this.weaponId === 'scissors' ? 0.85 : 0.6);
+    const toward = { x: (best.x - this.px) / (bd || 1), y: (best.y - this.py) / (bd || 1) };
+    if (bd > want + 10) this.botDir = toward;
+    else if (far && bd < want - 40) this.botDir = { x: -toward.x, y: -toward.y };
+    // threats: telegraphed attacks + incoming bolts, with a human-ish reaction delay
+    let evade: { x: number; y: number } | null = null;
+    const px = this.px, py = this.py;
+    for (const e of this.enemies) {
+      const t = e.tele; if (!t || evade) continue;
+      if (t.kind === 'circle') {
+        const d = Math.hypot(px - t.x, py - t.y);
+        if (d < t.r + 16) evade = { x: (px - t.x) / (d || 1), y: (py - t.y) / (d || 1) };
+      } else {
+        for (const a of t.angles) {
+          const ux = Math.cos(a), uy = Math.sin(a);
+          const along = (px - t.x) * ux + (py - t.y) * uy, perp = (px - t.x) * uy - (py - t.y) * ux;
+          if (along > -10 && along < t.len + 20 && Math.abs(perp) < t.w / 2 + 18) { const s = perp >= 0 ? 1 : -1; evade = { x: uy * s, y: -ux * s }; break; }
+        }
+      }
+    }
+    for (const b of this.bolts) {
+      if (evade) break;
+      const sp = Math.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
+      const along = (px - b.x) * ux + (py - b.y) * uy, perp = (px - b.x) * uy - (py - b.y) * ux;
+      if (along > 0 && along < 110 && Math.abs(perp) < 20) { const s = perp >= 0 ? 1 : -1; evade = { x: uy * s, y: -ux * s }; }
+    }
+    for (const a of this.botBlind ? [] : this.arrows) {
+      if (evade) break;
+      const ux = Math.sign(a.vx) || 1, along = (px - a.x) * ux, perp = py - a.y;
+      if (along > 0 && along < 150 && Math.abs(perp) < 24) evade = { x: 0, y: perp >= 0 ? 1 : -1 };
+    }
+    // floor traps: step off a tile that is winding up / firing, stay out of an armed arrow lane, and give every trap a wide berth
+    const T = this.tuning.traps;
+    let rx = 0, ry = 0;
+    for (const tr of this.botBlind ? [] : this.floorTraps) {
+      const dx = px - tr.x, dy = py - tr.y, d = Math.hypot(dx, dy) || 1, armed = tr.phase === 'warn' || tr.phase === 'active';
+      if (!evade && armed && (tr.kind === 'blade' || tr.kind === 'vent') && d < (tr.kind === 'vent' ? T.vent.radiusPx + 16 : 34)) evade = { x: dx / d, y: dy / d };
+      if (!evade && armed && tr.kind === 'plate' && tr.lane && Math.abs(py - tr.lane.y0) < 26 && px > Math.min(tr.lane.x0, tr.lane.x1) - 10 && px < Math.max(tr.lane.x0, tr.lane.x1) + 10) evade = { x: 0, y: py >= tr.lane.y0 ? 1 : -1 };
+      const keep = tr.kind === 'vent' ? T.vent.radiusPx + 26 : 52;
+      if (d < keep) { const w = (keep - d) / keep; rx += (dx / d) * w; ry += (dy / d) * w; }
+    }
+    if (!evade && (rx || ry)) {
+      const bx = this.botDir.x + rx * 1.8, by = this.botDir.y + ry * 1.8, bl = Math.hypot(bx, by) || 1;
+      this.botDir = { x: bx / bl, y: by / bl };
+    }
+    if (evade) {
+      this.botReact += dtMs;
+      if (this.botReact >= 220) {
+        this.botDir = evade; // walk out of the danger; roll too when a charge is ready
+        if (this.dodgeCharges > 0 && this.dodgeT < 0) this.dodgeBuffer = Math.max(1, this.tuning.dodge.inputBufferMs);
+      }
+    } else this.botReact = 0;
+  }
+
+  /** Step the simulation without rendering (balance sims). Stops when the room is cleared / the player dies / the run is won. */
+  /** Fixed-step fast-forward (60 Hz) for tests / the balance sim / headless runs. onStep lets a host present every frame. */
+  simulate(maxMs: number, until: 'cleared' | 'dead' | 'won', onStep?: (r: StepResult, dtMs: number) => void): { elapsedMs: number; cleared: boolean } {
+    this.quiet = true;
+    const step = 1000 / 60;
+    let t = 0;
+    const roomId = this.roomId;
+    while (t < maxMs) {
+      if (this.botOn && this.choice.open) this.pickChoice(0);
+      const r = this.step(step);
+      onStep?.(r, step);
+      t += step;
+      if (until === 'cleared' && this.mode === 'dungeon' && this.cleared.has(roomId)) break;
+      if (until === 'cleared' && this.mode !== 'dungeon' && this.enemies.length === 0) break;
+      if (this.dead || (until === 'won' && this.won)) break;
+    }
+    this.quiet = false;
+    return { elapsedMs: t, cleared: this.mode === 'dungeon' ? this.cleared.has(roomId) : this.enemies.length === 0 };
+  }
+
+  maxHp(): number {
+    return this.tuning.player.maxHp + this.stats.maxHpAdd;
+  }
+
+  enemySpeed(e: Enemy): number {
+    const sl = e.fx.get('slow');
+    return e.def.speed * e.spd * (sl ? 1 - sl.power : 1);
+  }
+
+  isPaused(): boolean {
+    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen;
+  }
+
+  refreshStats(): void {
+    const prev = this.stats;
+    this.stats = computeStats(this.owned);
+    const s = this.stats;
+    if (s.dodgeCharges > prev.dodgeCharges) this.dodgeCharges += s.dodgeCharges - prev.dodgeCharges;
+    this.dodgeCharges = Math.min(this.dodgeCharges, s.dodgeCharges);
+    if (s.shieldPerRoom > prev.shieldPerRoom) this.shield += s.shieldPerRoom - prev.shieldPerRoom;
+    if (s.maxHpAdd !== prev.maxHpAdd) {
+      if (s.maxHpAdd > prev.maxHpAdd) this.hp += s.maxHpAdd - prev.maxHpAdd;
+      this.hp = Math.min(this.hp, this.maxHp());
+      this.rebuildHearts();
+    }
+    this.rebuildCardIcons();
+  }
+
+  giveCard(id: string, announce = true): void {
+    const c = cardById(id);
+    if (!c) return;
+    this.owned.set(id, (this.owned.get(id) ?? 0) + 1);
+    const isNew = !this.codex.has(id);
+    this.codex.add(id);
+    saveCodex(this.codex);
+    this.refreshStats();
+    if (announce) this.showBanner(`獲得「${c.name}」${isNew ? '（圖鑑新增）' : ''}`);
+  }
+
+  openChoice(source: ChoiceSource, offers: string[]): void {
+    this.choice = { open: true, source, offers: offers.slice(0, 3), roomId: this.roomId };
+    this.mouseDown = false; this.attackBuffer = 0; this.dodgeBuffer = 0;
+    this.closePanels();
+    this.buildChoiceUi();
+  }
+
+  pickChoice(i: number): void {
+    if (!this.choice.open || i < 0 || i >= this.choice.offers.length) return;
+    const id = this.choice.offers[i];
+    this.choiceHistory.push({ source: this.choice.source!, floor: this.floor, roomId: this.choice.roomId, offers: [...this.choice.offers], picked: id });
+    this.closeChoiceUi();
+    this.giveCard(id);
+  }
+
+  nearestFloor(x: number, y: number): { x: number; y: number } {
+    const c0 = Math.floor(x / TILE), r0 = Math.floor(y / TILE);
+    for (let rad = 0; rad < 8; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) for (let dc = -rad; dc <= rad; dc++) {
+        const c = c0 + dc, r = r0 + dr;
+        if (c > 0 && r > 0 && c < COLS - 1 && r < ROWS - 1 && this.grid[r][c] === FLOOR) return { x: (c + 0.5) * TILE, y: (r + 0.5) * TILE };
+      }
+    }
+    return { x: 12.5 * TILE, y: 7.5 * TILE };
+  }
+
+  /** Treasure rooms sometimes hold a different weapon (seeded). */
+  rollTreasureWeapon(roomId: number): void {
+    const rng = rewardRng(this.seed, this.floor, roomId, 'weapon');
+    if (rng() >= this.tuning.cards.treasureWeaponChance) return;
+    let wpn = WEAPON_IDS[Math.floor(rng() * WEAPON_IDS.length)];
+    if (wpn === this.weaponId) wpn = WEAPON_IDS[(WEAPON_IDS.indexOf(wpn) + 1) % WEAPON_IDS.length];
+    const tm = markers(templateById(this.layout.rooms[roomId].templateId)!).find((m) => m.ch === 'T');
+    if (!tm) return;
+    this.groundWeapons.push({ roomId, x: (tm.c + 0.5) * TILE, y: (tm.r + 3.5) * TILE, weapon: wpn, armed: true });
+  }
+
+  pedestalsHere(): Array<{ weapon: WeaponId; x: number; y: number }> {
+    if (this.mode !== 'dungeon' || !this.layout || this.floor !== 1 || this.roomId !== this.layout.startId) return [];
+    return [
+      ...CORE_PEDESTALS.map((p) => ({ weapon: p.weapon, x: (p.c + 0.5) * TILE, y: (p.r + 0.5) * TILE })),
+      ...this.extraPed.map((w, i) => ({ weapon: w, x: (EXTRA_PEDESTAL_COLS[i] + 0.5) * TILE, y: 11.5 * TILE })),
+    ];
+  }
+
+  /** Two of the four newer weapons are on pedestals in the start room this run (seeded by the run seed). */
+  rollPedestalExtras(): WeaponId[] {
+    const rng = rewardRng(this.seed, 0, 0, 'pedestals'), pool = [...EXTRA_WEAPONS], out: WeaponId[] = [];
+    for (let i = 0; i < 2; i++) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    return out;
+  }
+
+  /** Card drops, ground weapons (swap: old one is dropped) and start-room weapon pedestals. */
+  checkPickups(): void {
+    for (const d of [...this.itemDrops]) {
+      if (d.roomId !== this.roomId || this.mode !== 'dungeon') continue;
+      if (Math.hypot(d.x - this.px, d.y - this.py) >= this.tuning.items.pickupRadiusPx) continue;
+      if (this.addItem(d.itemId, 1, true)) this.itemDrops = this.itemDrops.filter((q) => q !== d);
+      else if (this.fullMsgCd <= 0) { this.fullMsgCd = 1500; this.floatText(this.px, this.py - 26, '背包已滿', '#ff8a7a'); this.beep(160, 120, 'sawtooth', 0.05); }
+    }
+    for (const d of [...this.drops]) {
+      if (d.roomId !== this.roomId || this.mode !== 'dungeon') continue;
+      if (Math.hypot(d.x - this.px, d.y - this.py) < 20) {
+        this.drops = this.drops.filter((q) => q !== d);
+        this.giveCard(d.cardId);
+      }
+    }
+    for (const g of this.groundWeapons) {
+      if (g.roomId !== this.roomId) continue;
+      const near = Math.hypot(g.x - this.px, g.y - this.py) < 18;
+      if (!near) { g.armed = true; continue; }
+      if (g.armed && this.weaponId !== 'practice') {
+        const old = this.weaponId;
+        this.setWeapon(g.weapon, true);
+        g.weapon = old;
+        g.armed = false;
+      }
+    }
+    for (const p of this.pedestalsHere()) {
+      if (p.weapon !== this.weaponId && Math.abs(p.x - this.px) < 14 && Math.abs(p.y - this.py) < 14) this.setWeapon(p.weapon, true);
+    }
+  }
+
+  updatePlayerBolts(dt: number): void {
+    for (const b of [...this.playerBolts]) {
+      const total = Math.hypot(b.vx, b.vy) * dt;
+      const steps = Math.max(1, Math.ceil(total / 4));
+      let gone = false;
+      for (let i = 0; i < steps && !gone; i++) {
+        b.x += (b.vx * dt) / steps; b.y += (b.vy * dt) / steps;
+        b.dist += total / steps;
+        if (this.solidAt(b.x, b.y) || b.dist >= b.maxDist) { gone = true; break; }
+        // first enemy touched (closest to the bolt if several overlap this step)
+        let best: Enemy | null = null, bd = Infinity;
+        for (const e of this.enemies) {
+          if (e.spawnLeft > 0 || b.hit.has(e.id)) continue;
+          const half = e.def.size / 2 + b.r;
+          if (Math.abs(e.x - b.x) < half && Math.abs(e.y - b.y) < half) { const d = Math.hypot(e.x - b.x, e.y - b.y); if (d < bd) { bd = d; best = e; } }
+        }
+        if (best) {
+          b.hit.add(best.id);
+          this.attackHits++;
+          const sp = Math.hypot(b.vx, b.vy) || 1;
+          const sx = best.x, sy = best.y;
+          this.hitEnemy(best, b.sw.damage, b.vx / sp, b.vy / sp, b.sw);
+          this.hitStopLeft = Math.max(this.hitStopLeft, b.sw.hitStopMs);
+          this.spawnHitSpark(sx, sy);
+          if (b.pierce > 0) b.pierce--; else gone = true;
+        }
+      }
+      if (gone) { this.playerBolts = this.playerBolts.filter((q) => q !== b); }
+    }
+  }
+
+  buildFloorTraps(id: number): void {
+    this.floorTraps = []; this.arrows = [];
+    if (this.mode !== 'dungeon' || this.layout.rooms[id].type !== 'combat') return;
+    for (const s of planTraps(this.seed, this.floor, id, this.template, this.tuning.traps)) this.floorTraps.push(this.makeTrap(s, this.tuning.traps.graceMs + s.offset));
+  }
+
+  makeTrap(s: TrapSpec, idleLen: number): FloorTrap {
+    let lane: FloorTrap['lane'] = null;
+    if (s.kind === 'plate' && s.shooter) {
+      const dir = s.shooter.dir === 'e' ? 1 : -1, r = s.shooter.r;
+      let c = s.shooter.c + dir;
+      while (c > 0 && c < COLS - 1 && this.grid[r][c] !== WALL) c += dir;
+      lane = { x0: dir > 0 ? (s.shooter.c + 1) * TILE : s.shooter.c * TILE, y0: (r + 0.5) * TILE, x1: dir > 0 ? c * TILE : (c + 1) * TILE, y1: (r + 0.5) * TILE, dir };
+    }
+    return { id: this.nextTrapId++, kind: s.kind, c: s.c, r: s.r, x: (s.c + 0.5) * TILE, y: (s.r + 0.5) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
+  }
+
+  spawnTrapAt(kind: TrapKind, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void {
+    const dir = o?.shooterDir ?? 'e';
+    const spec: TrapSpec = { kind, c, r, offset: 0, toxic: o?.toxic, shooter: kind === 'plate' ? { c: dir === 'e' ? 0 : COLS - 1, r, dir } : undefined };
+    this.floorTraps.push(this.makeTrap(spec, o?.idleMs ?? 0));
+  }
+
+  trapActive(tr: FloorTrap): boolean { return tr.phase === 'active'; }
+
+  /** Phases: idle -> warn (visible telegraph, never skipped) -> active (damage) -> idle. Plates wait for something to step on them. */
+  updateFloorTraps(dtMs: number): void {
+    const T = this.tuning.traps;
+    for (const tr of this.floorTraps) {
+      tr.t += dtMs; tr.cd = Math.max(0, tr.cd - dtMs);
+      if (tr.kind === 'blade' || tr.kind === 'vent') {
+        const cfg = tr.kind === 'blade' ? T.blade : T.vent;
+        if (tr.phase === 'idle' && tr.t >= tr.idleLen) { tr.phase = 'warn'; tr.t = 0; }
+        else if (tr.phase === 'warn' && tr.t >= cfg.warnMs) { tr.phase = 'active'; tr.t = 0; tr.hit.clear(); this.beep(tr.kind === 'blade' ? 260 : 150, 110, 'sawtooth', 0.03, 90); }
+        else if (tr.phase === 'active' && tr.t >= cfg.activeMs) { tr.phase = 'idle'; tr.t = 0; tr.idleLen = cfg.idleMs; }
+        if (tr.phase === 'active') this.trapDamage(tr);
+      } else if (tr.kind === 'pool') {
+        this.poolEffects(tr);
+      } else if (tr.kind === 'plate') {
+        if (tr.phase === 'idle' && tr.t >= tr.idleLen && this.plateStepped(tr)) { tr.phase = 'warn'; tr.t = 0; this.beep(420, 70, 'square', 0.03); }
+        else if (tr.phase === 'warn' && tr.t >= T.plate.warnMs) {
+          tr.phase = 'active'; tr.t = 0;
+          if (tr.lane) this.arrows.push({ x: tr.lane.x0, y: tr.lane.y0, vx: tr.lane.dir * T.plate.arrowSpeed, vy: 0, hit: new Set() });
+          this.beep(300, 90, 'sawtooth', 0.03, 180);
+        } else if (tr.phase === 'active' && tr.t >= 250) { tr.phase = 'rest'; tr.t = 0; }
+        else if (tr.phase === 'rest' && tr.t >= T.plate.rearmMs) { tr.phase = 'idle'; tr.t = 0; tr.idleLen = 0; }
+      }
+    }
+    this.updateArrows(dtMs / 1000);
+  }
+
+  plateStepped(tr: FloorTrap): boolean {
+    if (Math.abs(this.px - tr.x) < 13 && Math.abs(this.py - tr.y) < 13) return true;
+    return this.enemies.some((e) => e.spawnLeft <= 0 && Math.abs(e.x - tr.x) < 13 && Math.abs(e.y - tr.y) < 13);
+  }
+
+  /** Blade / vent damage while ACTIVE. Player goes through hurtPlayer (so dodge i-frames and shields work); enemies are hurt once per activation. */
+  trapDamage(tr: FloorTrap): void {
+    const T = this.tuning.traps, vent = tr.kind === 'vent';
+    const R = T.vent.radiusPx;
+    const inside = (x: number, y: number, pad: number) => vent ? Math.hypot(x - tr.x, y - tr.y) < R + pad : Math.abs(x - tr.x) < 16 + pad && Math.abs(y - tr.y) < 16 + pad;
+    if (!this.dead && inside(this.px, this.py, vent ? 4 : 2)) {
+      if (this.hurtPlayer(tr.x, tr.y, vent ? T.damage.vent : T.damage.blade, null, vent ? { status: 'burn' } : undefined)) this.trapHits++;
+    }
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || tr.hit.has(e.id) || !inside(e.x, e.y, e.def.size / 4)) continue;
+      tr.hit.add(e.id);
+      this.damageEnemy(e, vent ? T.enemyDamage.vent : T.enemyDamage.blade, 0, 0, 0, 80);
+      if (vent) this.applyEnemyStatus(e, 'burn', 2000, 1);
+      this.spawnHitSpark(e.x, e.y);
+    }
+  }
+
+  poolEffects(tr: FloorTrap): void {
+    const T = this.tuning.traps;
+    const inP = (x: number, y: number) => Math.abs(x - tr.x) < 16 && Math.abs(y - tr.y) < 16;
+    const tick = tr.toxic && tr.cd <= 0;
+    if (!this.dead && inP(this.px, this.py)) {
+      if (tr.toxic) { if (tick) this.inflictPlayer('poison'); } else this.inflictPlayer('slow', T.pool.slowMs);
+    }
+    for (const e of [...this.enemies]) {
+      if (e.spawnLeft > 0 || !inP(e.x, e.y)) continue;
+      if (tr.toxic) { if (tick) this.applyEnemyStatus(e, 'poison'); } else this.applyEnemyStatus(e, 'slow', T.pool.slowMs);
+    }
+    if (tick) tr.cd = T.pool.toxicTickMs;
+  }
+
+  updateArrows(dt: number): void {
+    const T = this.tuning.traps, half = this.tuning.player.size / 2 + T.plate.arrowRadius - 3;
+    for (const a of [...this.arrows]) {
+      a.x += a.vx * dt; a.y += a.vy * dt;
+      let gone = this.solidAt(a.x, a.y);
+      if (!gone && !this.dead && Math.abs(a.x - this.px) < half && Math.abs(a.y - this.py) < half) {
+        if (this.hurtPlayer(a.x - a.vx * 0.05, a.y - a.vy * 0.05, T.damage.arrow, null)) { this.trapHits++; gone = true; }
+      }
+      for (const e of [...this.enemies]) {
+        if (e.spawnLeft > 0 || a.hit.has(e.id)) continue;
+        if (Math.abs(e.x - a.x) < e.def.size / 2 + T.plate.arrowRadius && Math.abs(e.y - a.y) < e.def.size / 2 + T.plate.arrowRadius) {
+          a.hit.add(e.id);
+          this.damageEnemy(e, T.enemyDamage.arrow, Math.sign(a.vx), 0, 60, 80);
+          this.spawnHitSpark(e.x, e.y);
+        }
+      }
+      if (gone) this.arrows = this.arrows.filter((q) => q !== a);
+    }
+  }
+
+  updateTraps(dtMs: number): void {
+    const s = this.stats;
+    const ignite = s.synergies.includes('ignite_trap');
+    for (const tr of [...this.traps]) {
+      tr.left -= dtMs;
+      tr.tick -= dtMs;
+      if (tr.tick <= 0) {
+        tr.tick += s.trapTick;
+        for (const e of [...this.enemies]) {
+          if (e.spawnLeft > 0 || Math.hypot(e.x - tr.x, e.y - tr.y) > tr.r + e.def.size / 2) continue;
+          if (ignite) this.applyBurn(e, Math.max(1, s.burnDps), Math.max(2000, s.burnMs));
+          if (s.soakMs > 0) this.applyEnemyStatus(e, 'slow', s.soakMs, s.soakSlow);
+          this.damageEnemy(e, s.trapDmg * s.dmgMult, 0, 0, 0, 0);
+        }
+      }
+      if (tr.left <= 0) this.traps = this.traps.filter((q) => q !== tr);
+    }
+  }
+
+  applyFriction(amount: number): void {
+    const sp = Math.hypot(this.vx, this.vy);
+    if (sp <= amount) { this.vx = this.vy = 0; return; }
+    this.vx -= (this.vx / sp) * amount; this.vy -= (this.vy / sp) * amount;
+  }
+
+  /** Doors present in the current room (dungeon only). */
+  roomDoors(): Dir[] {
+    if (this.mode !== 'dungeon' || !this.layout) return [];
+    const node = this.layout.rooms[this.roomId];
+    return DIRS.filter((d) => node.doors[d] >= 0);
+  }
+
+  /** Pixel rect of a door slot on the border. */
+  doorRect(d: Dir): { x: number; y: number; w: number; h: number; cx: number; cy: number } {
+    const cells = doorCells(d);
+    const xs = cells.map((c) => c.c), ys = cells.map((c) => c.r);
+    const x = Math.min(...xs) * TILE, y = Math.min(...ys) * TILE;
+    const w = (Math.max(...xs) - Math.min(...xs) + 1) * TILE, h = (Math.max(...ys) - Math.min(...ys) + 1) * TILE;
+    return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+  }
+
+  // ------------------------------------------------------------------ presentation hooks (M2.10)
+  // The rules call these exactly where the pre-M2.10 scene drew / played something. They only ANNOUNCE on the bus; GameScene + the
+  // 2D renderer (or nothing, headless) decide what that looks like.
+  floatText(x: number, y: number, text: string, color: string): void { this.bus.emit({ type: 'floatText', x, y, text, color }); }
+  beep(freq: number, ms: number, wave: OscillatorType = 'square', vol = 0.04, slideTo?: number): void { this.bus.emit({ type: 'sound', freq, ms, wave, vol, slideTo }); }
+  spawnHitSpark(x: number, y: number): void { this.bus.emit({ type: 'spark', x, y }); }
+  fxBurst(x: number, y: number, r: number, color: number): void { this.bus.emit({ type: 'burst', x, y, r, color }); }
+  shake(ms: number, intensity: number): void { this.bus.emit({ type: 'shake', ms, intensity }); }
+  showBanner(text: string): void { this.bus.emit({ type: 'banner', text }); }
+  drawRoom(): void { this.bus.emit({ type: 'roomChanged' }); }
+  drawMinimap(): void { this.bus.emit({ type: 'minimapChanged' }); }
+  refreshBag(): void { this.bus.emit({ type: 'bagChanged' }); }
+  rebuildHearts(): void { this.bus.emit({ type: 'heartsChanged' }); }
+  rebuildCardIcons(): void { this.bus.emit({ type: 'cardsChanged' }); }
+  buildChoiceUi(): void { this.bus.emit({ type: 'choiceOpened' }); }
+  closeChoiceUi(): void {
+    this.choice = { open: false, source: null, offers: [], roomId: -1 };
+    this.mouseDown = false; this.attackBuffer = 0;
+    this.bus.emit({ type: 'choiceClosed' });
+  }
+  /** Close TAB / codex / bag (they pause the sim). The UI layer drops its panel on 'panelsClosed'. */
+  closePanels(): void {
+    this.tabOpen = false; this.codexOpen = false; this.bagOpen = false; this.bagSel = null;
+    this.bus.emit({ type: 'panelsClosed' });
+  }
+
+}

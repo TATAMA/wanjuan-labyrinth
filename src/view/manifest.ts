@@ -7,6 +7,7 @@ export interface ManifestLayer { name: string; file: string; pivot: [number, num
 export interface ManifestPlaceholder { shape: 'rect' | 'circle'; fill: string; stroke?: string; strokeW?: number; winding?: string; flash?: string; recover?: string }
 /** One animation state for future frame-based art (Agent-Sprite-Forge style): frames share `anchor` (baseline) so they align. */
 export interface ManifestAnimState {
+  /** M2.12: KEYS OF `poses` (hand-drawn frames on ONE canvas with ONE anchor), played at `fps` with the `loop` policy */
   frames?: string[]; fps?: number;
   /** cycle | pingpong | oneshot | hold (ASF clip loop policy); boolean kept for old entries */
   loop?: boolean | 'cycle' | 'pingpong' | 'oneshot' | 'hold';
@@ -14,7 +15,16 @@ export interface ManifestAnimState {
   layerMotion?: string;               // code rig motion on the shared anchor
   pose?: string | null;               // authored pose (key of `poses`) shown in this state
   events?: string[];                  // tell / hit / ... (ASF clip events)
+  /** telegraph points in ticks from the start of the state (tell = readable from here, hit = the sim resolves the attack). The sim owns real timing. */
+  eventsAt?: { tell: number; hit: number | null } | null;
+  /** how long a one-shot frame (hurt / the release frame after a tell) is held, ms (presentation clock) */
+  holdMs?: number | null;
+  /** true = plays on a ghost view after the sim removed the entity (death): no input lock, no collision, no effect on combat */
+  presentationOnly?: boolean;
+  notes?: string;
 }
+/** M2.12 held-weapon prop layer of the cut-out hero: pivot = grip point (prop texture px), put on the hero's weapon pivot behind the 'hand' layer. */
+export interface ManifestProp { file: string; texture: [number, number]; pivot: [number, number]; texScale: number; restDeg: number }
 export interface ManifestEntity {
   kind: 'player' | 'enemy' | 'boss' | 'item' | 'trap' | 'card';
   name?: string;
@@ -29,6 +39,8 @@ export interface ManifestEntity {
   layers?: ManifestLayer[];
   /** authored per-action poses on ONE canvas with ONE anchor (e.g. idle, windup) -> file */
   poses?: Record<string, string>;
+  /** M2.12 player only: one prop layer per weapon id (the quill keeps the glove+feather 'weapon' layer) */
+  props?: Record<string, ManifestProp>;
   /** soft dark contact shadow under the feet (world px) - contrast on dark floors without any light outline */
   shadow?: { w: number; h: number; alpha: number };
   placeholder: ManifestPlaceholder;

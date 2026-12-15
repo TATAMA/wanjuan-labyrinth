@@ -9,6 +9,9 @@ import type { EntityView, Renderer, ViewContext } from './types';
 export class EntityViews {
   private views = new Map<number, EntityView>();
   private last = new Map<number, EntityState>();
+  /** ids the sim announced as dead this frame (M2.12): their view may play a presentation-only death ghost instead of vanishing */
+  private dying = new Set<number>();
+  private ghosts: EntityView[] = [];
   created = 0;
   destroyed = 0;
 
@@ -25,7 +28,12 @@ export class EntityViews {
   sync(states: EntityState[], dtMs: number, ctx: ViewContext): void {
     const live = new Set<number>();
     for (const s of states) { live.add(s.id); this.ensure(s).update(s, dtMs, ctx); }
-    for (const [id, v] of this.views) if (!live.has(id)) { v.destroy(); this.views.delete(id); this.last.delete(id); this.destroyed++; }
+    for (const [id, v] of this.views) if (!live.has(id)) {
+      const last = this.last.get(id);
+      if (this.dying.has(id) && last && v.startDeath?.(last, ctx)) this.ghosts.push(v); else { v.destroy(); this.destroyed++; }
+      this.views.delete(id); this.last.delete(id); this.dying.delete(id);
+    }
+    this.ghosts = this.ghosts.filter((g) => { if (g.updateDeath!(dtMs, ctx)) { g.destroy(); this.destroyed++; return false; } return true; });
   }
 
   /** Feel tick: advance springs of every live entity (views are created on demand so a hit on a fresh enemy still springs). */
@@ -35,6 +43,7 @@ export class EntityViews {
 
   event(e: EntityEvent): void {
     if (!('id' in e)) return;
+    if (e.type === 'death' && e.id !== 0) this.dying.add(e.id);
     this.views.get(e.id)?.playEvent(e);
   }
 
@@ -45,7 +54,13 @@ export class EntityViews {
 
   clearEnemies(): void {
     for (const [id, v] of this.views) if (id !== 0) { v.destroy(); this.views.delete(id); this.last.delete(id); this.destroyed++; }
+    for (const g of this.ghosts) { g.destroy(); this.destroyed++; }
+    this.ghosts = []; this.dying.clear();
   }
+
+  /** number of death ghosts still playing (presentation only) */
+  get ghostCount(): number { return this.ghosts.length; }
+  ghostInfo(): unknown[] { return this.ghosts.map((g) => g.info()); }
 
   get size(): number { return this.views.size; }
 }

@@ -26,6 +26,11 @@ export interface EntityView {
   /** Debug / test readout (e.g. squash scale). */
   info(): { sy: number; spring: number; [k: string]: unknown };
   destroy(): void;
+  /** M2.12 optional death ghost: called once when the sim has removed this actor after a 'death' event. Return true to keep the view
+   *  alive as a purely visual ghost (it is then driven by updateDeath until that returns true = finished, and destroyed). The ghost never
+   *  touches the sim: no collision, no input lock, no timing. */
+  startDeath?(last: EntityState, ctx: ViewContext): boolean;
+  updateDeath?(dtMs: number, ctx: ViewContext): boolean;
 }
 
 export interface Renderer {

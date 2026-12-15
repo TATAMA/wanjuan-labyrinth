@@ -198,6 +198,7 @@ export class GameScene extends Phaser.Scene {
     this.load.json('art-manifest', `${base}art/manifest.json`);
     this.load.on('filecomplete-json-art-manifest', (_k: string, _t: string, m: AssetManifest) => {
       for (const l of m.entities.player?.layers ?? []) this.load.image(`hero-${l.name}`, `${base}${l.file}`);
+      for (const [id, p] of Object.entries(m.entities.player?.props ?? {})) this.load.image(`hero-prop-${id}`, `${base}${p.file}`);   // M2.12 held items
       // M2.11: every other art file in the manifest (enemy sprites + poses, card faces, items, traps); loaded once, keyed art:<file>
       const files = new Set<string>();
       for (const [k, e] of Object.entries(m.entities)) {
@@ -1895,6 +1896,7 @@ export class GameScene extends Phaser.Scene {
         art: this.artOn, artTextures: this.textures.getTextureKeys().filter((k) => k.startsWith('art:')).length,
         trapSprites: this.trapSprites?.count ?? 0, pickupSprites: this.pickupSprites?.count ?? 0,
         hotbarArt: this.hotImg.map((im) => im.visible),
+        ghosts: this.views?.ghostCount ?? 0, ghostInfo: this.views?.ghostInfo() ?? [], heroProps: Object.keys(this.manifest.entities.player?.props ?? {}).filter((k) => this.textures.exists(`hero-prop-${k}`)),
       },
       run: { floors: this.sim.runFloors, floor: this.sim.floor, won: this.sim.won, timeMs: this.sim.runMs, kills: this.sim.kills, damageTaken: this.sim.damageTaken, hitsTaken: this.sim.hitsTaken, trapHits: this.sim.trapHits, statusDamage: this.sim.statusDamage, statusApplied: this.sim.statusApplied, enemyStatusApplied: this.sim.enemyStatusApplied },
       stamina: { value: this.sim.stamina, max: this.sim.tuning.stamina.max, exhausted: this.sim.exhausted, flashMs: this.sim.staminaFlash, denied: this.sim.denied, exhaustedMs: this.sim.exhaustedMs, spent: this.sim.staminaSpent, costMult: this.sim.stats.staminaCostMult },

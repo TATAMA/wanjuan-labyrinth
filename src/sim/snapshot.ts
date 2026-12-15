@@ -30,6 +30,8 @@ export interface EntityState {
   };
   /** enemy: the status colour it shows / can inflict (-1 none); player: unused */
   statusColor: number;
+  /** player only (M2.12): the equipped weapon id ('quill', 'tome', ... or 'practice'), so a view can show the matching held item */
+  held?: string;
 }
 
 /** Enemies + player, in a stable order (player first). */
@@ -49,6 +51,7 @@ export function entityStates(s: GameSim, enemyStatusColor: (e: GameSim['enemies'
       stunned: s.pst.has('stun'), dotFlash: s.dotFlash > 0, spawning: false, flash: false, winding: false, recovering: false, acting: false, phase2: false, crouch: 0,
     },
     statusColor: -1,
+    held: s.weaponId,
   });
   for (const e of s.enemies) {
     const locked = e.st === 'wind' || e.st === 'act';

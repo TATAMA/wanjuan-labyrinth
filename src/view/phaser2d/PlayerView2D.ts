@@ -4,7 +4,7 @@
  */
 import Phaser from 'phaser';
 import { Squash } from '../../feel';
-import { HeroSprite, type HeroMeta } from '../../hero';
+import { HeroSprite, type HeroMeta, type HeroPropMeta } from '../../hero';
 import type { EntityEvent } from '../../sim/events';
 import type { EntityState } from '../../sim/snapshot';
 import { statusDef } from '../../status';
@@ -34,7 +34,10 @@ export class PlayerView2D implements EntityView {
     this.rect = scene.add.rectangle(0, 0, t.player.size, t.player.size, hex(ph.fill, 0xe8d9a8)).setStrokeStyle(ph.strokeW ?? 2, hex(ph.stroke, 0x3a2a14)).setDepth(6);
     if (o.heroTextures && m.render === 'puppet' && m.layers && m.texture && m.anchor) {
       const pv = (n: string) => (m.layers!.find((l) => l.name === n)?.pivot ?? m.anchor!) as [number, number];
-      const meta: HeroMeta = { texture: m.texture, feet: m.anchor, weaponPivot: pv('weapon'), headPivot: pv('head') };
+      const props: Record<string, HeroPropMeta> = {};
+      for (const [id, p] of Object.entries(m.props ?? {})) props[id] = { key: `hero-prop-${id}`, pivot: p.pivot, texture: p.texture, texScale: p.texScale, restDeg: p.restDeg };
+      const hasHand = m.layers.some((l) => l.name === 'hand');
+      const meta: HeroMeta = { texture: m.texture, feet: m.anchor, weaponPivot: pv('weapon'), headPivot: pv('head'), hand: hasHand ? 'hero-hand' : undefined, props: hasHand ? props : undefined };
       const sh = m.shadow ?? { w: 26, h: 8, alpha: 0.42 };
       this.shadow = scene.add.ellipse(0, 0, sh.w, sh.h, 0x000000, sh.alpha).setDepth(5.9).setVisible(false);
       this.hero = new HeroSprite(scene, { ...t.hero, displayH: t.hero.displayH ?? m.displayH ?? 42 }, meta);
@@ -51,7 +54,7 @@ export class PlayerView2D implements EntityView {
     void q;
   }
 
-  info() { return { sy: this.lastSy, spring: this.sq.s, heroActive: this.heroActive, flip: this.flip }; }
+  info() { return { sy: this.lastSy, spring: this.sq.s, heroActive: this.heroActive, flip: this.flip, held: this.hero?.info.held ?? 'quill' }; }
 
   update(s: EntityState, _dtMs: number, ctx: ViewContext): void {
     const t = this.o.tuning(), r = this.rect, f = s.f, P = this.m.palette ?? {};
@@ -99,7 +102,7 @@ export class PlayerView2D implements EntityView {
       x: s.x, y: s.y, half, flip: this.flip, nowMs: now,
       moving: (s.state === 'move' || s.state === 'dodge') && sp > 8, speedFrac: sp / t.player.maxSpeed, sy: psy, leanDeg: lean,
       dodging: f.dodging, dodgeDirX: f.dodging ? Math.cos(s.facing) : 0, swing: s.swing, aimY: s.aim.y, dead: f.dead,
-      alpha: f.dead ? 0.85 : f.iframe ? 0.5 : f.flicker ? 0.3 : 1, tint, hurt: f.hurt,
+      alpha: f.dead ? 0.85 : f.iframe ? 0.5 : f.flicker ? 0.3 : 1, tint, hurt: f.hurt, held: s.held,
     });
     // the hitbox marker: invisible in play, a thin outline in F3 debug so you can see the real (unchanged) collision box
     r.setVisible(ctx.debug && t.hero.showHitboxInDebug).setFillStyle(0xe8d9a8, 0.18);

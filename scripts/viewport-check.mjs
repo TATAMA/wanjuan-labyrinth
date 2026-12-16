@@ -76,7 +76,7 @@ for (const [name, w, h] of VIEWPORTS) {
       const px = (x, y) => {
         if (gl) {
           const buf = new Uint8Array(4);
-          gl.readPixels(Math.round(x * (c.width / 800)), Math.round(c.height - y * (c.height / 480)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          gl.readPixels(Math.round(x * (c.width / 800)), Math.round(c.height - y * (c.height / 568)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
           return [...buf].slice(0, 3);
         }
         const ctx = c.getContext('2d');

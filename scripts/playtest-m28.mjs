@@ -34,7 +34,7 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 480 };
+  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
 };
 const aimAt = async (wx, wy) => { const p = await toScreen(wx, wy); await page.mouse.move(p.x, p.y); await sleep(40); };
 const tap = async (ms = 60) => { await page.mouse.down(); await sleep(ms); await page.mouse.up(); };

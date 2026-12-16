@@ -31,9 +31,20 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 480 };
+  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
 };
-const aimAt = async (wx, wy) => { const p = await toScreen(wx, wy); await page.mouse.move(p.x, p.y); await sleep(40); };
+const aimAt = async (wx, wy) => {
+  const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
+  let p = await toScreen(wx, wy);
+  // Chromium reports pageX/pageY as integers, so nudge until the game's cursor is on the nearest reachable pixel
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.move(p.x, p.y); await sleep(40);
+    const c = (await S()).aim?.cursorWorld; if (!c) break;
+    const dx = wx - c.x, dy = wy - c.y;
+    if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) break;
+    p = { x: p.x + (dx * b.width) / 800, y: p.y + (dy * b.height) / 568 };
+  }
+};
 const click = async () => { await page.mouse.down(); await sleep(25); await page.mouse.up(); };
 const enemyAt = (s, x, y) => s.enemies.find((e) => Math.hypot(e.x - x, e.y - y) < 6);
 const byId = (s, id) => s.enemies.find((e) => e.id === id);

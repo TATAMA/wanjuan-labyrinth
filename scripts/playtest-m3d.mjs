@@ -49,7 +49,7 @@ try {
   const cfg = await page.evaluate(() => { const g = window.Phaser && window.__PHASER_GAME__; return { css: getComputedStyle(document.querySelector('canvas')).imageRendering }; });
   check('no pixel-art rendering (canvas image-rendering is smooth)', cfg.css !== 'pixelated', cfg.css);
   const cv = await page.evaluate(() => { const c = document.querySelector('canvas'); return { w: c.width, h: c.height }; });
-  check('true high-res: 2x canvas (1600x960) while game coordinates stay 800x480', cv.w === 1600 && cv.h === 960 && (await S()).room.width === 800, JSON.stringify(cv));
+  check('true high-res: 2x canvas (1600x1136 = room 960 + HUD strip 176) while game coordinates stay 800x480', cv.w === 1600 && cv.h === 1136 && (await S()).room.width === 800, JSON.stringify(cv));
   // clear-reward pick screen
   await H((g) => { g.setPocket([]); g.reset(); }); await sleep(250);
   await H((g) => g.forceVictory()); await sleep(400);

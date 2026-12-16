@@ -13,6 +13,9 @@ const DIR: Record<string, [axis: 'x' | 'y', sign: number]> = {
 const KEY_FALLBACK: Record<string, string> = { a: 'KeyA', d: 'KeyD', w: 'KeyW', s: 'KeyS', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight', arrowup: 'ArrowUp', arrowdown: 'ArrowDown' };
 
 export class MoveKeys {
+  /** Space presses seen by this tracker (independent of Phaser), consumed by the scene as a fallback dodge trigger. */
+  spacePresses = 0;
+  spaceDown = false;
   private held = new Map<string, number>();   // code -> press order
   private order = 0;
   private target: Window;
@@ -30,6 +33,10 @@ export class MoveKeys {
     return KEY_FALLBACK[(e.key ?? '').toLowerCase()] ?? null;
   }
   private onDown = (e: KeyboardEvent) => {
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar') {
+      if (!e.repeat && !this.spaceDown) { this.spaceDown = true; this.spacePresses++; }
+      return;
+    }
     const code = this.codeOf(e);
     if (!code || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement | null;
@@ -37,10 +44,12 @@ export class MoveKeys {
     this.held.set(code, ++this.order);
   };
   private onUp = (e: KeyboardEvent) => {
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar') { this.spaceDown = false; return; }
     const code = this.codeOf(e);
     if (code) this.held.delete(code);
   };
-  clear = () => { this.held.clear(); };
+  clear = () => { this.held.clear(); this.spaceDown = false; };
+  takeSpacePresses(): number { const n = this.spacePresses; this.spacePresses = 0; return n; }
   /** Raw axes -1 / 0 / 1; on each axis the most recently pressed held key decides. */
   dir(): { x: number; y: number } {
     const best = { x: [0, 0], y: [0, 0] } as Record<'x' | 'y', [order: number, sign: number]>;

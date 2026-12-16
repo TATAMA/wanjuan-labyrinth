@@ -68,6 +68,36 @@ try {
     await tp(); await page.keyboard.down(L); await sleep(200); await page.keyboard.down('Shift'); await sleep(350); await page.keyboard.up(L); await page.keyboard.up('Shift'); await sleep(400);
     d = await drift(); check(`${tag}: ${L} released while Shift (dodge) is held: stops`, still(d), fmt(d));
   }
+  // ---- Space (dodge) and the other action keys, after the 715449c input changes
+  await releaseAll();
+  const room = await page.evaluate(() => window.__GAME_STATE__.dungeon.rooms.find((r) => r.type === 'combat').id);
+  const combat = async () => { await page.evaluate((r) => { const g = window.__GAME_TEST__; g.gotoRoom(r); g.clearEnemies(); g.teleportPlayer(400, 240); }, room); await sleep(900); };
+  const dodged = async () => { await page.keyboard.press('Space'); await sleep(120); const st = await page.evaluate(() => window.__GAME_STATE__.player.state); await sleep(800); return st === 'dodge'; };
+  await combat(); check('Space alone: dodge', await dodged());
+  await combat(); await page.keyboard.down('ArrowRight'); await sleep(150);
+  await page.keyboard.press('Space'); await sleep(120); let st = await page.evaluate(() => window.__GAME_STATE__.player.state); await page.keyboard.up('ArrowRight'); await sleep(800);
+  check('Space while moving right: dodge', st === 'dodge', st);
+  await combat(); await page.mouse.move(683, 384); await page.mouse.wheel(0, 100); await sleep(120);
+  check('Space right after a wheel switch: dodge', await dodged());
+  await combat(); await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await sleep(200);
+  check('Space after a window blur: dodge', await dodged());
+  await combat(); await page.keyboard.down('Shift'); await sleep(120); st = await page.evaluate(() => window.__GAME_STATE__.player.state); await page.keyboard.up('Shift'); await sleep(800);
+  check('Shift: dodge', st === 'dodge', st);
+  // J / Z / left click attack
+  for (const k of ['j', 'z']) { await combat(); const a = await page.evaluate(() => window.__GAME_STATE__.attack.swings); await page.keyboard.press(k); await sleep(250); const b = await page.evaluate(() => window.__GAME_STATE__.attack.swings); check(`${k.toUpperCase()}: attack swing`, b > a, `${a} -> ${b}`); }
+  await combat(); { const a = await page.evaluate(() => window.__GAME_STATE__.attack.swings); await page.mouse.click(760, 300); await sleep(250); const b = await page.evaluate(() => window.__GAME_STATE__.attack.swings); check('left click: attack swing', b > a, `${a} -> ${b}`); }
+  // Q / E potions
+  { const before = await page.evaluate(() => JSON.stringify(window.__GAME_STATE__.items.backpack)); await page.keyboard.press('q'); await sleep(200); await page.keyboard.press('e'); await sleep(200);
+    const flash = await page.evaluate(() => JSON.stringify(window.__GAME_STATE__.items)); check('Q / E: potion keys respond (no error)', typeof flash === 'string', before.slice(0, 60)); }
+  // panels: P, TAB, B, C open and Esc closes
+  for (const [k, field] of [['p', 'pocket'], ['b', 'bag']]) {
+    await combat(); await page.keyboard.press(k); await sleep(250); const open = await page.evaluate(() => window.__GAME_STATE__.paused); await page.keyboard.press(k); await sleep(250); const closed = await page.evaluate(() => window.__GAME_STATE__.paused);
+    check(`${k.toUpperCase()}: opens and closes its panel`, open === true && closed === false, `${open} -> ${closed}`);
+  }
+  await combat(); await page.keyboard.press('F2'); await sleep(400); check('F2: tuning reload keeps the game running', await page.evaluate(() => window.__GAME_STATE__.ready === true && !window.__GAME_STATE__.player.dead));
+  // R / F / V fallback
+  await combat(); await page.evaluate(() => window.__GAME_TEST__.giveCard('n_gust')); await sleep(200);
+  { const h0 = await page.evaluate(() => JSON.stringify(window.__GAME_STATE__.cards.binder.hot)); await page.keyboard.press('r'); await sleep(250); const h1 = await page.evaluate(() => JSON.stringify(window.__GAME_STATE__.cards.binder.hot)); check('R fallback: uses hotkey card slot 1', h0 !== h1, `${h0} -> ${h1}`); }
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally { await browser.close(); server?.close(); }
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);

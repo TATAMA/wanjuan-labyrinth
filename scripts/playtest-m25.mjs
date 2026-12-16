@@ -32,9 +32,20 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 480 };
+  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
 };
-const aimAt = async (wx, wy) => { const p = await toScreen(wx, wy); await page.mouse.move(p.x, p.y); await sleep(40); };
+const aimAt = async (wx, wy) => {
+  const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
+  let p = await toScreen(wx, wy);
+  // Chromium reports pageX/pageY as integers, so nudge until the game's cursor is on the nearest reachable pixel
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.move(p.x, p.y); await sleep(40);
+    const c = (await S()).aim?.cursorWorld; if (!c) break;
+    const dx = wx - c.x, dy = wy - c.y;
+    if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) break;
+    p = { x: p.x + (dx * b.width) / 800, y: p.y + (dy * b.height) / 568 };
+  }
+};
 const fresh = (px, py) => H((g, x, y) => { g.reset(); g.setEnemyChase(true); g.clearEnemies(); g.teleportPlayer(x, y); }, px, py);
 const spawn = (type, x, y) => H((g, t, a, b) => g.spawnTyped(t, a, b), type, x, y);
 // per-frame recorder: {t, hp, px, py, bolts, enemies:[{type,x,y,hp,state,tele}]}
@@ -263,12 +274,12 @@ try {
   await aimAt(600, 400);
   const before = await S();
   const e1 = before.enemies.find((e) => e.y === 400);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(350);
   let a = await S();
   check(`quill thrust (right click): dashes ~${qs.dashPx}px and hits the enemy on the line for ${qs.damage}`, near(a.enemies.find((e) => e.id === e1.id).hp, 10 - qs.damage, 0.01) && a.player.x > 200 + qs.dashPx * 0.7, `player x ${f(a.player.x)}, hp ${a.enemies.find((e) => e.id === e1.id).hp}`);
-  check('quill thrust: misses the enemy off the line; secondary cooldown starts', a.enemies.find((e) => e.y !== 400).hp === 10 && a.secondary.cooldownLeftMs > qs.cooldownMs * 0.6 && a.secondary.uses === 1, `cd ${f(a.secondary.cooldownLeftMs)}`);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  check('quill thrust: misses the enemy off the line; secondary cooldown starts', a.enemies.find((e) => Math.abs(e.y - 400) > 1).hp === 10 && a.secondary.cooldownLeftMs > qs.cooldownMs * 0.6 && a.secondary.uses === 1, `cd ${f(a.secondary.cooldownLeftMs)}`);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(100);
   check('quill thrust: cannot be used again during its cooldown', (await S()).secondary.uses === 1);
   await sleep(qs.cooldownMs);
@@ -276,7 +287,7 @@ try {
   check('K = keyboard fallback for the secondary', (await S()).secondary.uses === 2);
   check('right click does not open the browser menu (context menu prevented)', (await S()).aim.contextMenuPrevented >= 2, `prevented ${(await S()).aim.contextMenuPrevented}`);
   await fresh(200, 400); await spawn('tome', 270, 400); await aimAt(600, 400);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(60);
   await page.screenshot({ path: `${OUT}/m25-quill-thrust.png` });
 
@@ -309,14 +320,14 @@ try {
   const ps = T.weapons.pen.secondary;
   await fresh(200, 400); await H((g) => g.setEnemyChase(false));
   await aimAt(600, 400);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(30);
   a = await S();
   check(`pen spread: fires ${ps.pellets} pellets at once`, a.weapon.playerBolts.length === ps.pellets, `pellets ${a.weapon.playerBolts.length}`);
   await page.screenshot({ path: `${OUT}/m25-pen-spread.png` });
   await sleep(ps.cooldownMs + 100);
   await spawn('tome', 250, 400); await spawn('tome', 200 + ps.rangePx + 90, 400);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(700);
   a = await S();
   const near1 = a.enemies.find((e) => e.x < 300), far1 = a.enemies.find((e) => e.x > 400);
@@ -324,7 +335,7 @@ try {
   // card interplay: burn applies to secondary hits
   await H((g) => g.giveCard('ember_footnote'));
   await sleep(ps.cooldownMs);
-  await page.mouse.click(...Object.values(await toScreen(600, 400)), right);
+  await page.mouse.down(right); await sleep(25); await page.mouse.up(right); // stay on the aimAt point (no re-move to rounded coords)
   await sleep(300);
   check('cards apply to secondary attacks too (burn from pellets)', (await S()).status.some((x) => x.burnMs > 0));
 } catch (err) {

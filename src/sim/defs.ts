@@ -109,7 +109,8 @@ export const lerpColor = (a: number, b: number, t: number): number => {
 };
 
 export interface GameState {
-  wheel?: { sel: number; entries: number[]; steps: number; pop: { x: number; y: number } | null };   // wheel selection (view only)
+  hud?: Record<string, unknown>;   // bottom HUD bounds (view only, overlap check)
+  wheel?: { sel: number; entries: number[]; steps: number; pop: { x: number; y: number } | null; popDepth?: number | null };   // wheel selection (view only)
   ready: boolean;
   mode: Mode;
   frame: number;

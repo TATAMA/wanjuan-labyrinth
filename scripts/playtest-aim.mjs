@@ -33,7 +33,7 @@ try {
     await page.waitForTimeout(300);
     const S = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__GAME_STATE__)));
     const box = () => page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-    const toScreen = async (wx, wy) => { const b = await box(); return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 480 }; };
+    const toScreen = async (wx, wy) => { const b = await box(); return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 }; };
     const tag = `${vw}x${vh}`;
 
     // context menu + selection

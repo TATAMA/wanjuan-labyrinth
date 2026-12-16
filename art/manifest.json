@@ -222,20 +222,20 @@
    "billboard": {
     "file": "art/enemies/inkblot.png",
     "pivot": [
-     63.12,
-     104.46
+     57.44,
+     105.45
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "墨漬怪",
    "texture": [
-    123,
-    110
+    114,
+    115
    ],
    "anchor": [
-    63.12,
-    104.46
+    57.44,
+    105.45
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -245,8 +245,8 @@
      "name": "body",
      "file": "art/enemies/inkblot.png",
      "pivot": [
-      63.12,
-      104.46
+      57.44,
+      105.45
      ]
     }
    ],
@@ -345,7 +345,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/inkblot.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/inkblot.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:scribe": {
    "kind": "enemy",
@@ -363,20 +371,20 @@
    "billboard": {
     "file": "art/enemies/scribe.png",
     "pivot": [
-     47.53,
-     109.79
+     63.03,
+     120.3
     ],
     "worldH": 38
    },
    "model3d": null,
    "name": "抄寫靈",
    "texture": [
-    120,
-    116
+    117,
+    130
    ],
    "anchor": [
-    47.53,
-    109.79
+    63.03,
+    120.3
    ],
    "displayH": 38,
    "feetDropPx": -2,
@@ -386,8 +394,8 @@
      "name": "body",
      "file": "art/enemies/scribe.png",
      "pivot": [
-      47.53,
-      109.79
+      63.03,
+      120.3
      ]
     }
    ],
@@ -495,7 +503,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/scribe.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/scribe.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:tome": {
    "kind": "enemy",
@@ -513,20 +529,20 @@
    "billboard": {
     "file": "art/enemies/tome.png",
     "pivot": [
-     46.81,
-     127.05
+     49.4,
+     131.47
     ],
     "worldH": 44
    },
    "model3d": null,
    "name": "厚書魔",
    "texture": [
-    106,
-    133
+    120,
+    141
    ],
    "anchor": [
-    46.81,
-    127.05
+    49.4,
+    131.47
    ],
    "displayH": 44,
    "feetDropPx": 2,
@@ -536,8 +552,8 @@
      "name": "body",
      "file": "art/enemies/tome.png",
      "pivot": [
-      46.81,
-      127.05
+      49.4,
+      131.47
      ]
     }
    ],
@@ -636,7 +652,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/tome.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/tome.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:spitter": {
    "kind": "enemy",
@@ -654,20 +678,20 @@
    "billboard": {
     "file": "art/enemies/spitter.png",
     "pivot": [
-     41.16,
-     99.36
+     51.69,
+     104.46
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "噴墨靈",
    "texture": [
-    86,
-    105
+    95,
+    114
    ],
    "anchor": [
-    41.16,
-    99.36
+    51.69,
+    104.46
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -677,8 +701,8 @@
      "name": "body",
      "file": "art/enemies/spitter.png",
      "pivot": [
-      41.16,
-      99.36
+      51.69,
+      104.46
      ]
     }
    ],
@@ -786,7 +810,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/spitter.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/spitter.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:charger": {
    "kind": "enemy",
@@ -804,20 +836,20 @@
    "billboard": {
     "file": "art/enemies/charger.png",
     "pivot": [
-     77.2,
-     132.49
+     75.33,
+     106.65
     ],
     "worldH": 32
    },
    "model3d": null,
    "name": "衝撞蟲",
    "texture": [
-    155,
-    138
+    166,
+    116
    ],
    "anchor": [
-    77.2,
-    132.49
+    75.33,
+    106.65
    ],
    "displayH": 32,
    "feetDropPx": 2,
@@ -827,8 +859,8 @@
      "name": "body",
      "file": "art/enemies/charger.png",
      "pivot": [
-      77.2,
-      132.49
+      75.33,
+      106.65
      ]
     }
    ],
@@ -936,7 +968,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/charger.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/charger.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:bomber": {
    "kind": "enemy",
@@ -954,20 +994,20 @@
    "billboard": {
     "file": "art/enemies/bomber.png",
     "pivot": [
-     37.65,
-     97.2
+     43.32,
+     102.0
     ],
     "worldH": 31
    },
    "model3d": null,
    "name": "爆墨蟲",
    "texture": [
-    75,
-    103
+    87,
+    112
    ],
    "anchor": [
-    37.65,
-    97.2
+    43.32,
+    102.0
    ],
    "displayH": 31,
    "feetDropPx": 2,
@@ -977,8 +1017,8 @@
      "name": "body",
      "file": "art/enemies/bomber.png",
      "pivot": [
-      37.65,
-      97.2
+      43.32,
+      102.0
      ]
     }
    ],
@@ -1085,7 +1125,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/bomber.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/bomber.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:turret": {
    "kind": "enemy",
@@ -1103,20 +1151,20 @@
    "billboard": {
     "file": "art/enemies/turret.png",
     "pivot": [
-     53.14,
-     121.87
+     56.8,
+     120.14
     ],
     "worldH": 40
    },
    "model3d": null,
    "name": "墨砲台",
    "texture": [
-    155,
-    128
+    153,
+    130
    ],
    "anchor": [
-    53.14,
-    121.87
+    56.8,
+    120.14
    ],
    "displayH": 40,
    "feetDropPx": 2,
@@ -1126,8 +1174,8 @@
      "name": "body",
      "file": "art/enemies/turret.png",
      "pivot": [
-      53.14,
-      121.87
+      56.8,
+      120.14
      ]
     }
    ],
@@ -1231,7 +1279,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/turret.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/turret.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:guardian": {
    "kind": "boss",
@@ -1249,20 +1305,20 @@
    "billboard": {
     "file": "art/enemies/guardian.png",
     "pivot": [
-     84.51,
-     189.3
+     87.78,
+     192.0
     ],
     "worldH": 64
    },
    "model3d": null,
    "name": "守門者",
    "texture": [
-    182,
-    195
+    193,
+    202
    ],
    "anchor": [
-    84.51,
-    189.3
+    87.78,
+    192.0
    ],
    "displayH": 64,
    "feetDropPx": 2,
@@ -1272,8 +1328,8 @@
      "name": "body",
      "file": "art/enemies/guardian.png",
      "pivot": [
-      84.51,
-      189.3
+      87.78,
+      192.0
      ]
     }
    ],
@@ -1372,7 +1428,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/guardian.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/guardian.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:boss": {
    "kind": "boss",
@@ -1390,20 +1454,20 @@
    "billboard": {
     "file": "art/enemies/boss.png",
     "pivot": [
-     101.42,
-     230.79
+     101.03,
+     236.73
     ],
     "worldH": 82
    },
    "model3d": null,
    "name": "館長",
    "texture": [
-    186,
-    237
+    201,
+    246
    ],
    "anchor": [
-    101.42,
-    230.79
+    101.03,
+    236.73
    ],
    "displayH": 82,
    "feetDropPx": 2,
@@ -1413,8 +1477,8 @@
      "name": "body",
      "file": "art/enemies/boss.png",
      "pivot": [
-      101.42,
-      230.79
+      101.03,
+      236.73
      ]
     }
    ],
@@ -1513,7 +1577,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/boss.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/boss.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:ember": {
    "kind": "enemy",
@@ -1531,20 +1603,20 @@
    "billboard": {
     "file": "art/enemies/ember.png",
     "pivot": [
-     74.42,
-     110.1
+     60.33,
+     118.83
     ],
     "worldH": 38
    },
    "model3d": null,
    "name": "餘燼抄寫員",
    "texture": [
-    111,
-    116
+    100,
+    128
    ],
    "anchor": [
-    74.42,
-    110.1
+    60.33,
+    118.83
    ],
    "displayH": 38,
    "feetDropPx": 2,
@@ -1554,8 +1626,8 @@
      "name": "body",
      "file": "art/enemies/ember.png",
      "pivot": [
-      74.42,
-      110.1
+      60.33,
+      118.83
      ]
     }
    ],
@@ -1663,7 +1735,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/ember.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/ember.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "enemy:worm": {
    "kind": "enemy",
@@ -1681,20 +1761,20 @@
    "billboard": {
     "file": "art/enemies/worm.png",
     "pivot": [
-     45.8,
-     110.1
+     67.74,
+     102.55
     ],
     "worldH": 34
    },
    "model3d": null,
    "name": "蠹蟲",
    "texture": [
-    119,
-    116
+    129,
+    112
    ],
    "anchor": [
-    45.8,
-    110.1
+    67.74,
+    102.55
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -1704,8 +1784,8 @@
      "name": "body",
      "file": "art/enemies/worm.png",
      "pivot": [
-      45.8,
-      110.1
+      67.74,
+      102.55
      ]
     }
    ],
@@ -1804,7 +1884,15 @@
      "notes": "plays on a ghost view AFTER the sim has removed the entity: no input lock, no collision, no effect on combat timing"
     }
    },
-   "src": "art/enemies/raw/worm.jpg (GenerateImage, style ref art/hero v3)"
+   "src": "art/enemies/raw/origami/worm.jpg (GenerateImage, M3 origami style sheet)",
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   }
   },
   "card:speed_read": {
    "kind": "card",

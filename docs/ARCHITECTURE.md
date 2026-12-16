@@ -141,6 +141,28 @@ Nothing in `src/sim` changes; `playtest-m210` keeps proving outcomes are identic
 * **Held item.** `EntityState.held` = equipped weapon id. The hero view shows `hero-prop-<weapon>` on a procedural hand layer
   (manifest `props`); weapons without a prop (quill, practice) use the original glove + feather layer.
 
+## M3: tilted 3/4 view (rendering only)
+
+The room is still the same 25x15 sim grid; collision, room templates and layouts are untouched (sim-equivalence fingerprint
+`53b8ede8d9909f10` is identical before and after). Only the view changed:
+
+- **Interior obstacles** (`WALL` cells not on the room frame) are no longer drawn as tiles. `drawSmoothRoom` paints only a soft
+  rounded contact shadow on each cell; the obstacle itself is a papercraft set piece (`floor:N` entity, poses from
+  `public/art/floors/`) chosen by `setPieceSlots`. Its **footprint** (bottom edge, x-range) sits on its own wall cells and the art
+  may rise up to `PIECE_RISE` (40 px) above them, so tall furniture reads as having height.
+- **Outer walls** are one continuous papercraft bookshelf: the top wall is a single shelf face (book widths ignore tile seams, a
+  crown moulding, small props and backdrop pieces on the top row); the side and bottom walls are a thin continuous rim. The old
+  per-tile bright rim loop is gone, so nothing reads as a square box.
+- **Depth / y-sort:** floor (-1..0), top-wall pieces (1), traps (1.9..2), pickups (3), fx (4), enemies (5), hero (6), tall
+  interior pieces (5.5). Because the tall pieces are drawn over characters, `GameScene.fadeTallArt()` fades a piece to alpha 0.3
+  (eased) whenever the cat, an enemy (inflated by its telegraph length/radius), a bolt, or a pool / warning / active trap
+  overlaps its bounds. Characters and telegraphs therefore never disappear behind art.
+- `state().decor` exposes `tall`, `tallDepth`, `tallFade` and `piecesOnWallsOnly` (footprint check) for the playtests.
+
+**Upgrade path.** A 2.5D renderer replaces the set-piece images with billboards whose ground anchor is the same footprint
+(bottom-centre of the wall rectangle) and sorts by that anchor's y; a 3D renderer extrudes each interior wall rectangle to a box
+collider-free mesh at the same cells and uses camera-occlusion fading instead of `fadeTallArt`. Neither needs sim changes.
+
 ## Running the sim headless
 
 ```js

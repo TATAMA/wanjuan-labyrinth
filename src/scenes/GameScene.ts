@@ -35,6 +35,8 @@ import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../
 import { drawTrapSkin } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { RES } from '../view/res';
+/** M3 3/4 view: how far (px) an interior obstacle's papercraft art may rise above its own cells (it fades when anything is behind it). */
+const PIECE_RISE = 40;
 import { SpritePool } from '../view/phaser2d/SpritePool';
 import type { EnemyView2D } from '../view/phaser2d/EnemyView2D';
 import type { RenderMode } from '../view/types';
@@ -163,6 +165,7 @@ export class GameScene extends Phaser.Scene {
   private ambient: Ambient | null = null;
   private floorTex: Phaser.GameObjects.TileSprite | null = null;
   private pieceImgs: Phaser.GameObjects.Image[] = [];
+  private fadePieces: Phaser.GameObjects.Image[] = [];
   private trapSkinGfx!: Phaser.GameObjects.Graphics;
   private decorLights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
 
@@ -510,10 +513,27 @@ export class GameScene extends Phaser.Scene {
     this.present(this.sim.step(deltaMs), Math.min(deltaMs, 50));
   }
 
+  /** M3 3/4 view: tall art fades (alpha 0.3) whenever the cat, an enemy, a bolt, a pickup or an active / warning trap or
+   *  telegraph is behind it, so characters and telegraphs are never hidden. View only. */
+  private fadeTallArt(): void {
+    if (!this.fadePieces.length) return;
+    const pts: Array<{ x: number; y: number; r: number }> = [{ x: this.sim.px, y: this.sim.py, r: 16 }];
+    for (const e of this.sim.enemies) pts.push({ x: e.x, y: e.y, r: (e.tele ? Math.max(e.tele.len, e.tele.r) : 0) + 18 });
+    for (const b of this.sim.bolts) pts.push({ x: b.x, y: b.y, r: 10 });
+    for (const t of this.sim.floorTraps) if (t.phase === 'warn' || t.phase === 'active' || t.kind === 'pool') pts.push({ x: t.x, y: t.y, r: t.kind === 'vent' ? this.sim.tuning.traps.vent.radiusPx : 16 });
+    for (const im of this.fadePieces) {
+      const b = im.getBounds();
+      const hit = pts.some((p) => p.x + p.r > b.x && p.x - p.r < b.right && p.y + p.r > b.y && p.y - p.r < b.bottom);
+      const want = hit ? 0.3 : 1;
+      im.setAlpha(im.alpha + (want - im.alpha) * 0.35);
+    }
+  }
+
   /** Present one simulated frame exactly like the pre-M2.10 scene did on each of update()'s paths. */
   private present(r: StepResult, dtMs: number): void {
     if (r !== 'won' && r !== 'paused') this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
     if (r !== 'dead') this.renderUi();
+    this.fadeTallArt();
     this.ambient?.update(r === 'paused' ? 0 : dtMs, floorTheme(this.sim.mode, this.sim.floor), this.decorLights, COLS * TILE, ROWS * TILE, this.sim.quiet);
     this.render();
     this.publish(false);
@@ -1386,34 +1406,25 @@ export class GameScene extends Phaser.Scene {
       this.floorTex.setTexture(texKey).setTileScale(0.5, 0.5).setVisible(true);
     } else this.floorTex?.setVisible(false);
     for (const im of this.pieceImgs) im.destroy();
-    this.pieceImgs = [];
+    this.pieceImgs = []; this.fadePieces = [];
     if (fent && fl) {
       const names = Object.keys(fent.poses ?? {}).filter((n) => !n.startsWith('tex-') && this.textures.exists(artKey(fent.poses![n])));
       const tint = fl === 1 ? 0xc8beb4 : 0xffffff;   // floor 1 stays the darkest version
       setPieceSlots(this.sim.grid, TILE, WALL, this.sim.roomId * 13 + fl).forEach((sl, i) => {
         if (!names.length) return;
         const key = artKey(fent.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]);
-        const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h, key).setOrigin(0.5, 1).setDepth(0.5).setTint(tint);
-        const k = Math.min((sl.w - 2) / im.width, (sl.h - 1) / im.height);   // contain: the piece stays inside its wall rectangle
+        // 3/4 view: the object's footprint is its wall cells (bottom edge = the rectangle's bottom); interior obstacles rise up to
+        // PIECE_RISE px above their cells and are drawn over characters (depth 5.5) but fade whenever anything is behind them
+        const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h + 2, key).setOrigin(0.5, 1).setDepth(sl.inner ? 5.5 : 1).setTint(tint);
+        const k = sl.inner ? Math.min((sl.w + 4) / im.width, (sl.h + PIECE_RISE) / im.height) : Math.min((sl.w - 2) / im.width, (sl.h - 1) / im.height);
         im.setScale(k);
-        if (sl.inner) g.fillStyle(th.wallShadow, 0.55).fillRect(sl.x, sl.y, sl.w, sl.h);   // a dark plinth so the piece reads against the shelf art
         this.pieceImgs.push(im);
+        if (sl.inner) this.fadePieces.push(im);
       });
     }
     this.decorLights = this.sim.mode === 'dungeon' ? drawDecor(g, this.sim.grid, th, TILE, WALL, this.sim.roomId * 17 + this.sim.floor * 101) : [];
     this.ambient?.reset();
-    // bright stone rim on every wall edge that faces the floor, so walls read clearly against the floor
-    const rim = this.roomGfx;
-    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-      if (this.sim.grid[r][c] !== WALL) continue;
-      const x = c * TILE, y = r * TILE;
-      const open = (cc: number, rr: number) => cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS && this.sim.grid[rr][cc] !== WALL;
-      rim.fillStyle(th.rim, 1);
-      if (open(c, r - 1)) rim.fillRect(x, y, TILE, 3);
-      if (open(c, r + 1)) rim.fillRect(x, y + TILE - 4, TILE, 4);
-      if (open(c - 1, r)) rim.fillRect(x, y, 3, TILE);
-      if (open(c + 1, r)) rim.fillRect(x + TILE - 3, y, 3, TILE);
-    }
+    // (M3 3/4 view: the old per-tile bright rim made every obstacle a square box; outer rims are drawn continuously in drawSmoothRoom)
     for (const t of this.signLabels) t.destroy();
     this.signLabels = [];
     const p = this.propGfx.clear();
@@ -2053,7 +2064,7 @@ export class GameScene extends Phaser.Scene {
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
       floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
-      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => { const b = im.getBounds(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }), floorTex: !!this.floorTex?.visible, piecesOnWallsOnly: this.pieceImgs.every((im) => { const b = im.getBounds(); for (let y = Math.floor((b.y + 0.5) / TILE); y <= Math.floor((b.bottom - 0.5) / TILE); y++) for (let x = Math.floor((b.x + 0.5) / TILE); x <= Math.floor((b.right - 0.5) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
+      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => { const b = im.getBounds(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }), floorTex: !!this.floorTex?.visible, tall: this.fadePieces.length, tallFade: this.fadePieces.map((im) => +im.alpha.toFixed(2)), tallDepth: this.fadePieces.every((im) => im.depth > 5 && im.depth < 6), piecesOnWallsOnly: this.pieceImgs.every((im) => { const b = im.getBounds(); const fy = Math.floor((b.bottom - 4) / TILE); for (let y = fy; y <= fy; y++) for (let x = Math.floor((b.x + 4) / TILE); x <= Math.floor((b.right - 4) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
       dungeon: {
         seed: this.sim.seed, floor: this.sim.floor, floorSeed: dungeon ? this.sim.layout.floorSeed : 0, roomId: this.sim.roomId,
         roomType: dungeon ? this.sim.layout.rooms[this.sim.roomId].type : 'test', templateId: this.sim.template?.id ?? '',

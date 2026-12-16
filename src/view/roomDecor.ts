@@ -28,23 +28,40 @@ export function drawSmoothRoom(g: Phaser.GameObjects.Graphics, grid: Grid, th: F
       if (hash(c, r, seed) < 0.5) g.lineBetween(x + 6, y + 6, x + w - 6, y + h - 6); else g.lineBetween(x + w / 2, y + 4, x + w / 2, y + h - 4);
     }
   }
-  // 3. shelf walls: a wood back, rounded book spines of varied height, a shelf plank
+  // 3. M3 3/4 view (user 22:19 / 22:21): no square tiles. The OUTER frame is one continuous papercraft bookshelf wall
+  //    (tall top wall with a crown, thin side / bottom rims); INTERIOR obstacle cells only get a soft contact shadow here:
+  //    the obstacle itself is a papercraft set piece drawn by the scene with height (see setPieceSlots), collision unchanged.
+  const frame = (r: number, c: number) => r === 0 || c === 0 || r === rows - 1 || c === cols - 1;
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const v = grid[r][c], x = c * tile, y = r * tile;
-    if (v === wallV) {
-      g.fillStyle(th.wall, 1).fillRect(x, y, tile, tile);
-      let bx = x + 2;
-      for (let i = 0; bx < x + tile - 4; i++) {
-        const bw = 4 + Math.floor(hash(r, c, i) * 4), bh = tile - 9 - Math.floor(hash(c, r, i + 7) * 7);
-        const col = th.books[Math.floor(hash(r + i, c, seed) * th.books.length)];
-        g.fillStyle(col, 1).fillRoundedRect(bx, y + tile - 4 - bh, bw, bh, Math.min(2, bw / 2));
-        g.fillStyle(0xf4ecd0, 0.28).fillRect(bx + 1, y + tile - 4 - bh + 3, bw - 2, 1.5);   // a gilt band on the spine
-        g.fillStyle(0x000000, 0.18).fillRect(bx + bw - 1, y + tile - 4 - bh + 1, 1, bh - 1);
-        bx += bw + 1;
-      }
-      g.fillStyle(th.wallShadow, 1).fillRect(x, y + tile - 4, tile, 4);
-    } else if (v === doorV) g.fillStyle(th.door, 1).fillRoundedRect(x + 2, y + 2, tile - 4, tile - 4, 5);
+    if (v === wallV && !frame(r, c)) {
+      g.fillStyle(0x000000, 0.2).fillRoundedRect(x + 3, y + 8, tile - 6, tile - 8, 10);   // contact shadow under the object
+    } else if (v === wallV) g.fillStyle(th.wall, 1).fillRect(x, y, tile, tile);
+    else if (v === doorV) g.fillStyle(th.door, 1).fillRoundedRect(x + 2, y + 2, tile - 4, tile - 4, 5);
   }
+  // top wall: continuous shelf face with books of varied width that ignore tile seams, a crown moulding and a shelf plank
+  const W = cols * tile;
+  g.fillStyle(mix(th.wall, 0x000000, 0.25), 1).fillRect(0, 0, W, 6);
+  g.fillStyle(th.rim, 0.85).fillRect(0, 5, W, 2);
+  let bx = 2, i = 0;
+  while (bx < W - 2) {
+    const c = Math.floor(bx / tile);
+    const bw = 4 + Math.floor(hash(i, 3, seed) * 6), bh = tile - 12 - Math.floor(hash(3, i, seed) * 8);
+    if (grid[0][c] === wallV) {
+      const col = th.books[Math.floor(hash(i, 7, seed) * th.books.length)];
+      g.fillStyle(col, 1).fillRoundedRect(bx, tile - 4 - bh, bw, bh, Math.min(2, bw / 2));
+      g.fillStyle(0xf4ecd0, 0.25).fillRect(bx + 1, tile - 4 - bh + 3, bw - 2, 1.5);
+      g.fillStyle(0x000000, 0.18).fillRect(bx + bw - 1, tile - 4 - bh + 1, 1, bh - 1);
+    }
+    bx += bw + 1; i++;
+  }
+  for (let c = 0; c < cols; c++) if (grid[0][c] === wallV) g.fillStyle(th.wallShadow, 1).fillRect(c * tile, tile - 4, tile, 4);
+  // side + bottom walls: thin continuous rims (no per-tile outlines)
+  for (let r = 1; r < rows; r++) {
+    if (grid[r][0] === wallV) g.fillStyle(mix(th.wall, 0x000000, 0.35), 1).fillRect(0, r * tile, tile, tile).fillStyle(th.rim, 0.8).fillRect(tile - 4, r * tile, 3, tile);
+    if (grid[r][cols - 1] === wallV) g.fillStyle(mix(th.wall, 0x000000, 0.35), 1).fillRect((cols - 1) * tile, r * tile, tile, tile).fillStyle(th.rim, 0.8).fillRect((cols - 1) * tile + 1, r * tile, 3, tile);
+  }
+  for (let c = 1; c < cols - 1; c++) if (grid[rows - 1][c] === wallV) g.fillStyle(mix(th.wall, 0x000000, 0.35), 1).fillRect(c * tile, (rows - 1) * tile, tile, tile).fillStyle(th.rim, 0.8).fillRect(c * tile, (rows - 1) * tile + 1, tile, 3);
 }
 
 /** per-floor decor: wall-top props on shelf cells that face the floor, flat floor decals near walls. */
@@ -52,9 +69,9 @@ export function drawDecor(g: Phaser.GameObjects.Graphics, grid: Grid, th: FloorT
   const rows = grid.length, cols = grid[0].length, lights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
   const isFloor = (r: number, c: number) => r >= 0 && c >= 0 && r < rows && c < cols && grid[r][c] !== wallV;
   let props = 0, decals = 0;
-  for (let r = 1; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) {
+  for (let r = 0; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) {
     const hv = hash(r, c, seed + 11);
-    if (grid[r][c] === wallV && isFloor(r + 1, c) && hv < 0.13 && props < 7) {   // shelf cell facing down onto the floor
+    if (r === 0 && grid[r][c] === wallV && isFloor(r + 1, c) && hv < 0.2 && props < 6) {   // M3 3/4: small props only on the top (back) wall shelf   // shelf cell facing down onto the floor
       props++;
       const x = c * tile + tile / 2, y = r * tile + tile - 6;
       switch (th.key) {
@@ -74,7 +91,7 @@ export function drawDecor(g: Phaser.GameObjects.Graphics, grid: Grid, th: FloorT
           g.fillStyle(0x6a4a2a, 1).fillRect(x - 5, y - 3, 10, 3); g.fillStyle(0x3a5a8a, 1).fillCircle(x, y - 11, 7);
           g.lineStyle(1, 0xe8cc80, 0.9).strokeCircle(x, y - 11, 7).lineBetween(x - 7, y - 11, x + 7, y - 11);
       }
-    } else if (isFloor(r, c) && hv > 0.965 && decals < 3 && isFloor(r + 1, c) && isFloor(r, c + 1)) {   // flat decal, very low contrast
+    } else if (r > 0 && isFloor(r, c) && hv > 0.965 && decals < 3 && isFloor(r + 1, c) && isFloor(r, c + 1)) {   // flat decal, very low contrast
       decals++;
       const x = c * tile + tile, y = r * tile + tile;
       switch (th.key) {

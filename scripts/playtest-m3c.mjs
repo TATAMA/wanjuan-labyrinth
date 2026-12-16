@@ -53,11 +53,18 @@ try {
     await H((g, n) => g.setFloor(n), fl); await sleep(200); await toCombat(); await sleep(1400);
     const pick = [KEYS[(fl * 2) % 9], KEYS[(fl * 2 + 1) % 9], KEYS[(fl * 2 + 5) % 9]];
     await H((g, ks) => { g.spawnTyped(ks[0], 300, 250); g.spawnTyped(ks[1], 500, 250); g.spawnTyped(ks[2], 400, 200); }, pick); await sleep(700);
-    { const st = await S(); seen.push(st.floorTheme); dio.push({ fl, n: st.decor?.pieces?.length ?? 0, walls: st.decor?.piecesOnWallsOnly, tex: st.decor?.floorTex }); }
+    { const st = await S(); seen.push(st.floorTheme); dio.push({ fl, n: st.decor?.pieces?.length ?? 0, walls: st.decor?.piecesOnWallsOnly, tex: st.decor?.floorTex, tall: st.decor?.tall, tallDepth: st.decor?.tallDepth }); }
     await full(`m3c-floor${fl}.png`);
   }
   check('diorama: every floor has a floor material texture and papercraft set pieces', dio.every((d) => d.tex && d.n >= 2), JSON.stringify(dio));
-  check('diorama: set pieces sit only inside wall cells (never over walkable cells, collision unchanged)', dio.every((d) => d.walls === true));
+  check('3/4 view: every set piece stands with its footprint on wall cells (collision unchanged; art may rise above)', dio.every((d) => d.walls === true));
+  check('3/4 view: interior obstacles are tall papercraft objects y-sorted above characters (depth 5..6)', dio.every((d) => d.tall >= 1 && d.tallDepth === true), JSON.stringify(dio.map((d) => d.tall)));
+  {  // fade-when-behind: park the cat right behind the first tall piece; it must fade, telegraphs stay on top
+    const st = await S(); const p = st.decor.pieces.find((q) => q.h > 40) ?? st.decor.pieces[0];
+    await H((g, q) => g.teleportPlayer(q.x + q.w / 2, q.y + 10), p); await sleep(900);
+    const s2 = await S();
+    check('3/4 view: tall art fades (alpha < 0.6) when the cat is behind it', s2.decor.tallFade.some((a) => a < 0.6), JSON.stringify(s2.decor.tallFade));
+  }
   const fpb = (await paperBorderCheck(page, base, man)).filter((r) => r.key.startsWith('floor:'));
   check('paper-border check: every floor set piece has one clean, even-width border', fpb.length >= 40 && fpb.every(paperOk), `${fpb.filter(paperOk).length}/${fpb.length} ` + fpb.filter((r) => !paperOk(r)).map((r) => r.key).join(','));
   check('each dungeon floor 1-5 shows its own theme in game', new Set(seen).size === 5 && seen[0] === 'reading-room', seen.join(','));

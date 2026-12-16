@@ -622,7 +622,17 @@
     },
     "treasureWeaponChance": 0.35,
     "goldPerKill": 1,
-    "burnTickMs": 500
+    "burnTickMs": 500,
+    "binderMax": 12,
+    "hotkeys": 3,
+    "carryMax": 3,
+    "binderFullGold": 5,
+    "clearWeights": {
+      "common": 0,
+      "rare": 70,
+      "legendary": 30
+    },
+    "cardUseCooldownMs": 350
   },
   "run": {
     "floors": 5,

@@ -21,6 +21,9 @@ ents['player'] = {
     'states': {'idle': {'layerMotion': 'breathe'}, 'walk': {'layerMotion': 'hop+armSwing'}, 'attack': {'layerMotion': 'armSwing'},
                'dodge': {'layerMotion': 'tilt'}, 'hurt': {'layerMotion': 'recoil'}, 'dead': {'layerMotion': 'fall'}},
     'billboard': None, 'model3d': None,
+    # M3(b): papercraft art carries ONE intentional even-width off-white paper border (user option a); checked by
+    # scripts/paper-border-check.mjs on the composite of these layers instead of the no-light-fringe edge check
+    **({'paperBorder': {**h['paperBorder'], 'composite': ['body', 'head', 'hand']}} if h.get('paperBorder') else {}),
 }
 # M2.12: one prop layer per weapon (art/hero/build_props.py); the quill keeps the glove+feather 'weapon' layer
 pp = P('public', 'art', 'hero', 'props.json')

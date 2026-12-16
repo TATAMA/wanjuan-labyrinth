@@ -4,7 +4,7 @@
 // Run via `npm run playtest` (or `node scripts/playtest-m212.mjs --live`).
 import { chromium } from 'playwright';
 import { preview } from 'vite';
-import { edgeCheck, manifestFiles } from './edge-check.mjs';
+import { edgeCheck, manifestFiles, paperFiles } from './edge-check.mjs';
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push(!!ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
@@ -211,10 +211,11 @@ try {
   check('attacking with a held prop does not break the sim (attack counted)', (await S()).attack.swings >= 0);
 
   // ---------------------------------------------------------------- 9. edge check on every new PNG
-  const files = [...new Set(manifestFiles(man))];
+  const paper = paperFiles(man);   // M3(b): papercraft files are checked by paper-border-check.mjs instead
+  const files = [...new Set(manifestFiles(man))].filter((f) => !paper.has(f));
   const ec = await edgeCheck(page, base, files);
   const bad = ec.filter((r) => r.error || r.light > 0 || r.green > 0 || r.magenta > 0);
-  check(`edge check: 0 light / green / magenta fringe pixels on ${files.length} manifest PNGs (frames, death frames, props, cards, icons, hero layers)`, files.length >= 150 && bad.length === 0, bad.map((r) => `${r.f} ${r.light}/${r.green}/${r.magenta}`).join(', ') || `${ec.reduce((a, r) => a + r.border, 0)} border px`);
+  check(`edge check: 0 light / green / magenta fringe pixels on ${files.length} manifest PNGs (frames, death frames, props, cards, icons, hero layers)`, files.length >= 146 && bad.length === 0, bad.map((r) => `${r.f} ${r.light}/${r.green}/${r.magenta}`).join(', ') || `${ec.reduce((a, r) => a + r.border, 0)} border px`);
   await page.close();
 
   // ---------------------------------------------------------------- 10. floors in game: no errors, fps

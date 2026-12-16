@@ -1,3 +1,17 @@
+# Hero art
+
+## M3(b): paper cat (shipped)
+
+* `cat-master.jpg`: one GenerateImage master (origami ginger tabby cat on flat green).
+* `build_cat.py` turns it into the same four rig layers the game already animates (body, head, weapon, hand). It uses the same canvas, a feet anchor, displayH 42 and a 20 px hitbox. Steps:
+  1. Mirror the master so the cat faces right, then key out the background.
+  2. Strip the generator's uneven sticker edge.
+  3. Redraw ONE even 6 px (texture) warm off-white paper border (`art/tools/paperborder.py`, colour `PAPER`).
+  4. Downscale with BOX, premultiplied, so there is no ringing and no stray faint pixels.
+  5. Draw the quill as folded indigo paper.
+* Check: `node scripts/paper-border-check.mjs` measures the border: contour colour, outer fringe, Euclidean width and evenness.
+* Rebuild: `python3 art/hero/build_cat.py && python3 art/tools/build_manifest.py`.
+
 # Hero art (M2.9)
 
 Source of the player sprite. Generated with the free image tool (no paid API); everything else is local Python (Pillow + numpy).

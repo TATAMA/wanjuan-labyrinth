@@ -41,3 +41,16 @@ export function manifestFiles(m) {
   }
   return [...s];
 }
+
+/** M3(b): files of papercraft entities (manifest `paperBorder`). They carry an intentional, even off-white paper border (user
+ * option a), so the no-light-fringe rule does not apply to them; scripts/paper-border-check.mjs checks them instead. */
+export function paperFiles(m) {
+  const s = new Set();
+  for (const e of Object.values(m.entities ?? {})) {
+    if (!e.paperBorder) continue;
+    for (const l of e.layers ?? []) s.add(l.file);
+    for (const f of Object.values(e.poses ?? {})) s.add(f);
+    if (e.sprite) s.add(e.sprite);
+  }
+  return s;
+}

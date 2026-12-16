@@ -21,12 +21,12 @@
    "art": "hero",
    "render": "puppet",
    "texture": [
-    109,
+    116,
     120
    ],
    "anchor": [
-    39.12,
-    114.09
+    62.65,
+    109.13
    ],
    "displayH": 42,
    "feetDropPx": 2,
@@ -35,32 +35,32 @@
      "name": "body",
      "file": "art/hero/body.png",
      "pivot": [
-      39.12,
-      114.09
+      62.65,
+      109.13
      ]
     },
     {
      "name": "head",
      "file": "art/hero/head.png",
      "pivot": [
-      39.12,
-      53.04
+      63.33,
+      61.56
      ]
     },
     {
      "name": "weapon",
      "file": "art/hero/weapon.png",
      "pivot": [
-      71.95,
-      70.11
+      85.07,
+      77.6
      ]
     },
     {
      "name": "hand",
      "file": "art/hero/hand.png",
      "pivot": [
-      71.95,
-      70.11
+      85.07,
+      77.6
      ]
     }
    ],
@@ -106,6 +106,19 @@
    },
    "billboard": null,
    "model3d": null,
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0,
+    "composite": [
+     "body",
+     "head",
+     "hand"
+    ]
+   },
    "props": {
     "tome": {
      "file": "art/hero/prop-tome.png",

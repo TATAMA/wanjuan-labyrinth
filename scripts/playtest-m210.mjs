@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { edgeCheck, manifestFiles } from './edge-check.mjs';
+import { edgeCheck, manifestFiles, paperFiles } from './edge-check.mjs';
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push(!!ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
@@ -113,7 +113,8 @@ check('sim RNG is the seeded one by default', b2d.state.render.simRng === 'seede
   const page = await browser.newPage();
   await page.goto(base);
   const man = JSON.parse(readFileSync('public/art/manifest.json', 'utf8'));
-  const files = manifestFiles(man);
+  const paper = paperFiles(man);   // M3(b): papercraft art has an intentional paper border -> paper-border-check.mjs
+  const files = manifestFiles(man).filter((f) => !paper.has(f));
   const st = await edgeCheck(page, base, files);
   const bad = st.filter((x) => x.error || x.lightFrac > 0.01 || x.green > 0);
   check('edge check: no light / green fringe pixels on sprite borders', files.length > 0 && bad.length === 0, st.map((x) => `${x.f.split('/').pop()} ${x.light}/${x.border} light, ${x.green} green`).join('; '));

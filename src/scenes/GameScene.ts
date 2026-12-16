@@ -808,7 +808,7 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw, chh, on ? 0x2a2238 : 0x1c1528, 1).setStrokeStyle(on ? 4 : 2, on ? 0x7fffd4 : RARITY_COLOR[c.rarity]));
       items.push(this.add.text(x + 8, y + 6, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
       items.push(this.add.text(x + cw - 6, y + 7, CAT_LABEL[cardCat(c)], { fontFamily: FONT, fontSize: '10px', color: '#a898b8' }).setOrigin(1, 0));
-      items.push(this.add.text(x + 8, y + 27, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', wordWrap: { width: cw - 14, useAdvancedWrap: true } }).setCrop(0, 0, cw - 14, 30));
+      items.push(this.add.text(x + 8, y + 27, wrapCjk(c.desc, cw - 16, 11), { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 2 }).setCrop(0, 0, cw - 14, 32));
       items.push(this.add.text(x + cw - 6, y + chh - 6, on ? '✔ 攜帶' : '', { fontFamily: FONT, fontSize: '11px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(1, 1));
       this.pocketRects.push({ id, x, y, w: cw, h: chh });
     });
@@ -2057,4 +2057,19 @@ export class GameScene extends Phaser.Scene {
     };
   }
 
+}
+
+/** M3: wrap Chinese UI text by width without splitting ASCII tokens like "+10%" and without starting a line with punctuation. */
+export function wrapCjk(text: string, maxPx: number, fontPx: number): string {
+  const tokens = text.match(/[A-Za-z0-9+\-.%×/]+|\s+|./gu) ?? [];
+  const w = (t: string) => [...t].reduce((a, ch) => a + (/[\u2e80-\uffff]/.test(ch) ? fontPx : fontPx * 0.58), 0);
+  const noStart = /^[，。、：；！？）」％%]/;
+  const lines: string[] = [];
+  let cur = '';
+  for (const t of tokens) {
+    if (cur && w(cur + t) > maxPx && !noStart.test(t)) { lines.push(cur.trimEnd()); cur = t.trimStart(); }
+    else cur += t;
+  }
+  if (cur) lines.push(cur);
+  return lines.join('\n');
 }

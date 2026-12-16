@@ -682,25 +682,15 @@
     "lyingChanceCombat": 0.1,
     "lyingChanceTreasure": 0.4,
     "types": {
-      "hp_small": {
-        "amount": 2,
-        "weight": 22,
+      "hp": {
+        "amount": 3,
+        "weight": 27,
         "minFloor": 1
       },
-      "hp_large": {
-        "amount": 4,
-        "weight": 5,
-        "minFloor": 2
-      },
-      "st_small": {
-        "amount": 40,
-        "weight": 30,
+      "stamina": {
+        "amount": 50,
+        "weight": 36,
         "minFloor": 1
-      },
-      "st_large": {
-        "amount": 80,
-        "weight": 6,
-        "minFloor": 3
       },
       "cleanse_small": {
         "amount": 0,

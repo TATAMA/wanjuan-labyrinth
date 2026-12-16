@@ -1,0 +1,66 @@
+{
+ "entities": {
+  "ui:cardframes": {
+   "kind": "ui",
+   "render": "sprite",
+   "art": "cardframes",
+   "poses": {
+    "face-normal-spell": "art/cards/frames/face-normal-spell.png",
+    "face-normal-weapon": "art/cards/frames/face-normal-weapon.png",
+    "face-normal-item": "art/cards/frames/face-normal-item.png",
+    "face-normal-buff": "art/cards/frames/face-normal-buff.png",
+    "face-normal-event": "art/cards/frames/face-normal-event.png",
+    "face-designated-spell": "art/cards/frames/face-designated-spell.png",
+    "face-designated-weapon": "art/cards/frames/face-designated-weapon.png",
+    "face-designated-item": "art/cards/frames/face-designated-item.png",
+    "face-designated-buff": "art/cards/frames/face-designated-buff.png",
+    "face-designated-event": "art/cards/frames/face-designated-event.png",
+    "tile-normal-spell": "art/cards/frames/tile-normal-spell.png",
+    "tile-normal-weapon": "art/cards/frames/tile-normal-weapon.png",
+    "tile-normal-item": "art/cards/frames/tile-normal-item.png",
+    "tile-normal-buff": "art/cards/frames/tile-normal-buff.png",
+    "tile-normal-event": "art/cards/frames/tile-normal-event.png",
+    "tile-designated-spell": "art/cards/frames/tile-designated-spell.png",
+    "tile-designated-weapon": "art/cards/frames/tile-designated-weapon.png",
+    "tile-designated-item": "art/cards/frames/tile-designated-item.png",
+    "tile-designated-buff": "art/cards/frames/tile-designated-buff.png",
+    "tile-designated-event": "art/cards/frames/tile-designated-event.png",
+    "slot-normal-spell": "art/cards/frames/slot-normal-spell.png",
+    "slot-normal-weapon": "art/cards/frames/slot-normal-weapon.png",
+    "slot-normal-item": "art/cards/frames/slot-normal-item.png",
+    "slot-normal-buff": "art/cards/frames/slot-normal-buff.png",
+    "slot-normal-event": "art/cards/frames/slot-normal-event.png",
+    "slot-designated-spell": "art/cards/frames/slot-designated-spell.png",
+    "slot-designated-weapon": "art/cards/frames/slot-designated-weapon.png",
+    "slot-designated-item": "art/cards/frames/slot-designated-item.png",
+    "slot-designated-buff": "art/cards/frames/slot-designated-buff.png",
+    "slot-designated-event": "art/cards/frames/slot-designated-event.png",
+    "row-normal-spell": "art/cards/frames/row-normal-spell.png",
+    "row-normal-weapon": "art/cards/frames/row-normal-weapon.png",
+    "row-normal-item": "art/cards/frames/row-normal-item.png",
+    "row-normal-buff": "art/cards/frames/row-normal-buff.png",
+    "row-normal-event": "art/cards/frames/row-normal-event.png",
+    "row-designated-spell": "art/cards/frames/row-designated-spell.png",
+    "row-designated-weapon": "art/cards/frames/row-designated-weapon.png",
+    "row-designated-item": "art/cards/frames/row-designated-item.png",
+    "row-designated-buff": "art/cards/frames/row-designated-buff.png",
+    "row-designated-event": "art/cards/frames/row-designated-event.png"
+   },
+   "texture": [
+    420,
+    536
+   ],
+   "texScale": 2,
+   "borderGamePx": 3.0,
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/cards/build_card_frames.py (procedural origami card frames, M3 card-art pass)"
+  }
+ }
+}

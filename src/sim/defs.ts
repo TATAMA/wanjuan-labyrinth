@@ -143,6 +143,7 @@ export interface GameState {
   bolts: number;
   room: { width: number; height: number; tile: number };
   floorTheme?: string;   // M3(c) view-only: active floor theme key
+  decor?: { lights: number; ambient: number };
   dungeon: {
     seed: number; floor: number; floorSeed: number; roomId: number; roomType: RoomType; templateId: string;
     doorsLocked: boolean; exitActive: boolean; clearedRooms: number[]; visitedRooms: number[]; pages: number;

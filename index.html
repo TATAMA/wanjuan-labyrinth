@@ -13,7 +13,7 @@
       body { position: fixed; inset: 0; }
       /* The game area fills the whole window; Phaser Scale.FIT + CENTER_BOTH fits the 800x480 room inside it. */
       #game { position: absolute; inset: 24px 0 0 0; }
-      #game canvas { display: block; image-rendering: pixelated; touch-action: none; user-select: none; -webkit-user-select: none; }
+      #game canvas { display: block; image-rendering: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
       /* Title + controls float over the page background, never pushing or covering the room. */
       #topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; text-align: center; pointer-events: none;
         font-size: 12px; line-height: 1.3; padding: 3px 8px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

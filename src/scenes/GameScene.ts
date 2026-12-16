@@ -31,6 +31,7 @@ import { NullRenderer } from '../view/NullRenderer';
 import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
+import { Ambient, drawDecor, drawSmoothRoom } from '../view/roomDecor';
 import { SpritePool } from '../view/phaser2d/SpritePool';
 import type { EnemyView2D } from '../view/phaser2d/EnemyView2D';
 import type { RenderMode } from '../view/types';
@@ -60,7 +61,7 @@ export class GameScene extends Phaser.Scene {
 
   private choiceUi: Phaser.GameObjects.Container | null = null;
 
-  private choiceCards: Array<{ bg: Phaser.GameObjects.Rectangle; x: number; y: number; w: number; h: number; color: number }> = [];
+  private choiceCards: Array<{ bg: Phaser.GameObjects.Rectangle; x: number; y: number; w: number; h: number; color: number; framed?: boolean }> = [];
 
   private panelUi: Phaser.GameObjects.Container | null = null;
 
@@ -87,7 +88,7 @@ export class GameScene extends Phaser.Scene {
   private stText!: Phaser.GameObjects.Text;
 
   private hotBg: Phaser.GameObjects.Rectangle[] = [];
-  private cardSlots: Array<{ bg: Phaser.GameObjects.Rectangle; icon: Phaser.GameObjects.Text; count: Phaser.GameObjects.Text; cd: Phaser.GameObjects.Rectangle }> = [];
+  private cardSlots: Array<{ frame: Phaser.GameObjects.Image; bg: Phaser.GameObjects.Rectangle; icon: Phaser.GameObjects.Text; count: Phaser.GameObjects.Text; cd: Phaser.GameObjects.Rectangle }> = [];
   private binderText: Phaser.GameObjects.Text | null = null;
   private pocketRects: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
   private quick: Record<'hp' | 'stamina', { bg: Phaser.GameObjects.Rectangle; icon: Phaser.GameObjects.Text; img: Phaser.GameObjects.Image; count: Phaser.GameObjects.Text; cd: Phaser.GameObjects.Rectangle }> = {} as never;
@@ -156,6 +157,8 @@ export class GameScene extends Phaser.Scene {
   private doorGfx!: Phaser.GameObjects.Graphics;
 
   private propGfx!: Phaser.GameObjects.Graphics;
+  private ambient: Ambient | null = null;
+  private decorLights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
 
   private minimap!: Phaser.GameObjects.Graphics;
 
@@ -222,7 +225,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     // M2.13: linear filtering for the drawn art (see preload note)
-    for (const key of this.textures.getTextureKeys()) if (key.startsWith('art:')) this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+    for (const key of this.textures.getTextureKeys()) if (key !== '__DEFAULT' && key !== '__MISSING') this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);   // M3: linear everywhere (no pixel look)
     const qs = new URLSearchParams(window.location.search);
     this.sim.mode = qs.get('mode') === 'feel' ? 'feel' : 'dungeon';
     const roomParam = qs.get('room');
@@ -239,6 +242,7 @@ export class GameScene extends Phaser.Scene {
 
     this.roomGfx = this.add.graphics().setDepth(0);
     this.propGfx = this.add.graphics().setDepth(1);
+    this.ambient = new Ambient(this.add.graphics().setDepth(1.5));   // M3 subtle diegetic ambient (below entities, no filters)
     this.doorGfx = this.add.graphics().setDepth(2);
     this.trapGfx = this.add.graphics().setDepth(2);
     this.statusGfx = this.add.graphics().setDepth(12);
@@ -316,11 +320,12 @@ export class GameScene extends Phaser.Scene {
     ['R', 'F', 'V'].forEach((key, i) => {
       const x = 404 + i * 36, y = 428;
       const bg = this.add.rectangle(x, y, 30, 30, 0x1c1528, 0.95).setStrokeStyle(2, 0x6b5a8a).setDepth(20);
+      const frame = this.add.image(x, y, '__DEFAULT').setDepth(20.5).setVisible(false);   // M3 origami card frame when a card sits here
       const icon = this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '15px', color: '#ffffff' }).setOrigin(0.5).setDepth(21);
       const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22);
       this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#7fd4ff', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
       const cd = this.add.rectangle(x - 15, y + 15, 30, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23);
-      this.cardSlots.push({ bg, icon, count, cd });
+      this.cardSlots.push({ frame, bg, icon, count, cd });
     });
     this.add.text(496, 428, '熱鍵卡', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0, 0.5).setDepth(22);
     this.binderText = this.add.text(12, 436, '', { fontFamily: FONT, fontSize: '11px', color: '#cfc3a0', backgroundColor: '#14101c99' }).setPadding(3, 0, 3, 0).setDepth(20);
@@ -497,6 +502,7 @@ export class GameScene extends Phaser.Scene {
   private present(r: StepResult, dtMs: number): void {
     if (r !== 'won' && r !== 'paused') this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
     if (r !== 'dead') this.renderUi();
+    this.ambient?.update(r === 'paused' ? 0 : dtMs, floorTheme(this.sim.mode, this.sim.floor), this.decorLights, COLS * TILE, ROWS * TILE, this.sim.quiet);
     this.render();
     this.publish(false);
   }
@@ -565,7 +571,11 @@ export class GameScene extends Phaser.Scene {
       slot.icon.setText(c ? c.icon : '').setColor(c ? RARITY_CSS[c.rarity] : '#ffffff');
       slot.count.setText(c ? `${this.sim.cardUses.get(id!) ?? 0}` : '').setVisible(!!c);
       const f = this.sim.cardHotFlash[i];
-      slot.bg.setStrokeStyle(f && f.ms > 0 ? 3 : 2, f && f.ms > 0 ? f.color : c ? RARITY_COLOR[c.rarity] : 0x4a3f5a);
+      const fk = c ? this.cardFrame('slot', c) : null;
+      slot.frame.setVisible(!!fk);
+      if (fk && slot.frame.texture.key !== fk) slot.frame.setTexture(fk).setDisplaySize(33, 33);
+      const flashing = !!(f && f.ms > 0);
+      slot.bg.setStrokeStyle(flashing ? 3 : 2, flashing ? f!.color : c ? RARITY_COLOR[c.rarity] : 0x4a3f5a, fk && !flashing ? 0 : 1).setFillStyle(0x1c1528, fk ? 0 : 0.95);
       slot.cd.setSize(30, c ? 30 * Phaser.Math.Clamp(this.sim.cardCd / Math.max(1, this.sim.tuning.cards.cardUseCooldownMs ?? 350), 0, 1) : 0);
     });
     if (this.binderText) {
@@ -734,6 +744,12 @@ export class GameScene extends Phaser.Scene {
     this.choiceCards = [];
   }
 
+  /** M3 card art: origami paper frame texture for a card (shape = face | tile | slot | row), null if not loaded. */
+  private cardFrame(shape: 'face' | 'tile' | 'slot' | 'row', c: { kind?: string } & Parameters<typeof cardCat>[0]): string | null {
+    const k = artKey(`art/cards/frames/${shape}-${c.kind === 'designated' ? 'designated' : 'normal'}-${cardCat(c)}.png`);
+    return this.textures.exists(k) ? k : null;
+  }
+
   private buildChoiceUi(): void {
     this.choiceUi?.destroy();
     this.choiceCards = [];
@@ -745,11 +761,14 @@ export class GameScene extends Phaser.Scene {
       const c = cardById(id)!;
       const cx = 400 + (i - 1) * 232, cy = 250, w = 204, h = 262;
       const col = RARITY_COLOR[c.rarity], css = RARITY_CSS[c.rarity];
-      const bg = this.add.rectangle(cx, cy, w, h, 0x1c1528, 1).setStrokeStyle(4, col);
+      const fr = this.cardFrame('face', c);
+      const bg = this.add.rectangle(cx, cy, w + (fr ? 14 : 0), h + (fr ? 14 : 0), 0x1c1528, fr ? 0 : 1).setStrokeStyle(4, col);
       items.push(bg);
+      if (fr) items.push(this.add.image(cx, cy, fr).setDisplaySize(w + 6, h + 6));   // paper border sits 3 px outside the old card rect
       items.push(this.add.text(cx, cy - h / 2 + 16, `${c.kind === 'designated' ? '指定卡' : '一般卡'} · ${CAT_LABEL[cardCat(c)]} · ${RARITY_LABEL[c.rarity]}`, { fontFamily: FONT, fontSize: '13px', color: c.kind === 'designated' ? '#ffd27a' : css, fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.text(cx - w / 2 + 6, cy - h / 2 + 30, `No.${String(c.no ?? 0).padStart(3, '0')}`, { fontFamily: 'monospace', fontSize: '10px', color: '#8a7a9a' }));
-      items.push(this.add.rectangle(cx, cy - 66, 60, 60, col, 0.22).setStrokeStyle(2, col));
+      if (!fr) items.push(this.add.rectangle(cx, cy - 66, 60, 60, col, 0.22).setStrokeStyle(2, col));
+      else items.push(this.add.circle(cx, cy - 66, 34, 0x000000, 0.22).setStrokeStyle(2, c.kind === 'designated' ? 0xd6b05c : col, 0.9));
       const art = this.cardArt(c.id);
       if (art) items.push(this.add.image(cx, cy - 66, artKey(art)).setDisplaySize(64, 64));
       else items.push(this.add.text(cx, cy - 66, c.icon, { fontFamily: FONT, fontSize: '34px', color: css }).setOrigin(0.5));
@@ -758,7 +777,7 @@ export class GameScene extends Phaser.Scene {
       const have = this.sim.owned.get(id) ?? 0;
       items.push(this.add.text(cx, cy + h / 2 - 34, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（R/F/V）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
       items.push(this.add.text(cx, cy + h / 2 - 14, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '15px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5));
-      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col });
+      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: !!fr });
     });
     items.push(this.add.text(400, 410, '點擊卡片，或按 1 / 2 / 3 選擇（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '15px', color: '#cfc3a0' }).setOrigin(0.5));
     this.choiceUi = this.add.container(0, 0, items).setDepth(60);
@@ -801,14 +820,18 @@ export class GameScene extends Phaser.Scene {
     items.push(this.add.text(400, 40, `指定口袋（永久保留）  ${this.sim.pocket.owned.length} 張`, { fontFamily: FONT, fontSize: '22px', color: '#ffd27a', fontStyle: 'bold' }).setOrigin(0.5));
     items.push(this.add.text(400, 68, `點選最多 ${max} 張「攜帶」：開局時放進手上（佔收藏冊 ${this.sim.binderMax()} 格中的格子）。每次通關選 1 張新的指定卡。`, { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
     if (!this.sim.pocket.owned.length) items.push(this.add.text(400, 200, '還沒有指定卡。\n通關一次，就能從 3 張指定卡中選 1 張永久保留。\n死亡不會失去已經拿到的指定卡。', { fontFamily: FONT, fontSize: '16px', color: '#8a7a9a', align: 'center', lineSpacing: 6 }).setOrigin(0.5));
-    const cw = 172, chh = 74, cols = 4;
+    const cw = 172, chh = 74, cols = 4;   // tile frames are drawn for exactly this size (art/cards/build_card_frames.py)
     this.sim.pocket.owned.forEach((id, i) => {
       const c = cardById(id); if (!c) return;
-      const x = 400 - (cols * (cw + 10) - 10) / 2 + (i % cols) * (cw + 10), y = 92 + Math.floor(i / cols) * (chh + 8);
+      const x = 400 - (cols * (cw + 14) - 14) / 2 + (i % cols) * (cw + 14), y = 94 + Math.floor(i / cols) * (chh + 14);
       const on = carry.includes(id);
-      items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw, chh, on ? 0x2a2238 : 0x1c1528, 1).setStrokeStyle(on ? 4 : 2, on ? 0x7fffd4 : RARITY_COLOR[c.rarity]));
+      const fr = this.cardFrame('tile', c);
+      if (fr) {
+        if (on) items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw + 12, chh + 12, 0x7fffd4, 0.12).setStrokeStyle(3, 0x7fffd4));   // carried: teal glow ring outside the paper border
+        items.push(this.add.image(x + cw / 2, y + chh / 2, fr).setDisplaySize(cw + 6, chh + 6));
+      } else items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw, chh, on ? 0x2a2238 : 0x1c1528, 1).setStrokeStyle(on ? 4 : 2, on ? 0x7fffd4 : RARITY_COLOR[c.rarity]));
       items.push(this.add.text(x + 8, y + 6, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-      items.push(this.add.text(x + cw - 6, y + 7, CAT_LABEL[cardCat(c)], { fontFamily: FONT, fontSize: '10px', color: '#a898b8' }).setOrigin(1, 0));
+      items.push(this.add.text(x + cw - 6 - (c.kind === 'designated' ? 14 : 18), y + 7, CAT_LABEL[cardCat(c)], { fontFamily: FONT, fontSize: '10px', color: '#f4ecd0' }).setOrigin(1, 0));
       items.push(this.add.text(x + 8, y + 27, wrapCjk(c.desc, cw - 16, 11), { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 2 }).setCrop(0, 0, cw - 14, 32));
       items.push(this.add.text(x + cw - 6, y + chh - 6, on ? '✔ 攜帶' : '', { fontFamily: FONT, fontSize: '11px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(1, 1));
       this.pocketRects.push({ id, x, y, w: cw, h: chh });
@@ -839,7 +862,9 @@ export class GameScene extends Phaser.Scene {
       const c = cardById(id)!;
       const col = i % 2, row = Math.floor(i / 2);
       const x = 40 + col * 370, y = 94 + row * 26;
-      items.push(this.add.text(x, y, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}${c.active ? `（${this.sim.cardUses.get(id) ?? 0} 次）` : ''}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
+      const rf = this.cardFrame('row', c);
+      if (rf) items.push(this.add.image(x - 8 + 180, y + 9, rf).setDisplaySize(363, 25));
+      items.push(this.add.text(x + 4, y, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}${c.active ? `（${this.sim.cardUses.get(id) ?? 0} 次）` : ''}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
       items.push(this.add.text(x + 120, y + 1, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', fixedWidth: 240 }).setCrop(0, 0, 240, 20));
     });
     const sy = 94 + Math.max(1, Math.ceil(owned.length / 2)) * 26 + 14;
@@ -975,7 +1000,8 @@ export class GameScene extends Phaser.Scene {
     const w = this.sim.cursorWorld;
     this.choiceCards.forEach((c) => {
       const hover = !!w && w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h;
-      c.bg.setStrokeStyle(hover ? 7 : 4, c.color).setFillStyle(hover ? 0x2a2040 : 0x1c1528, 1);
+      if (c.framed) c.bg.setStrokeStyle(hover ? 5 : 2, c.color, hover ? 1 : 0.5).setFillStyle(0x000000, 0);   // glow ring outside the paper border
+      else c.bg.setStrokeStyle(hover ? 7 : 4, c.color).setFillStyle(hover ? 0x2a2040 : 0x1c1528, 1);
     });
     let tip = '';
     if (w && !this.sim.isPaused()) {
@@ -1333,28 +1359,9 @@ export class GameScene extends Phaser.Scene {
   private drawRoom(): void {
     const g = this.roomGfx.clear();
     const th = floorTheme(this.sim.mode, this.sim.floor);   // M3(c): 5 floor themes, floor 1 darkest
-    const bookColors = th.books;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const x = c * TILE, y = r * TILE;
-        const v = this.sim.grid[r][c];
-        if (v === WALL) {
-          g.fillStyle(th.wall, 1).fillRect(x, y, TILE, TILE);
-          for (let i = 0; i < 4; i++) {
-            g.fillStyle(bookColors[(c * 3 + r * 5 + i) % bookColors.length], 1).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, TILE - 8);
-            g.fillStyle(0xf4ecd0, 0.35).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, 2); // page edges catch the light
-          }
-          g.fillStyle(th.wallShadow, 1).fillRect(x, y + TILE - 3, TILE, 3);
-        } else {
-          g.fillStyle((r + c) % 2 === 0 ? th.floorA : th.floorB, 1).fillRect(x, y, TILE, TILE);
-          if (th.foldAlpha > 0 && (r * 7 + c * 3) % 5 === 0) {   // a faint paper-fold crease, never strong enough to compete with telegraphs
-            g.lineStyle(1, th.fold, th.foldAlpha);
-            if ((r + c) % 2) g.lineBetween(x + 3, y + 3, x + TILE - 3, y + TILE - 3); else g.lineBetween(x + TILE - 3, y + 3, x + 3, y + TILE - 3);
-          }
-          if (v === DOOR) g.fillStyle(th.door, 1).fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
-        }
-      }
-    }
+    drawSmoothRoom(g, this.sim.grid, th, TILE, WALL, DOOR, this.sim.roomId * 31 + this.sim.floor);   // M3: smooth papercraft, no checker
+    this.decorLights = this.sim.mode === 'dungeon' ? drawDecor(g, this.sim.grid, th, TILE, WALL, this.sim.roomId * 17 + this.sim.floor * 101) : [];
+    this.ambient?.reset();
     // bright stone rim on every wall edge that faces the floor, so walls read clearly against the floor
     const rim = this.roomGfx;
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
@@ -2004,6 +2011,7 @@ export class GameScene extends Phaser.Scene {
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
       floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
+      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0 },
       dungeon: {
         seed: this.sim.seed, floor: this.sim.floor, floorSeed: dungeon ? this.sim.layout.floorSeed : 0, roomId: this.sim.roomId,
         roomType: dungeon ? this.sim.layout.rooms[this.sim.roomId].type : 'test', templateId: this.sim.template?.id ?? '',

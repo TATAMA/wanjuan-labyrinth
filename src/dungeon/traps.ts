@@ -50,6 +50,22 @@ export function stillConnected(t: Template, blocked: Set<string>): boolean {
   return true;
 }
 
+/** M3 themed traps (docs/REDESIGN-M3.md section 5): every floor dresses its trap mechanics in its own theme. The mechanics,
+ *  timings and red telegraphs are exactly the M2.7 ones (blade / pool / vent / plate); only the name and the drawn skin change. */
+export interface TrapSkin { key: string; name: string }
+export const TRAP_SKINS: Record<number, Partial<Record<TrapKind, TrapSkin>>> = {
+  1: { pool: { key: 'shallow-ink', name: '淺墨池' } },   // floor 1 stays gentle: only a harmless shallow (slowing, non-toxic) pool
+  2: { blade: { key: 'press', name: '印刷壓印機' }, pool: { key: 'spilled-ink', name: '打翻的墨池' } },
+  3: { vent: { key: 'shredder', name: '碎紙機出風口' }, plate: { key: 'paper-arrow', name: '紙箭壓力板' } },
+  4: { blade: { key: 'wax-seal', name: '火漆印章地板' }, vent: { key: 'candle-jet', name: '燭火噴口' } },
+  5: { blade: { key: 'gilt-blade', name: '鍍金刀刃' }, pool: { key: 'star-ink', name: '星圖墨池' } },
+};
+const BASE_NAME: Record<TrapKind, string> = { blade: '刀頁地刺', pool: '墨池', vent: '火墨噴口', plate: '壓力板' };
+export function trapSkin(floor: number, kind: TrapKind): TrapSkin {
+  const f = ((Math.max(1, floor) - 1) % 5) + 1;
+  return TRAP_SKINS[f]?.[kind] ?? { key: kind, name: BASE_NAME[kind] };
+}
+
 export function floorCfg(tun: TrapTuning, floor: number): TrapFloorTuning {
   const keys = Object.keys(tun.floors).map(Number).sort((a, b) => a - b);
   const k = [...keys].reverse().find((n) => n <= floor) ?? keys[0];

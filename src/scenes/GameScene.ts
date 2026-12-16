@@ -32,6 +32,9 @@ import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom } from '../view/roomDecor';
+import { drawTrapSkin } from '../view/trapSkins';
+import { TRAP_SKINS } from '../dungeon/traps';
+import { RES } from '../view/res';
 import { SpritePool } from '../view/phaser2d/SpritePool';
 import type { EnemyView2D } from '../view/phaser2d/EnemyView2D';
 import type { RenderMode } from '../view/types';
@@ -158,6 +161,7 @@ export class GameScene extends Phaser.Scene {
 
   private propGfx!: Phaser.GameObjects.Graphics;
   private ambient: Ambient | null = null;
+  private trapSkinGfx!: Phaser.GameObjects.Graphics;
   private decorLights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
 
   private minimap!: Phaser.GameObjects.Graphics;
@@ -224,6 +228,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    // M3 true high-res: 2x canvas, camera zoom 2 from the top-left, so world / UI coordinates are unchanged (800x480) and
+    // vector graphics + text render at full resolution (text is rasterised at RES so it stays crisp, not upscaled)
+    this.cameras.main.setOrigin(0, 0).setZoom(RES);
+    const addText = this.add.text.bind(this.add);
+    (this.add as unknown as { text: typeof addText }).text = (...a: Parameters<typeof addText>) => addText(...a).setResolution(RES);
     // M2.13: linear filtering for the drawn art (see preload note)
     for (const key of this.textures.getTextureKeys()) if (key !== '__DEFAULT' && key !== '__MISSING') this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);   // M3: linear everywhere (no pixel look)
     const qs = new URLSearchParams(window.location.search);
@@ -245,6 +254,7 @@ export class GameScene extends Phaser.Scene {
     this.ambient = new Ambient(this.add.graphics().setDepth(1.5));   // M3 subtle diegetic ambient (below entities, no filters)
     this.doorGfx = this.add.graphics().setDepth(2);
     this.trapGfx = this.add.graphics().setDepth(2);
+    this.trapSkinGfx = this.add.graphics().setDepth(1.95);   // M3 themed trap skins: above the trap art, below every telegraph
     this.statusGfx = this.add.graphics().setDepth(12);
     this.bossGfx = this.add.graphics().setDepth(21);
     this.bossLabel = this.add.text(400, 42, '', { fontFamily: FONT, fontSize: '11px', color: '#ffffff', fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(22).setVisible(false);
@@ -830,9 +840,11 @@ export class GameScene extends Phaser.Scene {
         if (on) items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw + 12, chh + 12, 0x7fffd4, 0.12).setStrokeStyle(3, 0x7fffd4));   // carried: teal glow ring outside the paper border
         items.push(this.add.image(x + cw / 2, y + chh / 2, fr).setDisplaySize(cw + 6, chh + 6));
       } else items.push(this.add.rectangle(x + cw / 2, y + chh / 2, cw, chh, on ? 0x2a2238 : 0x1c1528, 1).setStrokeStyle(on ? 4 : 2, on ? 0x7fffd4 : RARITY_COLOR[c.rarity]));
-      items.push(this.add.text(x + 8, y + 6, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
+      // the name sits on the coloured header band: cream text with a dark outline reads on every category colour; rarity = small gem
+      items.push(this.add.text(x + 8, y + 5, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '14px', color: '#fff6e0', fontStyle: 'bold', stroke: '#140c1c', strokeThickness: 3 }));
+      items.push(this.add.circle(x + 7, y + chh - 9, 3.5, RARITY_COLOR[c.rarity], 1).setStrokeStyle(1, 0x140c1c));
       items.push(this.add.text(x + cw - 6 - (c.kind === 'designated' ? 14 : 18), y + 7, CAT_LABEL[cardCat(c)], { fontFamily: FONT, fontSize: '10px', color: '#f4ecd0' }).setOrigin(1, 0));
-      items.push(this.add.text(x + 8, y + 27, wrapCjk(c.desc, cw - 16, 11), { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 2 }).setCrop(0, 0, cw - 14, 32));
+      items.push(this.add.text(x + 8, y + 27, wrapCjk(c.desc, cw - 16, 11), { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 2 }).setCrop(0, 0, (cw - 14) * RES, 32 * RES));
       items.push(this.add.text(x + cw - 6, y + chh - 6, on ? '✔ 攜帶' : '', { fontFamily: FONT, fontSize: '11px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(1, 1));
       this.pocketRects.push({ id, x, y, w: cw, h: chh });
     });
@@ -865,7 +877,7 @@ export class GameScene extends Phaser.Scene {
       const rf = this.cardFrame('row', c);
       if (rf) items.push(this.add.image(x - 8 + 180, y + 9, rf).setDisplaySize(363, 25));
       items.push(this.add.text(x + 4, y, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}${c.active ? `（${this.sim.cardUses.get(id) ?? 0} 次）` : ''}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-      items.push(this.add.text(x + 120, y + 1, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', fixedWidth: 240 }).setCrop(0, 0, 240, 20));
+      items.push(this.add.text(x + 120, y + 1, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', fixedWidth: 240 }).setCrop(0, 0, (240) * RES, 20 * RES));
     });
     const sy = 94 + Math.max(1, Math.ceil(owned.length / 2)) * 26 + 14;
     items.push(this.add.text(40, sy, '組合效果', { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
@@ -914,7 +926,7 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.rectangle(x + (cw - 8) / 2, y + (ch - 8) / 2, cw - 8, ch - 8, 0x1c1528, 1).setStrokeStyle(2, col));
       if (known) {
         items.push(this.add.text(x + 6, y + 4, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-        items.push(this.add.text(x + 6, y + 23, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, cw - 20, 62));
+        items.push(this.add.text(x + 6, y + 23, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, (cw - 20) * RES, 62 * RES));
       } else {
         items.push(this.add.text(x + (cw - 8) / 2, y + (ch - 8) / 2, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5));
       }
@@ -937,8 +949,8 @@ export class GameScene extends Phaser.Scene {
         if (!known) { items.push(this.add.text(x + 186, y + 46, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5)); return; }
         txt(x + 8, y + 4, `${info.icon} ${wd.name}`, 15, wd.color, { fontStyle: 'bold' });
         txt(x + 150, y + 6, `${kindName[wd.kind]}・右鍵：${wd.secondary.name}${id === this.sim.weaponId ? '（持有中）' : ''}`, 12, '#a898b8');
-        items.push(this.add.text(x + 8, y + 23, info.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, 354, 33));
-        items.push(this.add.text(x + 8, y + 58, info.sec, { fontFamily: FONT, fontSize: '12px', color: '#9fe8ff', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, 354, 33));
+        items.push(this.add.text(x + 8, y + 23, info.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
+        items.push(this.add.text(x + 8, y + 58, info.sec, { fontFamily: FONT, fontSize: '12px', color: '#9fe8ff', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
       });
       txt(30, 458, '←/→ 換頁    C / Esc 關閉    武器：踩上起始房台座、或在寶物房撿到後就會記錄在這裡', 13, '#cfc3a0');
       return;
@@ -958,8 +970,8 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.rectangle(34, y + 12, 22, 22, 0x1c1528, 1).setStrokeStyle(2, s.color));
       items.push(this.add.text(34, y + 12, s.icon, { fontFamily: FONT, fontSize: '14px', color: s.css, fontStyle: 'bold' }).setOrigin(0.5));
       txt(54, y, `${s.name}`, 14, s.css, { fontStyle: 'bold' });
-      items.push(this.add.text(104, y + 1, s.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', wordWrap: { width: 270, useAdvancedWrap: true } }).setCrop(0, 0, 270, 18));
-      items.push(this.add.text(54, y + 19, src[s.id], { fontFamily: FONT, fontSize: '11px', color: '#9a8aa8', wordWrap: { width: 330, useAdvancedWrap: true } }).setCrop(0, 0, 330, 30));
+      items.push(this.add.text(104, y + 1, s.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', wordWrap: { width: 270, useAdvancedWrap: true } }).setCrop(0, 0, (270) * RES, 18 * RES));
+      items.push(this.add.text(54, y + 19, src[s.id], { fontFamily: FONT, fontSize: '11px', color: '#9a8aa8', wordWrap: { width: 330, useAdvancedWrap: true } }).setCrop(0, 0, (330) * RES, 30 * RES));
     });
     txt(408, 44, '陷阱（先看到紅色警告，再造成傷害）', 14, '#f4d35e', { fontStyle: 'bold' });
     TRAP_INFO.forEach((tr, i) => {
@@ -967,7 +979,9 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.rectangle(560, y + 28, 372, 60, 0x1c1528, 1).setStrokeStyle(2, 0x6b5a8a));
       txt(382 + 22, y + 2, `${tr.name}`, 14, '#ffb070', { fontStyle: 'bold' });
       txt(520, y + 4, `第 ${tr.from} 層起`, 12, '#a898b8');
-      items.push(this.add.text(404, y + 22, tr.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: 350, useAdvancedWrap: true } }).setCrop(0, 0, 350, 38));
+      const themed = [1, 2, 3, 4, 5].map((f) => TRAP_SKINS[f]?.[tr.kind]?.name).filter(Boolean);   // M3 themed names per floor
+      if (themed.length) txt(600, y + 4, `各層：${themed.join('、')}`, 10, '#cfc3a0');
+      items.push(this.add.text(404, y + 22, tr.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: 350, useAdvancedWrap: true } }).setCrop(0, 0, (350) * RES, 38 * RES));
     });
     txt(408, 342, '對付的方法', 14, '#f4d35e', { fontStyle: 'bold' });
     items.push(this.add.text(408, 364, '・解毒書籤：清除燃燒／墨毒／流血\n・淨化墨水：清除全部，之後 3 秒免疫新狀態\n・防蠹書套（卡片）：狀態持續時間 −40%\n・翻滾的無敵時間可以穿過陷阱，也會撲滅火焰\n・陷阱也會傷敵人：把他們引過去', { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 4 }));
@@ -1866,8 +1880,10 @@ export class GameScene extends Phaser.Scene {
     const ts = this.artOn && this.manifest.entities['trap:blade'] ? this.trapSprites : null;
     const tf = (k: string) => this.manifest.entities[`trap:${k}`]?.layers?.[0]?.file ?? '';
     ts?.begin();
+    const sg = this.trapSkinGfx.clear();
     for (const tr of this.sim.floorTraps) {
       const x0 = tr.x - 16, y0 = tr.y - 16;
+      drawTrapSkin(sg, tr.skin, tr.x, tr.y, tr.phase, now);
       if (tr.kind === 'blade') {
         const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.blade.warnMs) : 0, act = tr.phase === 'active';
         if (ts) {
@@ -2002,7 +2018,7 @@ export class GameScene extends Phaser.Scene {
         playerSy: pv ? pv.sq.sy(this.sim.tuning.feel.squash, this.time.now, 0, this.sim.state === 'move' || this.sim.state === 'dodge') : 1, playerSpring: pv?.sq.s ?? 0,
         boss: this.bossInfo(),
       },
-      floorTraps: this.sim.floorTraps.map((t) => ({ id: t.id, kind: t.kind, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
+      floorTraps: this.sim.floorTraps.map((t) => ({ id: t.id, kind: t.kind, skin: t.skin, skinName: t.skinName, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
       arrows: this.sim.arrows.map((a) => ({ x: a.x, y: a.y })),
       weaponFx: {
         puddles: this.sim.puddles.map((p) => ({ x: p.x, y: p.y, r: p.r, leftMs: p.left, status: p.def.status })), lobs: this.sim.lobs.map((l) => ({ x: l.x1, y: l.y1, k: l.t / l.total })),

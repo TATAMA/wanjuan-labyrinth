@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "playtest": "vite build && node scripts/playtest.mjs && node scripts/playtest-dungeon.mjs && node scripts/viewport-check.mjs && node scripts/playtest-aim.mjs && node scripts/playtest-cards.mjs && node scripts/playtest-m25.mjs && node scripts/playtest-m26.mjs && node scripts/playtest-m27.mjs && node scripts/playtest-m27-traps.mjs && node scripts/playtest-m28.mjs && node scripts/playtest-m29.mjs && node scripts/playtest-m210.mjs && node scripts/playtest-m211.mjs && node scripts/playtest-m212.mjs && node scripts/playtest-m3a.mjs && node scripts/playtest-m3b.mjs && node scripts/playtest-m3c.mjs && node scripts/playtest-m3d.mjs"
+    "playtest": "vite build && node scripts/playtest.mjs && node scripts/playtest-dungeon.mjs && node scripts/viewport-check.mjs && node scripts/playtest-aim.mjs && node scripts/playtest-cards.mjs && node scripts/playtest-m25.mjs && node scripts/playtest-m26.mjs && node scripts/playtest-m27.mjs && node scripts/playtest-m27-traps.mjs && node scripts/playtest-m28.mjs && node scripts/playtest-m29.mjs && node scripts/playtest-m210.mjs && node scripts/playtest-m211.mjs && node scripts/playtest-m212.mjs && node scripts/playtest-m3a.mjs && node scripts/playtest-m3b.mjs && node scripts/playtest-m3c.mjs && node scripts/playtest-m3d.mjs && node scripts/playtest-m3e.mjs"
   },
   "dependencies": {
     "phaser": "4.2.1"

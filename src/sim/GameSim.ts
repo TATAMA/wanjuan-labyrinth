@@ -6,7 +6,7 @@
 import { EXTRA_WEAPONS, loadTuning, WEAPON_IDS, type EnemyType, type SecondaryDef, type PuddleDef, type StatusId, type SwingStats, type TrapKind, type Tuning, type WeaponId } from '../tuning';
 import { STATUS_DEFS, StatusSet, statusDef } from '../status';
 import { DrainBar, Squash, fmtDamage } from '../feel';
-import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/traps';
+import { floorCfg, planTraps, trapSkin, validateTraps, type TrapSpec } from '../dungeon/traps';
 import weaponDoc from '../data/weapons.json';
 import {
   CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
@@ -2458,7 +2458,8 @@ export class GameSim {
       while (c > 0 && c < COLS - 1 && this.grid[r][c] !== WALL) c += dir;
       lane = { x0: dir > 0 ? (s.shooter.c + 1) * TILE : s.shooter.c * TILE, y0: (r + 0.5) * TILE, x1: dir > 0 ? c * TILE : (c + 1) * TILE, y1: (r + 0.5) * TILE, dir };
     }
-    return { id: this.nextTrapId++, kind: s.kind, c: s.c, r: s.r, x: (s.c + 0.5) * TILE, y: (s.r + 0.5) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
+    const sk = trapSkin(this.floor, s.kind);
+    return { id: this.nextTrapId++, kind: s.kind, skin: sk.key, skinName: sk.name, c: s.c, r: s.r, x: (s.c + 0.5) * TILE, y: (s.r + 0.5) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
   }
 
   spawnTrapAt(kind: TrapKind, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void {

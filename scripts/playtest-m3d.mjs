@@ -25,7 +25,7 @@ try {
   const S = async () => { await sleep(45); return page.evaluate(() => JSON.parse(JSON.stringify(window.__GAME_STATE__))); };
   const H = (fn, ...args) => page.evaluate(([src, a]) => (0, eval)(src)(window.__GAME_TEST__, ...a), [fn.toString(), args]);
   const full = async (name) => { if (!SHOTS) return; const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); await page.screenshot({ path: `${SHOTS}/${name}`, clip: b }); };
-  await page.goto(`${base}?seed=7&weapon=quill`);
+  await page.goto(`${base}?seed=7&weapon=quill&res=2`);
   await page.waitForFunction(() => window.__GAME_STATE__?.ready === true, null, { timeout: 20000 }); await sleep(300);
   const man = await page.evaluate(async (b) => (await fetch(`${b}art/manifest.json?cb=${Date.now()}`)).json(), base);
   const F = man.entities['ui:cardframes'];
@@ -48,6 +48,8 @@ try {
   check('指定卡 frames are visibly distinct (gold foil) from 一般卡 frames', cats.every((c) => gold[`d-${c}`] > 0.004 && gold[`d-${c}`] > 3 * gold[`n-${c}`]), cats.map((c) => `${c} ${gold[`d-${c}`].toFixed(4)}/${gold[`n-${c}`].toFixed(4)}`).join(' '));
   const cfg = await page.evaluate(() => { const g = window.Phaser && window.__PHASER_GAME__; return { css: getComputedStyle(document.querySelector('canvas')).imageRendering }; });
   check('no pixel-art rendering (canvas image-rendering is smooth)', cfg.css !== 'pixelated', cfg.css);
+  const cv = await page.evaluate(() => { const c = document.querySelector('canvas'); return { w: c.width, h: c.height }; });
+  check('true high-res: 2x canvas (1600x960) while game coordinates stay 800x480', cv.w === 1600 && cv.h === 960 && (await S()).room.width === 800, JSON.stringify(cv));
   // clear-reward pick screen
   await H((g) => { g.setPocket([]); g.reset(); }); await sleep(250);
   await H((g) => g.forceVictory()); await sleep(400);

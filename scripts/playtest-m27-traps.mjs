@@ -49,10 +49,10 @@ try {
   const nRooms = [1, 2, 3, 4, 5].reduce((n, fl) => n + allRooms(fl).length, 0);
   const bad = [1, 2, 3, 4, 5].flatMap((fl) => allRooms(fl).filter((r) => r.errors.length));
   check(`generator validation passes on every room: ${nRooms} rooms (${SEEDS.length} seeds x 5 floors)`, bad.length === 0, bad.slice(0, 2).map((r) => `${r.template}: ${r.errors[0]}`).join(' | '));
-  check('floor 1 has no traps at all (gentle start)', combat(1).length > 50 && combat(1).every((r) => r.traps.length === 0));
+  check('floor 1 stays gentle: at most 1 trap per room, only the harmless non-toxic shallow ink pool (M3 themed 淺墨池)', combat(1).length > 50 && combat(1).every((r) => r.traps.length <= 1 && r.traps.every((t) => t.kind === 'pool' && !t.toxic)));
   const avg = (fl) => combat(fl).reduce((n, r) => n + r.traps.length, 0) / combat(fl).length;
   const av = [1, 2, 3, 4, 5].map(avg);
-  check('traps per combat room ramp up with the floor', av[1] > 0.4 && av[2] > av[1] + 0.2 && av[3] > av[2] + 0.2 && av[4] > av[3] + 0.2, `avg ${av.map(f).join(' / ')}`);
+  check('traps per combat room ramp up with the floor', av[0] < 0.5 && av[1] > av[0] && av[1] > 0.4 && av[2] > av[1] + 0.2 && av[3] > av[2] + 0.2 && av[4] > av[3] + 0.2, `avg ${av.map(f).join(' / ')}`);
   const kindsAt = (fl) => new Set(combat(fl).flatMap((r) => r.traps.map((t) => t.kind)));
   check('trap kinds unlock gradually: f2 blade+pool, f3 +vent, f4 +plate', [...kindsAt(2)].every((k) => ['blade', 'pool'].includes(k)) && kindsAt(2).size === 2 && kindsAt(3).has('vent') && !kindsAt(3).has('plate') && kindsAt(4).has('plate') && kindsAt(5).has('plate'),
     [2, 3, 4, 5].map((fl) => `f${fl}:${[...kindsAt(fl)].join('+')}`).join(' '));
@@ -93,7 +93,7 @@ try {
   let s = await S();
   const combatRoom = s.dungeon.rooms.find((r) => r.type === 'combat');
   await H((g, id) => g.gotoRoom(id), combatRoom.id); s = await S();
-  check('floor 1 combat room: no traps in the game', s.floorTraps.length === 0);
+  check('floor 1 combat room: no damaging traps in the game (only the shallow ink pool)', s.floorTraps.every((t) => t.kind === 'pool' && !t.toxic));
   await H((g) => g.setFloor(4)); s = await S();
   let found = null;
   for (const r of s.dungeon.rooms.filter((q) => q.type === 'combat')) { await H((g, id) => g.gotoRoom(id), r.id); const q = await S(); if (q.floorTraps.length >= 2) { found = { id: r.id, q }; break; } }

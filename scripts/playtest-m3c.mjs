@@ -29,7 +29,7 @@ try {
   const toCombat = () => page.evaluate(() => { const g = window.__GAME_TEST__; const c = window.__GAME_STATE__.dungeon.rooms.find((r) => r.type === 'combat'); g.gotoRoom(c.id); g.clearEnemies(); g.clearTraps(); g.setEnemyChase(false); g.teleportPlayer(400, 330); });
   const H = (fn, ...args) => page.evaluate(([src, a]) => (0, eval)(src)(window.__GAME_TEST__, ...a), [fn.toString(), args]);
   const full = async (name) => { if (!SHOTS) return; const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); await page.screenshot({ path: `${SHOTS}/${name}`, clip: b }); };
-  await page.goto(`${base}?seed=7&weapon=quill`);
+  await page.goto(`${base}?seed=7&weapon=quill&res=2`);
   await page.waitForFunction(() => window.__GAME_STATE__?.ready === true, null, { timeout: 20000 }); await sleep(300);
   const man = await page.evaluate(async (b) => (await fetch(`${b}art/manifest.json?cb=${Date.now()}`)).json(), base);
   const baseline = JSON.parse(readFileSync(new URL('./m3c-enemy-baseline.json', import.meta.url), 'utf8'));

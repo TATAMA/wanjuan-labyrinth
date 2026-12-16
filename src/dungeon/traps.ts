@@ -14,10 +14,18 @@ export interface TrapSpec {
   toxic?: boolean;                                       // pool: poison instead of slow
   shooter?: { c: number; r: number; dir: 'e' | 'w' };    // plate: the wall tile that fires, and the direction it fires in
   offset: number;                                        // ms added to the first idle phase so traps in one room don't tick in sync
+  size?: number;                                         // pool side in tiles (default 1); floor 1 shallow pool = 2 (2x2 = 4 tiles), (c, r) = its top-left tile
 }
 
 const key = (c: number, r: number) => `${c},${r}`;
 const cheb = (a: { c: number; r: number }, b: { c: number; r: number }) => Math.max(Math.abs(a.c - b.c), Math.abs(a.r - b.r));
+/** Every tile a trap occupies ((c, r) for normal traps; the size x size block from (c, r) for a bigger pool). */
+export function trapTiles(s: { c: number; r: number; size?: number }): Array<{ c: number; r: number }> {
+  const n = s.size ?? 1, out: Array<{ c: number; r: number }> = [];
+  for (let dr = 0; dr < n; dr++) for (let dc = 0; dc < n; dc++) out.push({ c: s.c + dc, r: s.r + dr });
+  return out;
+}
+
 const PLATE_ROW_OK = (r: number) => (r >= 1 && r <= 4) || (r >= 10 && r <= 13);   // keeps shooters away from the door rows (6-8)
 
 /** Tiles where no trap may ever be: around every door entry (open or not), the room centre, and around every marker. */
@@ -103,6 +111,23 @@ export function planTraps(seed: number, floor: number, roomId: number, t: Templa
   for (let i = 0; i < n; i++) {
     const kind = weighted(rng, cfg.weights);
     if (!kind) break;
+    if (kind === 'pool' && (cfg.poolTiles ?? 1) > 1) {
+      // big pool (floor 1: 2x2): only where the whole block is plain floor outside every exclusion zone and blocking the block
+      // leaves the room connected; at most one such pool per room
+      const size = cfg.poolTiles!;
+      for (let tries = 0; tries < 80; tries++) {
+        const c = 1 + Math.floor(rng() * (COLS - 1 - size)), r = 1 + Math.floor(rng() * (ROWS - 1 - size));
+        const spec: TrapSpec = { kind, c, r, size, offset: Math.floor(rng() * 1200), toxic: false };
+        const cells = trapTiles(spec);
+        if (cells.some((q) => t.rows[q.r][q.c] !== '.' || banned.has(key(q.c, q.r)))) continue;
+        const nb = new Set(blocked); for (const q of cells) nb.add(key(q.c, q.r));
+        if (!stillConnected(t, nb)) continue;
+        for (const q of cells) blocked.add(key(q.c, q.r));
+        out.push(spec);
+        break;
+      }
+      continue;
+    }
     for (let tries = 0; tries < 40; tries++) {
       const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
       if (t.rows[r][c] !== '.' || banned.has(key(c, r))) continue;
@@ -131,8 +156,11 @@ export function validateTraps(t: Template, specs: TrapSpec[], tun: TrapTuning): 
   const blocked = new Set<string>();
   specs.forEach((s, i) => {
     const tag = `${s.kind}@${s.c},${s.r}`;
-    if (t.rows[s.r]?.[s.c] !== '.') errs.push(`${tag}: not a plain floor tile`);
-    if (banned.has(key(s.c, s.r))) errs.push(`${tag}: inside a door / spawn / marker exclusion zone`);
+    if ((s.size ?? 1) > 1 && (s.kind !== 'pool' || s.c + s.size! > COLS - 1 || s.r + s.size! > ROWS - 1)) errs.push(`${tag}: big block must be a pool inside the room`);
+    for (const q of trapTiles(s)) {
+      if (t.rows[q.r]?.[q.c] !== '.') errs.push(`${tag}: tile ${q.c},${q.r} is not a plain floor tile`);
+      if (banned.has(key(q.c, q.r))) errs.push(`${tag}: tile ${q.c},${q.r} is inside a door / spawn / marker exclusion zone`);
+    }
     for (let j = 0; j < i; j++) if (cheb(specs[j], s) < tun.spacing) errs.push(`${tag}: too close to ${specs[j].kind}@${specs[j].c},${specs[j].r}`);
     if (s.kind === 'plate') {
       if (!s.shooter) errs.push(`${tag}: plate without shooter`);
@@ -144,7 +172,7 @@ export function validateTraps(t: Template, specs: TrapSpec[], tun: TrapTuning): 
         for (let x = sh.c + step; x !== s.c; x += step) if (t.rows[s.r][x] !== '.') { errs.push(`${tag}: lane blocked at col ${x}`); break; }
       }
     }
-    blocked.add(key(s.c, s.r));
+    for (const q of trapTiles(s)) blocked.add(key(q.c, q.r));
   });
   if (!stillConnected(t, blocked)) errs.push('traps disconnect the room (no trap-free route between all doors / floor tiles)');
   return errs;

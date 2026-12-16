@@ -104,7 +104,7 @@ export interface PlayerStatusTuning {
 }
 
 export type TrapKind = 'blade' | 'pool' | 'vent' | 'plate';
-export interface TrapFloorTuning { chance: number; min: number; max: number; weights: Partial<Record<TrapKind, number>>; toxicPool?: number }
+export interface TrapFloorTuning { chance: number; min: number; max: number; weights: Partial<Record<TrapKind, number>>; toxicPool?: number; poolTiles?: number }   // poolTiles: side of a square pool in tiles (floor 1 shallow pool = 2 -> 2x2 = 4 tiles)
 export interface TrapTuning {
   damage: { blade: number; vent: number; arrow: number };
   enemyDamage: { blade: number; vent: number; arrow: number };

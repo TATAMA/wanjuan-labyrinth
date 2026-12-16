@@ -77,6 +77,7 @@ export const SEC_KIND: Record<string, SecKind> = { practice: 'thrust', quill: 't
 /** A trap on the floor of the current room (runtime state of a TrapSpec). Phase times in ms. */
 export interface FloorTrap {
   id: number; kind: TrapKind; c: number; r: number; x: number; y: number; toxic: boolean; skin: string; skinName: string;   // M3 themed skin (view + names only)
+  size: number;   // pool side in tiles (1 normally, 2 = floor 1 shallow pool 2x2); (c, r) = top-left tile, (x, y) = centre
   phase: 'idle' | 'warn' | 'active' | 'rest'; t: number; idleLen: number;
   hit: Set<number>; cd: number; lane: { x0: number; y0: number; x1: number; y1: number; dir: number } | null;
 }
@@ -108,6 +109,7 @@ export const lerpColor = (a: number, b: number, t: number): number => {
 };
 
 export interface GameState {
+  wheel?: { sel: number; entries: number[]; steps: number; pop: { x: number; y: number } | null };   // wheel selection (view only)
   ready: boolean;
   mode: Mode;
   frame: number;
@@ -134,7 +136,7 @@ export interface GameState {
     pops: Array<{ eid: number; style: string; text: string; val: number; color: string }>; popsCreated: number; popsMerged: number; playerSy: number; playerSpring: number;
     boss: { visible: boolean; type: string; name: string; label: string; hp: number; maxHp: number; loss: number; notches: number[]; phase: number };
   };
-  floorTraps: Array<{ id: number; kind: TrapKind; skin: string; skinName: string; c: number; r: number; x: number; y: number; phase: string; t: number; toxic: boolean; lane: { x0: number; y0: number; x1: number; y1: number } | null }>;
+  floorTraps: Array<{ id: number; kind: TrapKind; skin: string; skinName: string; size?: number; c: number; r: number; x: number; y: number; phase: string; t: number; toxic: boolean; lane: { x0: number; y0: number; x1: number; y1: number } | null }>;
   arrows: Array<{ x: number; y: number }>;
   weaponFx: {
     puddles: Array<{ x: number; y: number; r: number; leftMs: number; status: StatusId }>; lobs: Array<{ x: number; y: number; k: number }>;

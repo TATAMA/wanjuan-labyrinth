@@ -807,6 +807,7 @@
     "floors": {
       "1": {
         "chance": 0.35,
+        "poolTiles": 2,
         "min": 1,
         "max": 1,
         "weights": {

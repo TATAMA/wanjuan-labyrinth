@@ -32,9 +32,10 @@ import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
-import { drawTrapSkin } from '../view/trapSkins';
+import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { RES } from '../view/res';
+import { MoveKeys } from '../view/moveKeys';
 /** M3 3/4 view: how far (px) an interior obstacle's papercraft art may rise above its own cells (it fades when anything is behind it). */
 const PIECE_RISE = 40;
 import { SpritePool } from '../view/phaser2d/SpritePool';
@@ -164,6 +165,11 @@ export class GameScene extends Phaser.Scene {
   private propGfx!: Phaser.GameObjects.Graphics;
   private ambient: Ambient | null = null;
   private floorTex: Phaser.GameObjects.TileSprite | null = null;
+  private moveKeys!: MoveKeys;
+  private wheelSel = 0; private wheelAcc = 0; private wheelLock = false; private wheelLast = -1e9; private wheelSteps = 0;
+  private wheelWeaponBg!: Phaser.GameObjects.Rectangle; private wheelWeaponIcon!: Phaser.GameObjects.Graphics;
+  private wheelSelText!: Phaser.GameObjects.Text; private wheelMark!: Phaser.GameObjects.Graphics; private wheelIconFor = '';
+  private wheelPop: Phaser.GameObjects.Container | null = null; private wheelPopT = 0;
   private pieceImgs: Phaser.GameObjects.Image[] = [];
   private fadePieces: Phaser.GameObjects.Image[] = [];
   private trapSkinGfx!: Phaser.GameObjects.Graphics;
@@ -332,7 +338,7 @@ export class GameScene extends Phaser.Scene {
       this.quick[kind] = { bg, icon, img, count, cd };
     }
     // M3: hotkey card slots (R / F / V) above Q / E, and the binder count above the card icons
-    ['R', 'F', 'V'].forEach((key, i) => {
+    ['2', '3', '4'].forEach((key, i) => {   // slot numbers (wheel selection); R / F / V stay as a silent fallback
       const x = 404 + i * 36, y = 428;
       const bg = this.add.rectangle(x, y, 30, 30, 0x1c1528, 0.95).setStrokeStyle(2, 0x6b5a8a).setDepth(20);
       const frame = this.add.image(x, y, '__DEFAULT').setDepth(20.5).setVisible(false);   // M3 origami card frame when a card sits here
@@ -343,12 +349,18 @@ export class GameScene extends Phaser.Scene {
       this.cardSlots.push({ frame, bg, icon, count, cd });
     });
     this.add.text(496, 428, '熱鍵卡', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0, 0.5).setDepth(22);
+    // wheel selection HUD: a mini weapon slot "1" left of the card slots, and a bright marker on the selected entry
+    this.wheelWeaponBg = this.add.rectangle(368, 428, 30, 30, 0x1c1528, 0.95).setStrokeStyle(2, 0x6b5a8a).setDepth(20);
+    this.wheelWeaponIcon = this.add.graphics().setDepth(21);
+    this.add.text(356, 416, '1', { fontFamily: FONT, fontSize: '9px', color: '#cfc3a0', fontStyle: 'bold' }).setDepth(22);
+    this.wheelSelText = this.add.text(440, 393, '', { fontFamily: FONT, fontSize: '10px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(3, 0, 3, 0).setDepth(22);
+    this.wheelMark = this.add.graphics().setDepth(23);
     this.binderText = this.add.text(12, 436, '', { fontFamily: FONT, fontSize: '11px', color: '#cfc3a0', backgroundColor: '#14101c99' }).setPadding(3, 0, 3, 0).setDepth(20);
     this.add.text(491, 447, '道具 1–4', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0.5).setDepth(22);
 
     const hintBg = this.add.rectangle(0, 0, 520, 184, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
     const hintTitle = this.add.text(0, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\nR / F / V 熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
@@ -372,7 +384,7 @@ export class GameScene extends Phaser.Scene {
       this.sim.dodgeBuffer = buf();
     });
     kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.sim.dead && !this.sim.isPaused()) this.sim.dodgeBuffer = buf(); });
-    const queueAttack = (e: KeyboardEvent) => { if (!e.repeat && !this.sim.dead && !this.sim.isPaused()) this.sim.attackBuffer = buf(); };
+    const queueAttack = (e: KeyboardEvent) => { if (e.repeat || this.sim.dead || this.sim.isPaused()) return; if (this.wheelSel > 0) { this.sim.useCard(this.wheelSel - 1); return; } this.sim.attackBuffer = buf(); };
     // card choice: 1 / 2 / 3 ; panels: TAB (this run's cards), C (codex), Esc closes panels
     // 1-4: while the card choice is open 1-3 pick a card; in the backpack they assign the selected item; otherwise they use the hotkey item
     const numKey = (i: number) => (e: KeyboardEvent) => { if (!e.repeat) this.numberKey(i); };
@@ -421,6 +433,7 @@ export class GameScene extends Phaser.Scene {
       }
       if (p.button === 2) { if (!this.sim.dead) { this.sim.rightDown = true; this.sim.secBuffer = buf(); } return; }
       if (p.button !== 0) return;
+      if (this.wheelSel > 0 && !this.sim.dead) { this.sim.useCard(this.wheelSel - 1); return; }   // wheel-selected hotkey card: the attack button uses it
       this.sim.mouseDown = true;
       if (!this.sim.dead) this.sim.attackBuffer = buf();
     });
@@ -502,13 +515,31 @@ export class GameScene extends Phaser.Scene {
     };
 
     this.sim.restart();
+    this.moveKeys = new MoveKeys();
+    // mouse-wheel cycling (2026-12-17): weapon + up to 3 hotkey cards, one way, empty slots skipped; either wheel direction = next
+    const cv = this.game.canvas;
+    cv.addEventListener('wheel', (e: WheelEvent) => {
+      e.preventDefault();
+      if (this.sim.isPaused() || this.sim.dead || this.sim.won) return;
+      const now = performance.now();
+      const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      const gap = now - this.wheelLast; this.wheelLast = now;
+      if (this.wheelLock) { if (gap < 140) return; this.wheelLock = false; this.wheelAcc = 0; }   // tail of the same notch / trackpad gesture
+      if (gap > 140) this.wheelAcc = 0;
+      if (Math.sign(d) !== Math.sign(this.wheelAcc)) this.wheelAcc = 0;
+      this.wheelAcc += d;
+      if (Math.abs(this.wheelAcc) < 30) return;                               // small trackpad deltas add up to one notch
+      this.wheelAcc = 0; this.wheelLock = true;
+      this.cycleWheel();
+    }, { passive: false });
     this.publish(true);
   }
 
   update(_time: number, deltaMs: number): void {
     // host input -> sim (raw axes; the sim normalises, the bot overrides)
-    const k = this.keys;
-    this.sim.keyDir = { x: (k.d.isDown || k.right.isDown ? 1 : 0) - (k.a.isDown || k.left.isDown ? 1 : 0), y: (k.s.isDown || k.down.isDown ? 1 : 0) - (k.w.isDown || k.up.isDown ? 1 : 0) };
+    this.sim.keyDir = this.moveKeys.dir();
+    if (this.wheelSel > 0 && !this.sim.cardHot[this.wheelSel - 1]) this.wheelSel = 0;   // selected card used up -> back to the weapon
+    if (this.wheelSel > 0) this.sim.mouseDown = false;                                   // holding the button must not swing the weapon while a card is selected   // own code-based tracker (src/view/moveKeys.ts): lost keyups can no longer stick a direction
     this.frameCount++;
     this.present(this.sim.step(deltaMs), Math.min(deltaMs, 50));
   }
@@ -520,7 +551,7 @@ export class GameScene extends Phaser.Scene {
     const pts: Array<{ x: number; y: number; r: number }> = [{ x: this.sim.px, y: this.sim.py, r: 16 }];
     for (const e of this.sim.enemies) pts.push({ x: e.x, y: e.y, r: (e.tele ? Math.max(e.tele.len, e.tele.r) : 0) + 18 });
     for (const b of this.sim.bolts) pts.push({ x: b.x, y: b.y, r: 10 });
-    for (const t of this.sim.floorTraps) if (t.phase === 'warn' || t.phase === 'active' || t.kind === 'pool') pts.push({ x: t.x, y: t.y, r: t.kind === 'vent' ? this.sim.tuning.traps.vent.radiusPx : 16 });
+    for (const t of this.sim.floorTraps) if (t.phase === 'warn' || t.phase === 'active' || t.kind === 'pool') pts.push({ x: t.x, y: t.y, r: t.kind === 'vent' ? this.sim.tuning.traps.vent.radiusPx : 16 * (t.size ?? 1) });
     for (const im of this.fadePieces) {
       const b = im.getBounds();
       const hit = pts.some((p) => p.x + p.r > b.x && p.x - p.r < b.right && p.y + p.r > b.y && p.y - p.r < b.bottom);
@@ -534,6 +565,7 @@ export class GameScene extends Phaser.Scene {
     if (r !== 'won' && r !== 'paused') this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
     if (r !== 'dead') this.renderUi();
     this.fadeTallArt();
+    this.updateWheelPop(16.7);
     this.ambient?.update(r === 'paused' ? 0 : dtMs, floorTheme(this.sim.mode, this.sim.floor), this.decorLights, COLS * TILE, ROWS * TILE, this.sim.quiet);
     this.render();
     this.publish(false);
@@ -610,6 +642,7 @@ export class GameScene extends Phaser.Scene {
       slot.bg.setStrokeStyle(flashing ? 3 : 2, flashing ? f!.color : c ? RARITY_COLOR[c.rarity] : 0x4a3f5a, fk && !flashing ? 0 : 1).setFillStyle(0x1c1528, fk ? 0 : 0.95);
       slot.cd.setSize(30, c ? 30 * Phaser.Math.Clamp(this.sim.cardCd / Math.max(1, this.sim.tuning.cards.cardUseCooldownMs ?? 350), 0, 1) : 0);
     });
+    this.drawWheelHud();
     if (this.binderText) {
       const n = this.sim.binderCount(), max = this.sim.binderMax();
       this.binderText.setText(`收藏冊 ${n}/${max}`).setColor(n >= max ? '#ff8a7a' : '#cfc3a0').setVisible(this.sim.mode === 'dungeon');
@@ -807,7 +840,7 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.text(cx, cy - 18, c.name, { fontFamily: FONT, fontSize: '21px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.text(cx, cy + 6, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#f4ecd0', align: 'center', lineSpacing: 3, wordWrap: { width: w - 26, useAdvancedWrap: true } }).setOrigin(0.5, 0));
       const have = this.sim.owned.get(id) ?? 0;
-      items.push(this.add.text(cx, cy + h / 2 - 34, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（R/F/V）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy + h / 2 - 34, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（滾輪切換後左鍵使用）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
       items.push(this.add.text(cx, cy + h / 2 - 14, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '15px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5));
       this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: !!fr });
     });
@@ -1392,6 +1425,50 @@ export class GameScene extends Phaser.Scene {
     this.hudText?.setX(Math.max(150, 46 + this.sim.maxHp() * 20 + 4));
   }
 
+  /** Wheel entries: 0 = main weapon, 1..3 = hotkey card slots that hold a card (empty slots skipped). */
+  private drawWheelHud(): void {
+    if (!this.wheelMark) return;
+    const vis = this.sim.mode === 'dungeon';
+    for (const o of [this.wheelWeaponBg, this.wheelWeaponIcon, this.wheelSelText, this.wheelMark]) o.setVisible(vis);
+    if (this.wheelIconFor !== this.sim.weaponId) { this.wheelIconFor = this.sim.weaponId; this.wheelWeaponIcon.clear(); this.drawWeaponGlyph(this.wheelWeaponIcon, this.sim.weaponId as WeaponId, 368, 428); }
+    const m = this.wheelMark.clear();
+    const x = this.wheelSel === 0 ? 368 : 404 + (this.wheelSel - 1) * 36;
+    m.lineStyle(3, 0xf4d35e, 1).strokeRoundedRect(x - 18, 410, 36, 36, 5);
+    m.fillStyle(0xf4d35e, 1).fillTriangle(x - 5, 404, x + 5, 404, x, 409);
+    const id = this.wheelSel > 0 ? this.sim.cardHot[this.wheelSel - 1] : null, c = id ? cardById(id) : undefined;
+    this.wheelSelText.setText(`滾輪切換 ▸ ${this.wheelSel + 1}：${c ? c.name : this.sim.weaponName(this.sim.weaponId)}（左鍵使用）`);
+  }
+  private wheelEntries(): number[] { return [0, ...this.sim.cardHot.map((id, i) => (id ? i + 1 : 0)).filter((n) => n > 0)]; }
+  private cycleWheel(): void {
+    const list = this.wheelEntries();
+    const i = Math.max(0, list.indexOf(this.wheelSel));
+    this.wheelSel = list[(i + 1) % list.length];
+    this.wheelSteps++;
+    this.showWheelPop();
+  }
+  /** ~0.6 s origami pop-up above the cat: mini icon of the selected weapon / card + its slot number. Pure view, never touches input. */
+  private showWheelPop(): void {
+    this.wheelPop?.destroy();
+    const n = this.wheelSel, id = n > 0 ? this.sim.cardHot[n - 1] : null, c = id ? cardById(id) : undefined;
+    const g = this.add.graphics();
+    g.fillStyle(0xf1e9d6, 1).fillRoundedRect(-17, -17, 34, 34, 6);            // one even off-white paper border
+    g.fillStyle(0x2a2238, 1).fillRoundedRect(-13, -13, 26, 26, 4);
+    if (n === 0) this.drawWeaponGlyph(g, this.sim.weaponId as WeaponId, 0, 0);
+    g.fillStyle(0xf1e9d6, 1).fillCircle(14, -14, 7.5);
+    const icon = this.add.text(0, 0, c ? c.icon : '', { fontFamily: FONT, fontSize: '15px', color: c ? RARITY_CSS[c.rarity] : '#ffffff' }).setOrigin(0.5);
+    const num = this.add.text(14, -14, `${n + 1}`, { fontFamily: FONT, fontSize: '9px', color: '#2a2438', fontStyle: 'bold' }).setOrigin(0.5);
+    const box = this.add.container(this.sim.px, this.sim.py - 34, [g, icon, num]).setDepth(33);
+    this.wheelPop = box; this.wheelPopT = 0;
+  }
+  private updateWheelPop(dtMs: number): void {
+    const b = this.wheelPop; if (!b) return;
+    this.wheelPopT += dtMs;
+    const t = this.wheelPopT;
+    if (t >= 600) { b.destroy(); this.wheelPop = null; return; }
+    const k = t < 120 ? 0.6 + 0.5 * (t / 120) : t < 200 ? 1.1 - 0.1 * ((t - 120) / 80) : 1;   // pop in with a small overshoot
+    b.setScale(k).setAlpha(t > 420 ? 1 - (t - 420) / 180 : 1).setPosition(this.sim.px, this.sim.py - 34 - 8 * Math.min(1, t / 600));
+  }
+
   private drawRoom(): void {
     const g = this.roomGfx.clear();
     const th = floorTheme(this.sim.mode, this.sim.floor);   // M3(c): 5 floor themes, floor 1 darkest
@@ -1428,20 +1505,7 @@ export class GameScene extends Phaser.Scene {
     for (const t of this.signLabels) t.destroy();
     this.signLabels = [];
     const p = this.propGfx.clear();
-    const sign = markers(this.sim.template).filter((m) => m.ch === 'P');
-    if (sign.length) {
-      const cx = (sign.reduce((a, m) => a + m.c, 0) / sign.length + 0.5) * TILE;
-      const cy = (sign.reduce((a, m) => a + m.r, 0) / sign.length + 0.5) * TILE;
-      const p2 = this.propGfx;
-      p2.fillStyle(0x000000, 0.35).fillRect(cx - 20, cy - 28, 44, 70);            // shadow
-      p2.fillStyle(0x8d8a99, 1).fillRect(cx - 22, cy - 34, 44, 68);               // stone slab
-      p2.fillStyle(0xb4b1c2, 1).fillRect(cx - 22, cy - 34, 44, 5);
-      p2.lineStyle(2, 0x3a3648, 1).strokeRect(cx - 22, cy - 34, 44, 68);
-      p2.fillStyle(0x6f6b7e, 1).fillRect(cx - 28, cy + 34, 56, 8);                // base
-      p2.lineStyle(2, 0xc9a24a, 1);
-      p2.lineBetween(cx - 14, cy - 24, cx + 14, cy - 24);
-      this.signLabels.push(this.add.text(cx, cy + 2, '萬\n卷\n迷\n城', { fontFamily: FONT, fontSize: '12px', color: '#2a2438', align: 'center', lineSpacing: -1 }).setOrigin(0.5).setDepth(1));
-    }
+    // (2026-12-17: the start-room stone slab 「萬卷迷城」 at marker P was purely decorative and read as a tombstone; removed. Marker stays in the template.)
     for (const ped of this.sim.pedestalsHere()) {
       const stag = Math.round(ped.x / TILE - 0.5) % 4 === 0 ? 0 : 10;   // neighbouring labels sit at different heights so the longer names never touch
       this.signLabels.push(this.add.text(ped.x, ped.y + 24 + stag, this.sim.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3));
@@ -1920,6 +1984,7 @@ export class GameScene extends Phaser.Scene {
     const sg = this.trapSkinGfx.clear();
     for (const tr of this.sim.floorTraps) {
       const x0 = tr.x - 16, y0 = tr.y - 16;
+      if ((tr.size ?? 1) > 1) { drawBigShallowPool(g, tr.c * TILE, tr.r * TILE, tr.size * TILE, now); continue; }
       drawTrapSkin(sg, tr.skin, tr.x, tr.y, tr.phase, now);
       if (tr.kind === 'blade') {
         const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.blade.warnMs) : 0, act = tr.phase === 'active';
@@ -2055,7 +2120,8 @@ export class GameScene extends Phaser.Scene {
         playerSy: pv ? pv.sq.sy(this.sim.tuning.feel.squash, this.time.now, 0, this.sim.state === 'move' || this.sim.state === 'dodge') : 1, playerSpring: pv?.sq.s ?? 0,
         boss: this.bossInfo(),
       },
-      floorTraps: this.sim.floorTraps.map((t) => ({ id: t.id, kind: t.kind, skin: t.skin, skinName: t.skinName, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
+      wheel: { sel: this.wheelSel, entries: this.wheelEntries(), steps: this.wheelSteps, pop: this.wheelPop ? { x: +this.wheelPop.x.toFixed(1), y: +this.wheelPop.y.toFixed(1) } : null },
+      floorTraps: this.sim.floorTraps.map((t) => ({ id: t.id, kind: t.kind, skin: t.skin, skinName: t.skinName, size: t.size, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
       arrows: this.sim.arrows.map((a) => ({ x: a.x, y: a.y })),
       weaponFx: {
         puddles: this.sim.puddles.map((p) => ({ x: p.x, y: p.y, r: p.r, leftMs: p.left, status: p.def.status })), lobs: this.sim.lobs.map((l) => ({ x: l.x1, y: l.y1, k: l.t / l.total })),

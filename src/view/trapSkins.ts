@@ -47,3 +47,19 @@ export function drawTrapSkin(g: Phaser.GameObjects.Graphics, skin: string, x: nu
     default: break;
   }
 }
+
+/** Floor 1 shallow ink pool, 2x2 tiles (user 2026-12-17: each pool occupies 4 tiles). One continuous papercraft puddle over the
+ *  whole block: a slightly lighter cut-paper rim, calm blue ink, soft ripple lines. Same blue family as every other pool (the
+ *  pool's colour is its own tell; no red is used). Drawn on the trap layer, below characters. */
+export function drawBigShallowPool(g: Phaser.GameObjects.Graphics, x0: number, y0: number, side: number, now: number): void {
+  const cx = x0 + side / 2, cy = y0 + side / 2, w = side - 4, h = side - 6;
+  g.fillStyle(0xe9dfc8, 0.55).fillEllipse(cx, cy + 1, w + 4, h + 4);            // cut-paper rim
+  g.fillStyle(0x16286a, 0.62).fillEllipse(cx, cy, w, h);                         // shallow ink (lighter than deep pools)
+  g.fillStyle(0x2a4498, 0.35).fillEllipse(cx - w * 0.08, cy - h * 0.1, w * 0.62, h * 0.5);
+  g.lineStyle(2, 0x3a8cff, 0.8).strokeEllipse(cx, cy, w, h);
+  const rip = (now / 1400) % 1;
+  g.lineStyle(1, 0x9fc8ff, 0.45 * (1 - rip)).strokeEllipse(cx, cy, w * (0.2 + 0.7 * rip), h * (0.2 + 0.7 * rip));
+  g.lineStyle(1, 0xcfe0ff, 0.35).beginPath();
+  for (let i = 0; i <= 12; i++) { const x = cx - w * 0.28 + (w * 0.56 * i) / 12, y = cy + h * 0.18 + Math.sin(i * 0.9 + now / 400) * 1.5; if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); }
+  g.strokePath();
+}

@@ -532,7 +532,7 @@ export class GameSim {
       extra = Math.min(extra, Math.max(0, sc.maxEnemies - n));
       for (let tries = 0; extra > 0 && tries < 60; tries++) {
         const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
-        if (this.grid[r][c] !== FLOOR || this.floorTraps.some((tr) => tr.c === c && tr.r === r)) continue;
+        if (this.grid[r][c] !== FLOOR || this.floorTraps.some((tr) => c >= tr.c && c < tr.c + tr.size && r >= tr.r && r < tr.r + tr.size)) continue;
         const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
         if (Math.hypot(x - this.px, y - this.py) < sc.minExtraDistancePx) continue;
         if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
@@ -2459,7 +2459,8 @@ export class GameSim {
       lane = { x0: dir > 0 ? (s.shooter.c + 1) * TILE : s.shooter.c * TILE, y0: (r + 0.5) * TILE, x1: dir > 0 ? c * TILE : (c + 1) * TILE, y1: (r + 0.5) * TILE, dir };
     }
     const sk = trapSkin(this.floor, s.kind);
-    return { id: this.nextTrapId++, kind: s.kind, skin: sk.key, skinName: sk.name, c: s.c, r: s.r, x: (s.c + 0.5) * TILE, y: (s.r + 0.5) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
+    const size = s.size ?? 1;
+    return { id: this.nextTrapId++, kind: s.kind, skin: sk.key, skinName: sk.name, size, c: s.c, r: s.r, x: (s.c + size / 2) * TILE, y: (s.r + size / 2) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
   }
 
   spawnTrapAt(kind: TrapKind, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void {
@@ -2520,7 +2521,8 @@ export class GameSim {
 
   poolEffects(tr: FloorTrap): void {
     const T = this.tuning.traps;
-    const inP = (x: number, y: number) => Math.abs(x - tr.x) < 16 && Math.abs(y - tr.y) < 16;
+    const h = 16 * tr.size;
+    const inP = (x: number, y: number) => Math.abs(x - tr.x) < h && Math.abs(y - tr.y) < h;
     const tick = tr.toxic && tr.cd <= 0;
     if (!this.dead && inP(this.px, this.py)) {
       if (tr.toxic) { if (tick) this.inflictPlayer('poison'); } else this.inflictPlayer('slow', T.pool.slowMs);

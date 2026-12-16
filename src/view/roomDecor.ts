@@ -13,13 +13,13 @@ const mix = (a: number, b: number, t: number): number => {
 const hash = (a: number, b: number, c = 0): number => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 /** floor + shelf walls, drawn smooth (rounded paper sheets and rounded book spines instead of a blocky checker). */
-export function drawSmoothRoom(g: Phaser.GameObjects.Graphics, grid: Grid, th: FloorTheme, tile: number, wallV: number, doorV: number, seed: number): void {
+export function drawSmoothRoom(g: Phaser.GameObjects.Graphics, grid: Grid, th: FloorTheme, tile: number, wallV: number, doorV: number, seed: number, texFloor = false): void {
   const rows = grid.length, cols = grid[0].length;
   const isFloor = (r: number, c: number) => r >= 0 && c >= 0 && r < rows && c < cols && grid[r][c] !== wallV;
-  // 1. one continuous floor colour
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (isFloor(r, c)) g.fillStyle(th.floorA, 1).fillRect(c * tile, r * tile, tile, tile);
+  // 1. one continuous floor colour (skipped when the floor material texture is drawn underneath)
+  if (!texFloor) for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (isFloor(r, c)) g.fillStyle(th.floorA, 1).fillRect(c * tile, r * tile, tile, tile);
   // 2. large overlapping paper sheets (2x2 tiles, staggered rows), soft and low-contrast
-  for (let r = 0; r < rows; r += 2) for (let c = (r / 2) % 2; c < cols; c += 2) {
+  if (!texFloor) for (let r = 0; r < rows; r += 2) for (let c = (r / 2) % 2; c < cols; c += 2) {
     if (!(isFloor(r, c) && isFloor(r + 1, c) && isFloor(r, c + 1) && isFloor(r + 1, c + 1))) continue;
     const x = c * tile + 3, y = r * tile + 3, w = tile * 2 - 6, h = tile * 2 - 6;
     g.fillStyle(th.floorB, 1).fillRoundedRect(x, y, w, h, 6);
@@ -129,3 +129,26 @@ export class Ambient {
   }
   get count(): number { return this.motes.length; }
 }
+
+/** M3 dioramas: split the room's interior shelf blocks (wall cells not on the outer frame) into rectangles; each one gets a
+ *  set piece that is drawn INSIDE the rectangle, so set pieces never cover a walkable cell. Outer-frame wall cells facing the
+ *  room get small pieces now and then. Collision is unchanged (these are wall cells already). */
+export interface PieceSlot { x: number; y: number; w: number; h: number; inner: boolean }
+export function setPieceSlots(grid: Grid, tile: number, wallV: number, seed: number): PieceSlot[] {
+  const rows = grid.length, cols = grid[0].length, used = new Set<number>(), out: PieceSlot[] = [];
+  const wall = (r: number, c: number) => r >= 0 && c >= 0 && r < rows && c < cols && grid[r][c] === wallV;
+  const frame = (r: number, c: number) => r === 0 || c === 0 || r === rows - 1 || c === cols - 1;
+  for (let r = 1; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) {
+    if (!wall(r, c) || used.has(r * cols + c)) continue;
+    let w = 1; while (c + w < cols - 1 && wall(r, c + w) && !used.has(r * cols + c + w) && w < 4) w++;
+    let h = 1; while (r + h < rows - 1 && h < 3 && [...Array(w).keys()].every((k) => wall(r + h, c + k) && !used.has((r + h) * cols + c + k))) h++;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) used.add((r + y) * cols + c + x);
+    // several pieces side by side (each about as wide as the block is tall) read better than one squashed piece
+    const cw = h === 1 ? 1 : 2, n = Math.max(1, Math.floor(w / cw));
+    for (let k = 0; k < n; k++) out.push({ x: (c + k * (w / n)) * tile, y: r * tile, w: (w / n) * tile, h: h * tile, inner: true });
+  }
+  // the top frame row is the back wall: a few wall pieces on cells that face the room
+  for (let c = 2; c < cols - 2; c++) if (!frame(1, c) && wall(0, c) && !wall(1, c) && hash(c, 0, seed + 3) < 0.16) out.push({ x: c * tile, y: 0, w: tile, h: tile, inner: false });
+  return out;
+}
+export function hashPick(n: number, a: number, b: number, seed: number): number { return Math.floor(hash(a, b, seed) * n) % n; }

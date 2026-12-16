@@ -1,0 +1,134 @@
+{
+ "entities": {
+  "floor:1": {
+   "kind": "floor",
+   "render": "sprite",
+   "art": "floor1",
+   "poses": {
+    "book-row": "art/floors/floor1-book-row.png",
+    "bookcase": "art/floors/floor1-bookcase.png",
+    "cabinet": "art/floors/floor1-cabinet.png",
+    "card-catalog": "art/floors/floor1-card-catalog.png",
+    "chair": "art/floors/floor1-chair.png",
+    "fern": "art/floors/floor1-fern.png",
+    "lamp-books": "art/floors/floor1-lamp-books.png",
+    "open-books": "art/floors/floor1-open-books.png",
+    "side-table": "art/floors/floor1-side-table.png",
+    "tex-floor": "art/floors/floor1-tex-floor.png"
+   },
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/floors/raw/floor1-setpieces.jpg (GenerateImage, concept docs/m3proposal) + build_floors.py"
+  },
+  "floor:2": {
+   "kind": "floor",
+   "render": "sprite",
+   "art": "floor2",
+   "poses": {
+    "blue-shelf": "art/floors/floor2-blue-shelf.png",
+    "drawers": "art/floors/floor2-drawers.png",
+    "drying-rack": "art/floors/floor2-drying-rack.png",
+    "ink-bottles": "art/floors/floor2-ink-bottles.png",
+    "ink-crate": "art/floors/floor2-ink-crate.png",
+    "kraft-roll": "art/floors/floor2-kraft-roll.png",
+    "pen-holder": "art/floors/floor2-pen-holder.png",
+    "press": "art/floors/floor2-press.png",
+    "workbench": "art/floors/floor2-workbench.png",
+    "tex-floor": "art/floors/floor2-tex-floor.png"
+   },
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/floors/raw/floor2-setpieces.jpg (GenerateImage, concept docs/m3proposal) + build_floors.py"
+  },
+  "floor:3": {
+   "kind": "floor",
+   "render": "sprite",
+   "art": "floor3",
+   "poses": {
+    "box-shelf": "art/floors/floor3-box-shelf.png",
+    "card-cabinet": "art/floors/floor3-card-cabinet.png",
+    "fern": "art/floors/floor3-fern.png",
+    "file-boxes": "art/floors/floor3-file-boxes.png",
+    "folders": "art/floors/floor3-folders.png",
+    "ladder": "art/floors/floor3-ladder.png",
+    "lamp": "art/floors/floor3-lamp.png",
+    "ledger-crate": "art/floors/floor3-ledger-crate.png",
+    "shredder": "art/floors/floor3-shredder.png",
+    "tex-floor": "art/floors/floor3-tex-floor.png"
+   },
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/floors/raw/floor3-setpieces.jpg (GenerateImage, concept docs/m3proposal) + build_floors.py"
+  },
+  "floor:4": {
+   "kind": "floor",
+   "render": "sprite",
+   "art": "floor4",
+   "poses": {
+    "arch": "art/floors/floor4-arch.png",
+    "banner": "art/floors/floor4-banner.png",
+    "candelabra": "art/floors/floor4-candelabra.png",
+    "candles": "art/floors/floor4-candles.png",
+    "lantern": "art/floors/floor4-lantern.png",
+    "lectern": "art/floors/floor4-lectern.png",
+    "scroll-basket": "art/floors/floor4-scroll-basket.png",
+    "scroll-case": "art/floors/floor4-scroll-case.png",
+    "seal-stamp": "art/floors/floor4-seal-stamp.png",
+    "tex-floor": "art/floors/floor4-tex-floor.png"
+   },
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/floors/raw/floor4-setpieces.jpg (GenerateImage, concept docs/m3proposal) + build_floors.py"
+  },
+  "floor:5": {
+   "kind": "floor",
+   "render": "sprite",
+   "art": "floor5",
+   "poses": {
+    "chandelier": "art/floors/floor5-chandelier.png",
+    "chart-desk": "art/floors/floor5-chart-desk.png",
+    "column": "art/floors/floor5-column.png",
+    "curved-bookcase": "art/floors/floor5-curved-bookcase.png",
+    "gilt-books": "art/floors/floor5-gilt-books.png",
+    "globe": "art/floors/floor5-globe.png",
+    "spiral-stair": "art/floors/floor5-spiral-stair.png",
+    "star-pages": "art/floors/floor5-star-pages.png",
+    "telescope": "art/floors/floor5-telescope.png",
+    "tex-floor": "art/floors/floor5-tex-floor.png"
+   },
+   "paperBorder": {
+    "color": [
+     241,
+     233,
+     214
+    ],
+    "widthPx": 6.0
+   },
+   "src": "art/floors/raw/floor5-setpieces.jpg (GenerateImage, concept docs/m3proposal) + build_floors.py"
+  }
+ }
+}

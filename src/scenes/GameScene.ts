@@ -31,7 +31,7 @@ import { NullRenderer } from '../view/NullRenderer';
 import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
-import { Ambient, drawDecor, drawSmoothRoom } from '../view/roomDecor';
+import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
 import { drawTrapSkin } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { RES } from '../view/res';
@@ -161,6 +161,8 @@ export class GameScene extends Phaser.Scene {
 
   private propGfx!: Phaser.GameObjects.Graphics;
   private ambient: Ambient | null = null;
+  private floorTex: Phaser.GameObjects.TileSprite | null = null;
+  private pieceImgs: Phaser.GameObjects.Image[] = [];
   private trapSkinGfx!: Phaser.GameObjects.Graphics;
   private decorLights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
 
@@ -1373,7 +1375,31 @@ export class GameScene extends Phaser.Scene {
   private drawRoom(): void {
     const g = this.roomGfx.clear();
     const th = floorTheme(this.sim.mode, this.sim.floor);   // M3(c): 5 floor themes, floor 1 darkest
-    drawSmoothRoom(g, this.sim.grid, th, TILE, WALL, DOOR, this.sim.roomId * 31 + this.sim.floor);   // M3: smooth papercraft, no checker
+    const fl = this.sim.mode === 'dungeon' ? ((Math.max(1, this.sim.floor) - 1) % 5) + 1 : 0;
+    const fent = fl ? this.manifest.entities[`floor:${fl}`] : undefined;
+    const texKey = fent?.poses?.['tex-floor'] ? artKey(fent.poses['tex-floor']) : '';
+    const hasTex = !!texKey && this.textures.exists(texKey);
+    drawSmoothRoom(g, this.sim.grid, th, TILE, WALL, DOOR, this.sim.roomId * 31 + this.sim.floor, hasTex);   // M3: smooth papercraft, no checker
+    // M3 dioramas: floor material texture underneath + set pieces inside shelf-block rectangles (never on walkable cells)
+    if (hasTex) {
+      if (!this.floorTex) this.floorTex = this.add.tileSprite(0, 0, COLS * TILE, ROWS * TILE, texKey).setOrigin(0, 0).setDepth(-1);
+      this.floorTex.setTexture(texKey).setTileScale(0.5, 0.5).setVisible(true);
+    } else this.floorTex?.setVisible(false);
+    for (const im of this.pieceImgs) im.destroy();
+    this.pieceImgs = [];
+    if (fent && fl) {
+      const names = Object.keys(fent.poses ?? {}).filter((n) => !n.startsWith('tex-') && this.textures.exists(artKey(fent.poses![n])));
+      const tint = fl === 1 ? 0xc8beb4 : 0xffffff;   // floor 1 stays the darkest version
+      setPieceSlots(this.sim.grid, TILE, WALL, this.sim.roomId * 13 + fl).forEach((sl, i) => {
+        if (!names.length) return;
+        const key = artKey(fent.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]);
+        const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h, key).setOrigin(0.5, 1).setDepth(0.5).setTint(tint);
+        const k = Math.min((sl.w - 2) / im.width, (sl.h - 1) / im.height);   // contain: the piece stays inside its wall rectangle
+        im.setScale(k);
+        if (sl.inner) g.fillStyle(th.wallShadow, 0.55).fillRect(sl.x, sl.y, sl.w, sl.h);   // a dark plinth so the piece reads against the shelf art
+        this.pieceImgs.push(im);
+      });
+    }
     this.decorLights = this.sim.mode === 'dungeon' ? drawDecor(g, this.sim.grid, th, TILE, WALL, this.sim.roomId * 17 + this.sim.floor * 101) : [];
     this.ambient?.reset();
     // bright stone rim on every wall edge that faces the floor, so walls read clearly against the floor
@@ -2027,7 +2053,7 @@ export class GameScene extends Phaser.Scene {
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
       floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
-      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0 },
+      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => { const b = im.getBounds(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }), floorTex: !!this.floorTex?.visible, piecesOnWallsOnly: this.pieceImgs.every((im) => { const b = im.getBounds(); for (let y = Math.floor((b.y + 0.5) / TILE); y <= Math.floor((b.bottom - 0.5) / TILE); y++) for (let x = Math.floor((b.x + 0.5) / TILE); x <= Math.floor((b.right - 0.5) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
       dungeon: {
         seed: this.sim.seed, floor: this.sim.floor, floorSeed: dungeon ? this.sim.layout.floorSeed : 0, roomId: this.sim.roomId,
         roomType: dungeon ? this.sim.layout.rooms[this.sim.roomId].type : 'test', templateId: this.sim.template?.id ?? '',

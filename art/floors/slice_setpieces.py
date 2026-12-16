@@ -21,22 +21,63 @@ TEX_H = 160          # texture height per piece (2x of an ~80 px tall on-screen 
 BW = 6               # paper border, texture px
 
 
+def components(m):
+    """4-connected labelling (numpy + python flood on a downscaled mask is fast enough for 9 pieces)."""
+    H, W = m.shape
+    lab = np.zeros((H, W), np.int32); n = 0
+    for y0 in range(H):
+        for x0 in np.nonzero(m[y0] & (lab[y0] == 0))[0]:
+            if lab[y0, x0]: continue
+            n += 1; st = [(y0, x0)]; lab[y0, x0] = n
+            while st:
+                y, x = st.pop()
+                for yy, xx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                    if 0 <= yy < H and 0 <= xx < W and m[yy, xx] and not lab[yy, xx]:
+                        lab[yy, xx] = n; st.append((yy, xx))
+    return lab, n
+
+
 def cut(fl):
     im = np.asarray(Image.open(os.path.join(HERE, 'raw', f'floor{fl}-setpieces.jpg')).convert('RGB')).astype(np.float32)
     H, W = im.shape[:2]
     r, g, b = im[..., 0], im[..., 1], im[..., 2]
-    fg = ~((g > 120) & (g > r * 1.35) & (g > b * 1.35))          # green screen key
-    fg = erode(dilate(fg, 1.5), 1.5); fg = erode(fg, 1.5)
+    green = (g > 90) & (g > r * 1.25) & (g > b * 1.25)
+    fg = ~green
+    fg = erode(dilate(fg, 1.5), 1.5); fg = erode(fg, 2.0)
+    # green despill: no channel may make a pixel greener than its red / blue neighbours suggest
+    cap = np.maximum(r, b) * 1.02 + 6
+    im[..., 1] = np.where(g > cap, cap, g)
     red = (r > 150) & (r > g * 1.8) & (r > b * 1.8)               # pure red accents -> palette gold
     im[red] = np.array([200, 160, 90], np.float32)
+    if fl == 4:   # wine / maroon -> plum (red is reserved for telegraphs)
+        r, g, b = im[..., 0].copy(), im[..., 1].copy(), im[..., 2].copy()
+        wine = (r > g * 1.45) & (r > b * 1.25) & (r > 60) & ~((g > 120) & (r > 180))   # not the candle-gold / flame tones
+        im[..., 0] = np.where(wine, r * 0.72, r); im[..., 2] = np.where(wine, np.minimum(255, r * 0.78 + b * 0.35), b)
+    # connected regions on a 1/4 mask; big regions are pieces (ordered by grid cell of their centroid), small ones join the nearest piece
+    q = 4
+    # fill interior holes (sage / green-grey paper parts the green key took out): background = only what touches the sheet edge
+    bl, bn = components(~fg[::q, ::q])
+    edge = set(np.unique(np.concatenate([bl[0], bl[-1], bl[:, 0], bl[:, -1]]))) - {0}
+    holes = (bl > 0) & ~np.isin(bl, list(edge))
+    fg = fg | np.kron(holes, np.ones((q, q), bool))[:H, :W]
+    small = fg[::q, ::q]
+    lab, n = components(small)
+    areas = np.bincount(lab.ravel())
+    big = [i for i in range(1, n + 1) if areas[i] > small.size * 0.004]
+    cents = {i: np.argwhere(lab == i).mean(0) for i in big}
+    pieces = {}
+    for i in big:
+        cy, cx = cents[i]; cell = int(cy * 3 / small.shape[0]) * 3 + int(cx * 3 / small.shape[1])
+        pieces.setdefault(cell, []).append(i)
+    full_lab = np.kron(lab, np.ones((q, q), np.int32))[:H, :W]
     out = []
-    for i, nm in enumerate(NAMES[fl]):
-        cy, cx = divmod(i, 3)
-        y0, y1, x0, x1 = cy * H // 3, (cy + 1) * H // 3, cx * W // 3, (cx + 1) * W // 3
-        m = largest_parts(fg[y0:y1, x0:x1], 0.05)
+    for cell, ids in sorted(pieces.items()):
+        nm = NAMES[fl][cell] if cell < len(NAMES[fl]) else f'extra{cell}'
+        m = np.isin(full_lab, ids) & fg
+        m = largest_parts(m, 0.02)
         ys, xs = np.nonzero(m)
         if not len(ys): continue
-        sub = im[y0:y1, x0:x1][ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        sub = im[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
         mm = m[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
         k = TEX_H / mm.shape[0]
         SS = 4
@@ -47,6 +88,9 @@ def cut(fl):
         rgb = np.asarray(Image.fromarray(sub.astype('uint8')).resize((tw * SS, th * SS), Image.BILINEAR)).astype(np.float32)
         mk = np.asarray(Image.fromarray((mm * 255).astype('uint8')).resize((tw * SS, th * SS), Image.NEAREST)) > 127
         art = np.zeros((bh, bw), bool); art[oy:oy + th * SS, ox:ox + tw * SS] = mk
+        # art that is almost the border colour (white pages, ivory) is toned down a little so the border stays one even ring
+        near = np.abs(rgb - np.array(PAPER, np.float32)).sum(-1) < 60
+        rgb = np.where(near[..., None], rgb * 0.86, rgb)
         big[..., :3] = PAPER
         big[oy:oy + th * SS, ox:ox + tw * SS, :3] = np.where(mk[..., None], rgb, PAPER)
         ring = dilate(art, BW * SS)
@@ -58,6 +102,8 @@ def cut(fl):
         Image.fromarray(np.dstack([rgbo, al]).astype('uint8')).save(os.path.join(HERE, 'preview', f'floor{fl}-{nm}.png'))
         out.append(nm)
     return out
+
+
 
 
 if __name__ == '__main__':

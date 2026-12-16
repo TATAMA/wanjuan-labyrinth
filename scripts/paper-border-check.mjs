@@ -10,7 +10,7 @@ export async function paperBorderCheck(page, base, manifest) {
   for (const [key, e] of Object.entries(manifest.entities ?? {})) {
     const pb = e.paperBorder; if (!pb) continue;
     if (pb.composite && e.layers) groups.push({ key, files: pb.composite.map((n) => e.layers.find((l) => l.name === n)?.file).filter(Boolean), pb });
-    else for (const f of [...new Set(Object.entries(e.poses ?? {}).filter(([n]) => !n.startsWith('dead')).map(([, f]) => f))]) groups.push({ key: `${key}:${f.split('/').pop()}`, files: [f], pb });
+    else for (const f of [...new Set(Object.entries(e.poses ?? {}).filter(([n]) => !n.startsWith('dead') && !n.startsWith('tex-')).map(([, f]) => f))]) groups.push({ key: `${key}:${f.split('/').pop()}`, files: [f], pb });
   }
   return page.evaluate(async ([base, groups]) => {
     const load = async (f) => { const im = new Image(); im.src = base + f; await im.decode(); return im; };

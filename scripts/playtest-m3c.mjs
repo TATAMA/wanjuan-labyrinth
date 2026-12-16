@@ -48,14 +48,18 @@ try {
   const src = readFileSync(new URL('../src/view/floorThemes.ts', import.meta.url), 'utf8');
   const fa = [...src.matchAll(/floorA: 0x([0-9a-f]{6})/g)].map((m) => m[1]).slice(0, 5);
   check('5 floor themes defined, floor 1 is the darkest', fa.length === 5 && fa.slice(1).every((h) => luma(h) > luma(fa[0])), fa.map((h) => `${h}:${luma(h).toFixed(0)}`).join(' '));
-  const seen = [];
+  const seen = [], dio = [];
   for (let fl = 1; fl <= 5; fl++) {
     await H((g, n) => g.setFloor(n), fl); await sleep(200); await toCombat(); await sleep(1400);
     const pick = [KEYS[(fl * 2) % 9], KEYS[(fl * 2 + 1) % 9], KEYS[(fl * 2 + 5) % 9]];
     await H((g, ks) => { g.spawnTyped(ks[0], 300, 250); g.spawnTyped(ks[1], 500, 250); g.spawnTyped(ks[2], 400, 200); }, pick); await sleep(700);
-    seen.push((await S()).floorTheme);
+    { const st = await S(); seen.push(st.floorTheme); dio.push({ fl, n: st.decor?.pieces?.length ?? 0, walls: st.decor?.piecesOnWallsOnly, tex: st.decor?.floorTex }); }
     await full(`m3c-floor${fl}.png`);
   }
+  check('diorama: every floor has a floor material texture and papercraft set pieces', dio.every((d) => d.tex && d.n >= 2), JSON.stringify(dio));
+  check('diorama: set pieces sit only inside wall cells (never over walkable cells, collision unchanged)', dio.every((d) => d.walls === true));
+  const fpb = (await paperBorderCheck(page, base, man)).filter((r) => r.key.startsWith('floor:'));
+  check('paper-border check: every floor set piece has one clean, even-width border', fpb.length >= 40 && fpb.every(paperOk), `${fpb.filter(paperOk).length}/${fpb.length} ` + fpb.filter((r) => !paperOk(r)).map((r) => r.key).join(','));
   check('each dungeon floor 1-5 shows its own theme in game', new Set(seen).size === 5 && seen[0] === 'reading-room', seen.join(','));
   // enemy lineup in game (all 9 regular + guardian + boss across two shots)
   await H((g) => g.setFloor(1)); await sleep(200); await toCombat(); await H((g) => g.teleportPlayer(400, 400)); await sleep(1400);

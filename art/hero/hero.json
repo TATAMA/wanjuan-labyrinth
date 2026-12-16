@@ -1,23 +1,31 @@
 {
  "texture": [
-  109,
+  116,
   120
  ],
  "feet": [
-  39.12,
-  114.09
+  62.65,
+  109.13
  ],
  "weaponPivot": [
-  71.95,
-  70.11
+  85.07,
+  77.6
  ],
  "headPivot": [
-  39.12,
-  53.04
+  63.33,
+  61.56
  ],
  "bodyPivot": [
-  39.12,
-  114.09
+  62.65,
+  109.13
  ],
- "src": "hero-v3-raw.jpg (GenerateImage), chroma-keyed, cut into layers by art/hero/build_hero.py"
+ "paperBorder": {
+  "color": [
+   241,
+   233,
+   214
+  ],
+  "widthPx": 6.0
+ },
+ "src": "cat-master.jpg (GenerateImage), mirrored, keyed, sticker edge stripped, re-bordered by art/hero/build_cat.py"
 }

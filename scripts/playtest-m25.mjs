@@ -119,7 +119,7 @@ try {
   await H((g) => g.killAllEnemies());
   await sleep(150);
   sx = await S();
-  check('beating the last guardian shows the victory screen (no card choice, game frozen)', sx.run.won && sx.ui.victoryVisible && !sx.cards.choice.open, `won ${sx.run.won}`);
+  check('beating the last guardian shows the victory screen (M3: only the pick-1 指定卡 clear reward, no in-run card choice)', sx.run.won && sx.ui.victoryVisible && (!sx.cards.choice.open || sx.cards.choice.source === 'clear'), `won ${sx.run.won}`);
   await page.screenshot({ path: `${OUT}/m25-victory.png` });
   const frozen = await S(); await sleep(300);
   check('victory freezes the world; Enter starts a fresh run on floor 1', (await S()).run.timeMs === frozen.run.timeMs, '');

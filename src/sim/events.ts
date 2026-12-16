@@ -42,6 +42,7 @@ export type UiEvent =
   | { type: 'doorsChanged' }
   | { type: 'heartsChanged' }
   | { type: 'cardsChanged' }
+  | { type: 'pocketChanged' }
   | { type: 'bagChanged' }
   | { type: 'choiceOpened' }
   | { type: 'choiceClosed' }

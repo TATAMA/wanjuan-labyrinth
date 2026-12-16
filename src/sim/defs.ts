@@ -94,7 +94,7 @@ export const TRAP_INFO: Array<{ kind: TrapKind; name: string; from: number; desc
   { kind: 'vent', name: '火墨噴口', from: 3, desc: '噴口先亮起並擴大紅圈 0.95 秒，之後噴出火柱：傷害並點燃（翻滾可撲滅）' },
   { kind: 'plate', name: '壓力板', from: 4, desc: '踩上去（敵人也會）牆上的射口亮起紅色射線，0.75 秒後射出箭，沿整排飛行' },
 ];
-export type ChoiceSource = 'treasure' | 'guardian' | 'test';
+export type ChoiceSource = 'treasure' | 'guardian' | 'test' | 'clear';
 export interface ItemDrop { roomId: number; x: number; y: number; itemId: string }
 /** Start room, floor 1: the three core weapons always; two of the four newer ones rotate in per run (seeded), on two more pedestals. */
 export const CORE_PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
@@ -166,6 +166,8 @@ export interface GameState {
     choice: { open: boolean; source: ChoiceSource | null; offers: string[]; history: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> };
     drops: Array<{ x: number; y: number; cardId: string }>; groundWeapons: Array<{ x: number; y: number; weapon: WeaponId }>;
     pedestals: Array<{ x: number; y: number; weapon: WeaponId }>;
+    binder: { count: number; max: number; refused: number; hot: Array<{ id: string; uses: number } | null>; used: number };
+    pocket: { owned: string[]; carry: string[]; carriedThisRun: string[]; open: boolean };
     tabOpen: boolean; codexOpen: boolean; codex: { collected: string[]; total: number; shown: string[]; page: number; weapons: { collected: string[]; total: number } };
     gold: number; kills: number; shield: number; dodgeCharges: number; maxDodgeCharges: number; traps: Array<{ x: number; y: number; r: number; leftMs: number }>;
   };
@@ -196,6 +198,8 @@ declare global {
       openChoice(offers?: string[]): void;
       pickChoice(i: number): void;
       clearCodex(): void;
+      setPocket(owned: string[], carry?: string[] | null): void; reloadPocket(): void; toggleCarry(id: string): string[];
+      useCard(i: number): boolean; forceVictory(): void; openPocket(): void;
       resetCards(): void;
       allCards(): Array<{ id: string; name: string; rarity: string; desc: string; tags: string[] }>;
       rollOffer(seed: number, floor: number, roomId: number, source: string): string[];

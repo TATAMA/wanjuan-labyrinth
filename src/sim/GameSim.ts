@@ -10,6 +10,7 @@ import { floorCfg, planTraps, validateTraps, type TrapSpec } from '../dungeon/tr
 import weaponDoc from '../data/weapons.json';
 import {
   CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
+  carriedCards, isDesignated, rollClearOffer, savePocket, type Pocket,
   type CardStats,
 } from '../cards';
 import { parseSeed } from '../dungeon/rng';
@@ -150,6 +151,18 @@ export class GameSim {
   codexOpen = false;
 
   codex = new Set<string>();
+  /** M3 指定口袋 (permanent; loaded by the host from localStorage before restart()). */
+  pocket: Pocket = { owned: [], carry: null };
+  pocketOpen = false;
+  /** M3 hotkey cards (R / F / V): card id per slot, and uses left per active card id this run. */
+  cardHot: Array<string | null> = [null, null, null];
+  cardUses = new Map<string, number>();
+  cardCd = 0;
+  cardHotFlash: Array<{ ms: number; color: number }> = [{ ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }];
+  cardsUsed = 0;
+  binderRefused = 0;
+  carriedThisRun: string[] = [];
+  clearsThisSession = 0;
 
   gold = 0;
 
@@ -354,6 +367,8 @@ export class GameSim {
     this.secCd = 0; this.secBuffer = 0; this.secUses = 0; this.sec.state = 'none'; this.rightDown = false; this.keyK = false;
     this.bus.emit({ type: 'runReset' });
     this.owned.clear();
+    this.cardHot = Array.from({ length: t.cards.hotkeys ?? 3 }, () => null); this.cardUses.clear(); this.cardCd = 0; this.cardsUsed = 0; this.binderRefused = 0;
+    this.cardHotFlash = this.cardHot.map(() => ({ ms: 0, color: 0 }));
     this.stats = computeStats(this.owned);
     this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
     this.drops = []; this.groundWeapons = []; this.choiceHistory = [];
@@ -364,6 +379,13 @@ export class GameSim {
     this.bagSel = null; this.stamina = t.stamina.max; this.exhausted = false; this.staminaIdle = 0; this.staminaFlash = 0; this.denyCd = 0;
     this.denied = 0; this.exhaustedMs = 0; this.staminaSpent = 0; this.secPaid = 0; this.syncBag();
     this.setWeapon(this.mode === 'feel' ? (this.urlWeapon ?? 'practice') : (this.urlWeapon ?? t.weapons.startWeapon), false);
+    // M3: 指定卡 chosen in the 指定口袋 start in hand (they take binder slots); a carried weapon card sets the starting weapon.
+    this.carriedThisRun = this.mode === 'dungeon' ? carriedCards(this.pocket, t.cards.carryMax ?? 3) : [];
+    for (const id of this.carriedThisRun) {
+      const w = cardById(id)?.effect.weapon;
+      if (w && !this.urlWeapon && (WEAPON_IDS as string[]).includes(w)) this.setWeapon(w as WeaponSlot, false);
+      this.giveCard(id, false);
+    }
     this.rebuildCardIcons();
     this.hp = this.maxHp();
     this.dead = false;
@@ -717,6 +739,73 @@ export class GameSim {
     this.bolts = [];
     this.bus.emit({ type: 'victory' });
     this.showBanner('通關！');
+    // M3: clear reward = pick exactly one 指定卡 you do not own yet (death gives nothing).
+    const offers = rollClearOffer(this.seed, this.pocket.owned.length + this.clearsThisSession, this.pocket.owned, this.tuning.cards.clearWeights ?? { common: 0, rare: 70, legendary: 30 });
+    this.clearsThisSession++;
+    if (offers.length) this.openChoice('clear', offers);
+  }
+
+  /** Cards held in this run's binder (stacks count per copy). */
+  binderCount(): number { return [...this.owned.values()].reduce((a, n) => a + n, 0); }
+  binderMax(): number { return this.tuning.cards.binderMax ?? 12; }
+
+  /** Put a hotkey (active) card into the first free hotkey slot. */
+  private slotActive(id: string): void {
+    if (this.cardHot.includes(id)) return;
+    const i = this.cardHot.indexOf(null);
+    if (i >= 0) this.cardHot[i] = id;
+  }
+
+  /** M3: use the hotkey card in slot i (R / F / V). Instant, no input lock; each use spends one charge. */
+  useCard(i: number): boolean {
+    if (this.dead || this.won || this.isPaused() || i < 0 || i >= this.cardHot.length) return false;
+    const id = this.cardHot[i], c = id ? cardById(id) : undefined;
+    const flash = (color: number) => { this.cardHotFlash[i] = { ms: 320, color }; };
+    if (!id || !c?.active) { flash(0x8a7a9a); return false; }
+    if (this.cardCd > 0) { flash(0x8a7a9a); return false; }
+    const a = c.active;
+    if (a.kind === 'heal') {
+      if (this.hp >= this.maxHp()) { flash(0xff5a4a); this.floatText(this.px, this.py - 26, '生命已滿', '#ffb070'); return false; }
+      this.hp = Math.min(this.maxHp(), this.hp + (a.amount ?? 1));
+      this.floatText(this.px, this.py - 26, `+${a.amount ?? 1} 生命`, '#7fff8a');
+    } else {
+      const r = a.radius ?? 100;
+      for (const e of [...this.enemies]) {
+        const dx = e.x - this.px, dy = e.y - this.py, d = Math.hypot(dx, dy);
+        if (d > r + 10) continue;
+        const nx = d > 0.01 ? dx / d : 1, ny = d > 0.01 ? dy / d : 0;
+        this.damageEnemy(e, (a.dmg ?? 1) * this.stats.dmgMult, nx, ny, a.kind === 'push' ? 220 : 60, a.kind === 'push' ? 250 : 0);
+      }
+      this.fxRing(this.px, this.py, 10, r, 300, a.kind === 'push' ? 0xbfe8ff : 0xffd27a);
+    }
+    this.beep(520, 90, 'triangle', 0.05, 780);
+    this.cardCd = this.tuning.cards.cardUseCooldownMs ?? 350;
+    this.cardsUsed++;
+    flash(0x7fff8a);
+    const left = (this.cardUses.get(id) ?? a.uses) - 1;
+    if (left > 0) this.cardUses.set(id, left);
+    else {
+      // used up: the card leaves the binder (a 指定卡 stays in the 指定口袋, only this run's copy is spent)
+      this.cardUses.delete(id);
+      this.owned.delete(id);
+      this.cardHot[i] = null;
+      for (const [oid] of this.owned) { const oc = cardById(oid); if (oc?.active) this.slotActive(oid); }
+      this.floatText(this.px, this.py - 40, `「${c.name}」用完了`, '#cfc3a0');
+      this.refreshStats();
+    }
+    this.rebuildCardIcons();
+    return true;
+  }
+
+  /** M3: toggle a 指定卡 to start in hand next run (max carryMax). Returns the new carry list. */
+  toggleCarry(id: string): string[] {
+    if (!this.pocket.owned.includes(id)) return carriedCards(this.pocket, this.tuning.cards.carryMax ?? 3);
+    const max = this.tuning.cards.carryMax ?? 3;
+    const cur = carriedCards(this.pocket, max);
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.length < max ? [...cur, id] : cur;
+    this.pocket.carry = next;
+    savePocket(this.pocket);
+    return next;
   }
 
   /** Run summary shown on the victory screen. */
@@ -986,6 +1075,8 @@ export class GameSim {
     this.secCd = Math.max(0, this.secCd - dtMs);
     this.secBuffer = Math.max(0, this.secBuffer - dtMs);
     this.useCd = Math.max(0, this.useCd - dtMs);
+    this.cardCd = Math.max(0, this.cardCd - dtMs);
+    for (const f of this.cardHotFlash) f.ms = Math.max(0, f.ms - dtMs);
     this.denyCd = Math.max(0, this.denyCd - dtMs);
     this.staminaFlash = Math.max(0, this.staminaFlash - dtMs);
     this.fullMsgCd = Math.max(0, this.fullMsgCd - dtMs);
@@ -2190,7 +2281,7 @@ export class GameSim {
   }
 
   isPaused(): boolean {
-    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen;
+    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen || this.pocketOpen;
   }
 
   refreshStats(): void {
@@ -2211,7 +2302,15 @@ export class GameSim {
   giveCard(id: string, announce = true): void {
     const c = cardById(id);
     if (!c) return;
+    if (this.binderCount() >= this.binderMax()) {
+      // M3 v1: the binder (12) is full -> the page turns into ink sticks instead
+      const g = this.tuning.cards.binderFullGold ?? 5;
+      this.gold += g; this.binderRefused++;
+      this.showBanner(`收藏冊已滿（${this.binderMax()} 張）：「${c.name}」換成 ${g} 墨錠`);
+      return;
+    }
     this.owned.set(id, (this.owned.get(id) ?? 0) + 1);
+    if (c.active) { this.cardUses.set(id, (this.cardUses.get(id) ?? 0) + c.active.uses); this.slotActive(id); }
     const isNew = !this.codex.has(id);
     this.codex.add(id);
     saveCodex(this.codex);
@@ -2229,8 +2328,20 @@ export class GameSim {
   pickChoice(i: number): void {
     if (!this.choice.open || i < 0 || i >= this.choice.offers.length) return;
     const id = this.choice.offers[i];
-    this.choiceHistory.push({ source: this.choice.source!, floor: this.floor, roomId: this.choice.roomId, offers: [...this.choice.offers], picked: id });
+    const source = this.choice.source!;
+    this.choiceHistory.push({ source, floor: this.floor, roomId: this.choice.roomId, offers: [...this.choice.offers], picked: id });
     this.closeChoiceUi();
+    if (source === 'clear') {
+      // M3: the picked 指定卡 goes into the permanent 指定口袋 (owned once)
+      if (!this.pocket.owned.includes(id) && isDesignated(id)) {
+        this.pocket.owned.push(id);
+        savePocket(this.pocket);
+        this.codex.add(id); saveCodex(this.codex);
+        this.showBanner(`「${cardById(id)?.name}」放進指定口袋（永久保留）`);
+        this.bus.emit({ type: 'pocketChanged' });
+      }
+      return;
+    }
     this.giveCard(id);
   }
 
@@ -2503,7 +2614,7 @@ export class GameSim {
   }
   /** Close TAB / codex / bag (they pause the sim). The UI layer drops its panel on 'panelsClosed'. */
   closePanels(): void {
-    this.tabOpen = false; this.codexOpen = false; this.bagOpen = false; this.bagSel = null;
+    this.tabOpen = false; this.codexOpen = false; this.bagOpen = false; this.pocketOpen = false; this.bagSel = null;
     this.bus.emit({ type: 'panelsClosed' });
   }
 

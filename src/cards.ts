@@ -14,14 +14,29 @@ export interface CardEffect {
   perCardDmgPct?: number; burnMult?: number; burnSpread?: number; iframeBonusMs?: number; critAfterDodge?: boolean;
   soakDmgPct?: number; trapRadiusMult?: number; chainKill?: { dmg: number; radius: number }; staminaCostPct?: number;
   statusResistPct?: number; venom?: { stacks: number };
+  /** M3 weapon card (指定卡 only): carried into a run, the run starts with this weapon. */
+  weapon?: string;
 }
 
-export interface CardDef { id: string; name: string; icon: string; rarity: Rarity; tags: string[]; desc: string; effect: CardEffect }
+/** M3: 一般卡 (lost when the run ends) vs 指定卡 (kept forever in the 指定口袋 after a clear). */
+export type CardKind = 'normal' | 'designated';
+/** M3 categories (structure only): 法術 / 武器 / 道具 / 人物效果 / 地圖事件. */
+export type CardCat = 'spell' | 'weapon' | 'item' | 'buff' | 'event';
+export const CAT_LABEL: Record<CardCat, string> = { spell: '法術', weapon: '武器', item: '道具', buff: '人物效果', event: '地圖事件' };
+/** Hotkey (主動) card: limited uses per run; each copy adds its uses. */
+export interface CardActive { kind: 'push' | 'blast' | 'heal'; radius?: number; dmg?: number; amount?: number; uses: number }
+
+export interface CardDef { id: string; no?: number; name: string; icon: string; rarity: Rarity; tags: string[]; desc: string; effect: CardEffect; kind?: CardKind; cat?: CardCat; active?: CardActive }
 export interface SynergyDef { id: string; name: string; requires: string[][]; desc: string }
 
 export const CARDS: CardDef[] = doc.cards as CardDef[];
 export const SYNERGIES: SynergyDef[] = doc.synergies as SynergyDef[];
 export const cardById = (id: string): CardDef | undefined => CARDS.find((c) => c.id === id);
+export const isDesignated = (id: string): boolean => cardById(id)?.kind === 'designated';
+export const cardCat = (c: CardDef): CardCat => c.cat ?? 'buff';
+/** Cards that can show up inside a run (offers / drops). 指定卡 only come from the clear reward. */
+export const RUN_CARDS: CardDef[] = CARDS.filter((c) => c.kind !== 'designated');
+export const DESIGNATED_CARDS: CardDef[] = CARDS.filter((c) => c.kind === 'designated');
 
 export const RARITY_COLOR: Record<Rarity, number> = { common: 0xc8c0a8, rare: 0x4aa3ff, legendary: 0xf4b400 };
 export const RARITY_CSS: Record<Rarity, string> = { common: '#c8c0a8', rare: '#4aa3ff', legendary: '#f4b400' };
@@ -35,7 +50,7 @@ export function rewardRng(seed: number, floor: number, roomId: number, purpose: 
 }
 
 function weightedCard(rng: Rng, weights: Weights, exclude: Set<string>): string {
-  const pool = CARDS.filter((c) => !exclude.has(c.id));
+  const pool = RUN_CARDS.filter((c) => !exclude.has(c.id));
   const total = pool.reduce((a, c) => a + (weights[c.rarity] ?? 0), 0);
   let r = rng() * total;
   for (const c of pool) { r -= weights[c.rarity] ?? 0; if (r < 0) return c.id; }
@@ -139,4 +154,43 @@ export function loadCodex(): Set<string> {
 
 export function saveCodex(c: Set<string>): void {
   try { window.localStorage.setItem(CODEX_KEY, JSON.stringify([...c])); } catch { /* private mode: codex just won't persist */ }
+}
+
+// ---------------------------------------------------------------- M3 指定口袋: permanent designated cards (localStorage)
+export const POCKET_KEY = 'wanjuan.pocket.v1';
+/** owned: designated card ids in the order they were won (no duplicates). carry: ids chosen to start in hand, null = default (newest). */
+export interface Pocket { owned: string[]; carry: string[] | null }
+
+export function loadPocket(): Pocket {
+  try {
+    const raw = window.localStorage.getItem(POCKET_KEY);
+    const o = raw ? (JSON.parse(raw) as Partial<Pocket>) : {};
+    const owned = [...new Set(Array.isArray(o.owned) ? o.owned.filter((x): x is string => typeof x === 'string' && isDesignated(x)) : [])];
+    const carry = Array.isArray(o.carry) ? o.carry.filter((x): x is string => typeof x === 'string' && owned.includes(x)) : null;
+    return { owned, carry };
+  } catch { return { owned: [], carry: null }; }
+}
+
+export function savePocket(p: Pocket): void {
+  try { window.localStorage.setItem(POCKET_KEY, JSON.stringify(p)); } catch { /* private mode: the pocket just won't persist */ }
+}
+
+/** Cards that start in hand: the chosen ones, or by default the newest `max`. Always <= max and owned. */
+export function carriedCards(p: Pocket, max: number): string[] {
+  const list = p.carry ? p.carry.filter((id) => p.owned.includes(id)) : p.owned.slice(-max).reverse();
+  return list.slice(0, max);
+}
+
+/** Clear reward: up to 3 distinct designated cards the player does not own yet (seeded, rarity-weighted). */
+export function rollClearOffer(seed: number, runs: number, owned: string[], weights: Weights): string[] {
+  const rng = rewardRng(seed, runs, 0, 'clear');
+  const pool = DESIGNATED_CARDS.filter((c) => !owned.includes(c.id));
+  const out: string[] = [];
+  while (out.length < 3 && pool.length) {
+    const total = pool.reduce((a, c) => a + (weights[c.rarity] ?? 0), 0);
+    let r = rng() * total, k = pool.length - 1;
+    for (let i = 0; i < pool.length; i++) { r -= weights[pool[i].rarity] ?? 0; if (r < 0) { k = i; break; } }
+    out.push(pool[k].id); pool.splice(k, 1);
+  }
+  return out;
 }

@@ -12,7 +12,10 @@
       "desc": "所有攻擊傷害 +25%",
       "effect": {
         "dmgPct": 25
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 1
     },
     {
       "id": "speed_read",
@@ -25,7 +28,10 @@
       "desc": "攻擊速度 +18%（冷卻縮短）",
       "effect": {
         "atkSpeedPct": 18
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 2
     },
     {
       "id": "hard_spine",
@@ -38,7 +44,10 @@
       "desc": "最大生命 +1，並立即回復 1",
       "effect": {
         "maxHp": 1
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 3
     },
     {
       "id": "light_paper",
@@ -52,7 +61,10 @@
       "effect": {
         "moveSpeedPct": 12,
         "staminaCostPct": -10
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 4
     },
     {
       "id": "ink_soak",
@@ -69,7 +81,10 @@
           "slowPct": 40,
           "durationMs": 2000
         }
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 5
     },
     {
       "id": "bookworm_luck",
@@ -83,7 +98,10 @@
       "effect": {
         "goldBonus": 1,
         "dropBonus": 0.06
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 6
     },
     {
       "id": "paper_cut",
@@ -96,7 +114,10 @@
       "desc": "暴擊率 +12%（暴擊造成 2 倍傷害）",
       "effect": {
         "critChance": 0.12
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 7
     },
     {
       "id": "thorn_bookmark",
@@ -110,7 +131,10 @@
       "desc": "被敵人碰到時，對它反彈 1 傷害",
       "effect": {
         "thorns": 1
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 8
     },
     {
       "id": "ember_footnote",
@@ -127,7 +151,10 @@
           "dps": 1,
           "durationMs": 2500
         }
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 9
     },
     {
       "id": "ink_trap",
@@ -146,7 +173,10 @@
           "durationMs": 2500,
           "tickMs": 500
         }
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 10
     },
     {
       "id": "double_binding",
@@ -159,7 +189,10 @@
       "desc": "翻滾次數 +1（冷卻時逐次回充）",
       "effect": {
         "dodgeCharges": 1
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 11
     },
     {
       "id": "dust_jacket",
@@ -173,7 +206,10 @@
       "desc": "每進入一個房間，抵擋 1 次傷害",
       "effect": {
         "shieldPerRoom": 1
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 12
     },
     {
       "id": "piercing_mark",
@@ -188,7 +224,10 @@
       "effect": {
         "pierce": 1,
         "rangePct": 15
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 13
     },
     {
       "id": "pressed_flower",
@@ -201,7 +240,10 @@
       "desc": "每擊倒 6 個敵人回復 1 生命（疊加時每張少 2 個，最少 2 個）",
       "effect": {
         "healEveryKills": 6
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 14
     },
     {
       "id": "chain_cite",
@@ -218,7 +260,10 @@
           "dmg": 1,
           "radius": 64
         }
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 15
     },
     {
       "id": "book_burning",
@@ -237,7 +282,10 @@
         },
         "burnMult": 2,
         "burnSpread": 80
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 16
     },
     {
       "id": "myriad_volumes",
@@ -250,7 +298,10 @@
       "desc": "每持有 1 張書頁卡（含本卡），傷害 +6%",
       "effect": {
         "perCardDmgPct": 6
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 17
     },
     {
       "id": "time_bookmark",
@@ -265,7 +316,10 @@
       "effect": {
         "iframeBonusMs": 100,
         "critAfterDodge": true
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 18
     },
     {
       "id": "ink_sea",
@@ -284,7 +338,10 @@
         },
         "soakDmgPct": 50,
         "trapRadiusMult": 1.5
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 19
     },
     {
       "id": "moth_cover",
@@ -298,7 +355,10 @@
       "desc": "受到的負面狀態持續時間 −40%",
       "effect": {
         "statusResistPct": 40
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 20
     },
     {
       "id": "venom_ink",
@@ -314,7 +374,312 @@
         "venom": {
           "stacks": 1
         }
-      }
+      },
+      "kind": "normal",
+      "cat": "buff",
+      "no": 21
+    },
+    {
+      "id": "n_gust",
+      "name": "翻頁風",
+      "icon": "風",
+      "rarity": "common",
+      "tags": [
+        "active"
+      ],
+      "kind": "normal",
+      "cat": "spell",
+      "desc": "熱鍵卡：推開身邊的敵人並造成 1 傷害（3 次）",
+      "effect": {},
+      "active": {
+        "kind": "push",
+        "radius": 110,
+        "dmg": 1,
+        "uses": 3
+      },
+      "no": 22
+    },
+    {
+      "id": "n_tear",
+      "name": "撕頁斬",
+      "icon": "撕",
+      "rarity": "rare",
+      "tags": [
+        "active",
+        "damage"
+      ],
+      "kind": "normal",
+      "cat": "spell",
+      "desc": "熱鍵卡：對身邊的敵人造成 3 傷害（2 次）",
+      "effect": {},
+      "active": {
+        "kind": "blast",
+        "radius": 80,
+        "dmg": 3,
+        "uses": 2
+      },
+      "no": 23
+    },
+    {
+      "id": "n_patch",
+      "name": "補頁膠帶",
+      "icon": "膠",
+      "rarity": "common",
+      "tags": [
+        "active",
+        "heal"
+      ],
+      "kind": "normal",
+      "cat": "item",
+      "desc": "熱鍵卡：回復 1 生命（2 次）",
+      "effect": {},
+      "active": {
+        "kind": "heal",
+        "amount": 1,
+        "uses": 2
+      },
+      "no": 24
+    },
+    {
+      "id": "d_cat_nap",
+      "name": "貓的午睡",
+      "icon": "眠",
+      "rarity": "rare",
+      "tags": [
+        "hp"
+      ],
+      "kind": "designated",
+      "cat": "buff",
+      "desc": "最大生命 +1",
+      "effect": {
+        "maxHp": 1
+      },
+      "no": 25
+    },
+    {
+      "id": "d_paper_claw",
+      "name": "摺紙貓爪",
+      "icon": "爪",
+      "rarity": "rare",
+      "tags": [
+        "damage"
+      ],
+      "kind": "designated",
+      "cat": "buff",
+      "desc": "傷害 +15%，攻擊速度 +10%",
+      "effect": {
+        "dmgPct": 15,
+        "atkSpeedPct": 10
+      },
+      "no": 26
+    },
+    {
+      "id": "d_lucky_tail",
+      "name": "幸運尾巴",
+      "icon": "尾",
+      "rarity": "rare",
+      "tags": [
+        "crit",
+        "gold"
+      ],
+      "kind": "designated",
+      "cat": "buff",
+      "desc": "暴擊率 +10%，每擊倒一個敵人墨錠 +1",
+      "effect": {
+        "critChance": 0.1,
+        "goldBonus": 1
+      },
+      "no": 27
+    },
+    {
+      "id": "d_fold_gust",
+      "name": "摺疊旋風",
+      "icon": "旋",
+      "rarity": "legendary",
+      "tags": [
+        "active"
+      ],
+      "kind": "designated",
+      "cat": "spell",
+      "desc": "熱鍵卡：推開較大範圍的敵人並造成 2 傷害（4 次）",
+      "effect": {},
+      "active": {
+        "kind": "push",
+        "radius": 140,
+        "dmg": 2,
+        "uses": 4
+      },
+      "no": 28
+    },
+    {
+      "id": "d_eraser",
+      "name": "大橡皮擦",
+      "icon": "擦",
+      "rarity": "legendary",
+      "tags": [
+        "active",
+        "damage"
+      ],
+      "kind": "designated",
+      "cat": "spell",
+      "desc": "熱鍵卡：對身邊的敵人造成 4 傷害（2 次）",
+      "effect": {},
+      "active": {
+        "kind": "blast",
+        "radius": 100,
+        "dmg": 4,
+        "uses": 2
+      },
+      "no": 29
+    },
+    {
+      "id": "d_first_aid",
+      "name": "貼布手帳",
+      "icon": "護",
+      "rarity": "rare",
+      "tags": [
+        "active",
+        "heal"
+      ],
+      "kind": "designated",
+      "cat": "item",
+      "desc": "熱鍵卡：回復 2 生命（2 次）",
+      "effect": {},
+      "active": {
+        "kind": "heal",
+        "amount": 2,
+        "uses": 2
+      },
+      "no": 30
+    },
+    {
+      "id": "d_w_scissors",
+      "name": "指定・摺紙剪刀",
+      "icon": "剪",
+      "rarity": "rare",
+      "tags": [
+        "weapon"
+      ],
+      "kind": "designated",
+      "cat": "weapon",
+      "desc": "武器卡：帶進這一局時，開局就拿剪刀",
+      "effect": {
+        "weapon": "scissors"
+      },
+      "no": 31
+    },
+    {
+      "id": "d_w_boomerang",
+      "name": "指定・迴旋書籤",
+      "icon": "迴",
+      "rarity": "rare",
+      "tags": [
+        "weapon"
+      ],
+      "kind": "designated",
+      "cat": "weapon",
+      "desc": "武器卡：帶進這一局時，開局就拿迴旋書籤",
+      "effect": {
+        "weapon": "boomerang"
+      },
+      "no": 32
+    },
+    {
+      "id": "d_w_whip",
+      "name": "指定・書繩鞭",
+      "icon": "鞭",
+      "rarity": "rare",
+      "tags": [
+        "weapon"
+      ],
+      "kind": "designated",
+      "cat": "weapon",
+      "desc": "武器卡：帶進這一局時，開局就拿書繩鞭",
+      "effect": {
+        "weapon": "whip"
+      },
+      "no": 33
+    },
+    {
+      "id": "d_lantern",
+      "name": "地圖燈籠",
+      "icon": "燈",
+      "rarity": "rare",
+      "tags": [
+        "gold",
+        "drop"
+      ],
+      "kind": "designated",
+      "cat": "event",
+      "desc": "地圖事件：戰鬥房掉落書頁卡的機率 +8%",
+      "effect": {
+        "dropBonus": 0.08
+      },
+      "no": 34
+    },
+    {
+      "id": "d_bookmark_dash",
+      "name": "書籤疾行",
+      "icon": "疾",
+      "rarity": "rare",
+      "tags": [
+        "speed"
+      ],
+      "kind": "designated",
+      "cat": "buff",
+      "desc": "移動速度 +12%",
+      "effect": {
+        "moveSpeedPct": 12
+      },
+      "no": 35
+    },
+    {
+      "id": "d_wax_cover",
+      "name": "防水紙封",
+      "icon": "封",
+      "rarity": "rare",
+      "tags": [
+        "status"
+      ],
+      "kind": "designated",
+      "cat": "buff",
+      "desc": "異常狀態持續時間 −35%",
+      "effect": {
+        "statusResistPct": 35
+      },
+      "no": 36
+    },
+    {
+      "id": "d_w_tome",
+      "name": "指定・厚重辭典",
+      "icon": "典",
+      "rarity": "rare",
+      "tags": [
+        "weapon"
+      ],
+      "kind": "designated",
+      "cat": "weapon",
+      "desc": "武器卡：帶進這一局時，開局就拿厚書",
+      "effect": {
+        "weapon": "tome"
+      },
+      "no": 37
+    },
+    {
+      "id": "d_w_pen",
+      "name": "指定・墨水鋼筆",
+      "icon": "筆",
+      "rarity": "rare",
+      "tags": [
+        "weapon"
+      ],
+      "kind": "designated",
+      "cat": "weapon",
+      "desc": "武器卡：帶進這一局時，開局就拿墨水筆",
+      "effect": {
+        "weapon": "pen"
+      },
+      "no": 38
     }
   ],
   "synergies": [

@@ -209,7 +209,7 @@ try {
   for (const e of dl) { if (e.d < overlapThresh) { if (prev !== null) run += e.t - prev; maxRunMs = Math.max(maxRunMs, run); } else run = 0; prev = e.t; }
   check('enemy never overlaps the player for long (push-out after hits)', maxRunMs < 250, `longest overlap streak ${f(maxRunMs)}ms over ${dl.length} frames`);
   // R while dead only reloads tuning, no restart
-  await page.keyboard.press('KeyR'); await sleep(150);
+  await page.keyboard.press('F2'); await sleep(150);
   check('R while dead does not restart', (await S()).player.dead === true);
   // restart with Enter
   await page.keyboard.press('Enter'); await sleep(150);

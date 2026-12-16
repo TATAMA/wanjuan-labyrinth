@@ -71,7 +71,7 @@ try {
   const all = await H((g) => g.allCards());
   const rar = (r) => all.filter((c) => c.rarity === r).length;
   check(`card pool: ${all.length} cards (common ${rar('common')}, rare ${rar('rare')}, legendary ${rar('legendary')}), all with Chinese name + description + tags`,
-    all.length >= 15 && all.length <= 24 && rar('common') && rar('rare') && rar('legendary') && all.every((c) => /[\u4e00-\u9fff]/.test(c.name) && c.desc.length > 4 && c.tags.length > 0));
+    all.length >= 15 && all.length <= 60 && rar('common') && rar('rare') && rar('legendary') && all.every((c) => /[\u4e00-\u9fff]/.test(c.name) && c.desc.length > 4 && c.tags.length > 0));
 
   // ================================================================ weapons (feel room, open lane y=400)
   const tun = (await S()).tuning.weapons;

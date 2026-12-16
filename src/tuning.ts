@@ -156,6 +156,8 @@ export interface Tuning {
   cards: {
     combatDropChance: number; offerWeights: Record<'common' | 'rare' | 'legendary', number>; guardianWeights: Record<'common' | 'rare' | 'legendary', number>;
     dropWeights: Record<'common' | 'rare' | 'legendary', number>; treasureWeaponChance: number; goldPerKill: number; burnTickMs: number;
+    /** M3: run binder size, hotkey card slots, 指定卡 carried into a run, gold when the binder is full, clear-reward weights, hotkey-card cooldown. */
+    binderMax: number; hotkeys: number; carryMax: number; binderFullGold: number; clearWeights: Record<'common' | 'rare' | 'legendary', number>; cardUseCooldownMs: number;
   };
 }
 

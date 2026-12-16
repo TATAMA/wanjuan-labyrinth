@@ -53,7 +53,7 @@ try {
   const anchorsOk = enemyKeys.every((k) => { const e = E['enemy:' + k]; return e.anchor[1] >= e.texture[1] * 0.85 && e.anchor[0] > 0 && e.anchor[0] < e.texture[0]; });
   check('anchors are ground-contact points (bottom of the figure, inside the texture)', anchorsOk);
   const cards = Object.keys(E).filter((k) => k.startsWith('card:')), items = Object.keys(E).filter((k) => k.startsWith('item:')), traps = Object.keys(E).filter((k) => k.startsWith('trap:'));
-  check('manifest: 21 card faces, 6 items, 6 trap pieces (blade, blade_up, vent, plate, launcher, pool)', cards.length === 21 && items.length === 6 && traps.length === 6, `${cards.length}/${items.length}/${traps.length}`);
+  check('manifest: 21 card faces, 4 items (M2.13: one HP + one stamina potion + 2 cleanses), 6 trap pieces (blade, blade_up, vent, plate, launcher, pool)', cards.length === 21 && items.length === 4 && traps.length === 6, `${cards.length}/${items.length}/${traps.length}`);
   const sil = new Set(enemyKeys.map((k) => E['enemy:' + k].accent));
   check('every enemy type has its own accent colour', sil.size === enemyKeys.length, [...sil].join(' '));
   // ---------------------------------------------------------------- textures + views
@@ -126,14 +126,13 @@ try {
   await H((g, id) => { g.gotoRoom(id); }, cr.id); await sleep(1200);
   await H((g) => { g.god(true); g.clearEnemies(); g.clearTraps(); g.teleportPlayer(400, 400); });
   await H((g) => { g.spawnTrap('blade', 3, 9); g.spawnTrap('vent', 12, 4); g.spawnTrap('plate', 19, 9); g.spawnTrap('pool', 21, 11); });
-  ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach(() => {});
-  await H((g) => { ['hp_small', 'hp_large', 'st_small', 'st_large', 'cleanse_small', 'cleanse_all'].forEach((id, i) => g.dropItem(id, 230 + i * 60, 300)); });
+  await H((g) => { ['hp', 'stamina', 'cleanse_small', 'cleanse_all'].forEach((id, i) => g.dropItem(id, 260 + i * 80, 300)); });
   await sleep(3800);   // let the floor banner fade
   s = await S();
   check('floor traps drawn with ink tiles (sprite pool), telegraph overlays still vector', s.render.trapSprites >= 4, `trap sprites ${s.render.trapSprites}`);
-  check('item pickups drawn with ink icons', s.render.pickupSprites >= 6, `pickup sprites ${s.render.pickupSprites}`);
+  check('item pickups drawn with ink icons', s.render.pickupSprites >= 4, `pickup sprites ${s.render.pickupSprites}`);
   await full('m211-items-traps-ingame.png');
-  await H((g) => { g.giveItem('hp_small', 2); g.giveItem('st_large', 1); }); await sleep(200);
+  await H((g) => { g.giveItem('hp', 2); g.giveItem('stamina', 1); g.giveItem('cleanse_small', 1); }); await sleep(200);
   s = await S();
   check('hotbar shows item ink icons', s.render.hotbarArt.some(Boolean), JSON.stringify(s.render.hotbarArt));
   // trap telegraph still visible in art mode: wait for a blade warn

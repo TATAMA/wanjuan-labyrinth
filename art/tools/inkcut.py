@@ -135,3 +135,31 @@ def load_rgba(path):
 
 def save_rgba(arr, path):
     Image.fromarray(np.clip(arr, 0, 255).round().astype('uint8'), 'RGBA').save(path, optimize=True)
+
+
+def halo_stats(rgba_u8, band=3.0):
+    """M2.13 dark-halo / partial-alpha dirt check (the light-pixel check misses coloured or dark fringes).
+    Looks at the OUTER band: pixels that touch the outside (transparent) within `band` px and are not part of the solid interior.
+    Reports
+      rimColour : outer-band pixels that are semi-transparent (alpha 20..235) AND clearly not ink-dark (a coloured rim / key tint),
+      skirt     : faint pixels (alpha 8..90) anywhere outside the solid silhouette (semi-transparent dirt / haze),
+      jagged    : share of outer-band partial-alpha pixels, i.e. how soft the edge is (informational).
+    A clean cut-out has an ink-dark outer edge: rimColour == 0 and skirt small."""
+    a = np.asarray(rgba_u8).astype(np.float64)
+    a = np.pad(a, ((2, 2), (2, 2), (0, 0)))
+    al = a[..., 3]
+    lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+    solid = al > 235
+    outside = al <= 8
+    near_out = outside.copy()
+    R = int(np.ceil(band))
+    for dy in range(-R, R + 1):
+        for dx in range(-R, R + 1):
+            if dx * dx + dy * dy <= band * band:
+                near_out |= np.roll(np.roll(outside, dy, 0), dx, 1)
+    outer = near_out & (al > 8)
+    rim = outer & (al < 235) & (lum > 40)
+    skirt = (al > 8) & (al <= 90)
+    part = outer & (al < 235)
+    return {'outer': int(outer.sum()), 'rimColour': int(rim.sum()), 'skirt': int(skirt.sum()),
+            'partialFrac': round(float(part.sum()) / max(1, int(outer.sum())), 3)}

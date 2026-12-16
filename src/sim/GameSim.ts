@@ -19,6 +19,9 @@ import {
   type Dir, type RoomType, type Template,
 } from '../dungeon/templates';
 import { FlowField, UNREACHABLE } from '../dungeon/pathfind';
+
+/** M2.13: the two potions on the fixed Q (HP) and E (stamina) keys. */
+export const POTION_IDS = ['hp', 'stamina'];
 import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
 
 import {
@@ -233,6 +236,7 @@ export class GameSim {
   bagSel: string | null = null;
 
   hotFlash: Array<{ ms: number; color: number }> = [{ ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }, { ms: 0, color: 0 }];
+  quickFlash: Record<'hp' | 'stamina', { ms: number; color: number }> = { hp: { ms: 0, color: 0 }, stamina: { ms: 0, color: 0 } };
 
   // statuses (M2.7)
   pst = new StatusSet();
@@ -986,6 +990,7 @@ export class GameSim {
     this.staminaFlash = Math.max(0, this.staminaFlash - dtMs);
     this.fullMsgCd = Math.max(0, this.fullMsgCd - dtMs);
     for (const f of this.hotFlash) f.ms = Math.max(0, f.ms - dtMs);
+    for (const f of Object.values(this.quickFlash)) f.ms = Math.max(0, f.ms - dtMs);
 
     // hit-stop: briefly freeze the simulation after a melee hit so it feels punchy
     if (this.hitStopLeft > 0 && !this.dead) {
@@ -1965,10 +1970,12 @@ export class GameSim {
   addItem(id: string, n = 1, announce = false): boolean {
     const def = itemById(id);
     if (!def || !this.bag.add(id, n)) return false;
-    if (!this.hotbar.includes(id)) { const e = this.hotbar.indexOf(null); if (e >= 0) { this.hotbar[e] = id; this.hotFlash[e] = { ms: 500, color: 0x7fd8ff }; } }
+    // M2.13: HP / stamina potions live on the fixed Q / E slots; only the other items (cleanses) go to the number hotkeys 1-4
+    if (!POTION_IDS.includes(id) && !this.hotbar.includes(id)) { const e = this.hotbar.indexOf(null); if (e >= 0) { this.hotbar[e] = id; this.hotFlash[e] = { ms: 500, color: 0x7fd8ff }; } }
     if (announce) {
       const slot = this.hotbar.indexOf(id);
-      this.floatText(this.px, this.py - 26, `+${def.name}${slot >= 0 ? `（${slot + 1}）` : ''}`, def.color);
+      const keyHint = id === 'hp' ? 'Q' : id === 'stamina' ? 'E' : slot >= 0 ? `${slot + 1}` : '';
+      this.floatText(this.px, this.py - 26, `+${def.name}${keyHint ? `（${keyHint}）` : ''}`, def.color);
       this.beep(660, 70, 'triangle', 0.045, 990);
     }
     this.refreshBag();
@@ -1985,11 +1992,11 @@ export class GameSim {
   spawnLyingItem(roomId: number): void {
     const node = this.layout.rooms[roomId];
     if (node.type === 'exit' && this.floor >= this.runFloors && !this.lying.has(roomId)) {
-      // supply cache at the door of the final room: 濃茶 + 濃縮墨水 before the 館長 fight
+      // supply cache at the door of the final room: one stamina potion + one HP potion before the 館長 fight
       this.lying.add(roomId);
       const dx = Math.sign(400 - this.px) || 1;
-      this.spawnItemDrop('st_large', this.px + dx * 46, this.py - 18);
-      this.spawnItemDrop('hp_large', this.px + dx * 46, this.py + 18);
+      this.spawnItemDrop('stamina', this.px + dx * 46, this.py - 18);
+      this.spawnItemDrop('hp', this.px + dx * 46, this.py + 18);
       return;
     }
     if (this.lying.has(roomId) || (node.type !== 'combat' && node.type !== 'treasure')) return;
@@ -2013,6 +2020,14 @@ export class GameSim {
     }
   }
 
+  /** M2.13: Q = HP potion, E = stamina potion. Always the same key; the slot shows the backpack count (the next unit "fills" it). */
+  usePotion(kind: 'hp' | 'stamina'): void {
+    if (this.dead || this.won || this.isPaused()) return;
+    const id = kind === 'hp' ? 'hp' : 'stamina';
+    if (this.bag.count(id) <= 0) { this.itemRefused++; this.quickFlash[kind] = { ms: 250, color: 0x8a7a9a }; this.floatText(this.px, this.py - 26, `沒有${itemById(id)?.name ?? ''}`, '#cfc3a0'); return; }
+    this.useItem(id, -1);
+  }
+
   useHotkey(i: number): void {
     if (this.dead || this.won || this.isPaused() || i < 0 || i >= HOTBAR_SLOTS) return;
     const id = this.hotbar[i];
@@ -2024,7 +2039,10 @@ export class GameSim {
   useItem(id: string, slot = -1): boolean {
     const def = itemById(id), tun = this.tuning.items.types[id];
     if (!def || !tun || this.dead || this.won) return false;
-    const flash = (color: number) => { if (slot >= 0) this.hotFlash[slot] = { ms: 320, color }; };
+    const flash = (color: number) => {
+      if (slot >= 0) this.hotFlash[slot] = { ms: 320, color };
+      else if (id === 'hp' || id === 'stamina') this.quickFlash[id] = { ms: 320, color };
+    };
     const refuse = (msg: string) => { this.itemRefused++; flash(0xff5a4a); this.floatText(this.px, this.py - 26, msg, '#ffb070'); this.beep(190, 110, 'square', 0.04, 140); return false; };
     if (this.useCd > 0) { flash(0x8a7a9a); return false; }   // the dark overlay on the slot is the feedback
     if (this.bag.count(id) <= 0) return refuse('沒有了');

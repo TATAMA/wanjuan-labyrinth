@@ -41,6 +41,12 @@ for f in sorted(glob.glob(P('public', 'art', '*', 'manifest-fragment.json'))):
     for k, v in frag.get('entities', {}).items():
         base = ents.get(k, {})
         ents[k] = {**base, **v, 'placeholder': {**base.get('placeholder', {}), **v.get('placeholder', {})}}
+# M2.13: one HP potion and one stamina potion. The icon art keeps its file names (hp_small.png / st_small.png) but the entity ids follow the item ids.
+for src, dst in (('item:hp_small', 'item:hp'), ('item:st_small', 'item:stamina')):
+    if src in ents:
+        e = dict(ents.pop(src)); e['art'] = dst.split(':')[1]; ents[dst] = e
+for k in ('item:hp_large', 'item:st_large'):
+    ents.pop(k, None)
 m = {
     'version': 1,
     'doc': 'Asset manifest (M2.10): one entry per entity type. The 2D view reads art, layers, anchor/pivots, scale, shadow and palette ONLY from here. '

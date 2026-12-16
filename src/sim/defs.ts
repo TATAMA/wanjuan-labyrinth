@@ -152,7 +152,7 @@ export interface GameState {
   stamina: { value: number; max: number; exhausted: boolean; flashMs: number; denied: number; exhaustedMs: number; spent: number; costMult: number };
   items: {
     backpack: Array<{ id: string; count: number }>; stacks: Array<{ id: string; count: number }>; slotsUsed: number; slots: number; stackCap: number;
-    hotbar: Array<{ id: string | null; count: number }>; useCooldownMs: number; uses: number; refused: number; panelOpen: boolean; selected: string | null;
+    hotbar: Array<{ id: string | null; count: number }>; quick?: { hp: number; stamina: number }; useCooldownMs: number; uses: number; refused: number; panelOpen: boolean; selected: string | null;
     ground: Array<{ x: number; y: number; itemId: string }>; hud: { slotsVisible: number; staminaBarVisible: boolean; staminaFrac: number };
   };
   secondary: { name: string; kind: SecKind; state: 'none' | 'charge' | 'thrust'; cooldownLeftMs: number; chargeFrac: number; uses: number };

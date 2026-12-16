@@ -30,10 +30,10 @@ tuning = json.load(open(os.path.join(ROOT, 'public', 'tuning.json')))
 S4 = (2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.04)
 S6 = (3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.04)
 SPEC = {
-    'inkblot':  dict(h=34, name='墨漬怪', rim=True, sheet=(2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.004)),
+    'inkblot':  dict(h=34, name='墨漬怪', sheet=(2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.004)),
     'scribe':   dict(h=38, name='抄寫靈', float=True, sheet=S6),
     'tome':     dict(h=44, name='厚書魔', sheet=(2, 2, ['idle2', 'move1', 'move2', 'hurt'], 0.06)),
-    'spitter':  dict(h=34, name='噴墨靈', rim=True, sheet=(3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.02)),
+    'spitter':  dict(h=34, name='噴墨靈', sheet=(3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.02)),
     'charger':  dict(h=32, name='衝撞蟲', sheet=S6),
     'bomber':   dict(h=31, name='爆墨蟲', sheet=(3, 2, ['idle2', 'move1', 'move2', 'windup', 'windup2', 'hurt'], 0.04)),
     'turret':   dict(h=40, name='墨砲台', sheet=(2, 2, ['idle2', 'windup', 'attack', 'hurt'], 0.06)),

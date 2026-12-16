@@ -1,7 +1,7 @@
 {
   "items": [
     {
-      "id": "hp_small",
+      "id": "hp",
       "name": "回血墨水",
       "icon": "墨",
       "kind": "hp",
@@ -9,28 +9,12 @@
       "flavor": "裝在小瓶裡的溫墨，傷口喝了會被重新寫好。"
     },
     {
-      "id": "hp_large",
-      "name": "濃縮墨水",
-      "icon": "濃",
-      "kind": "hp",
-      "color": "#ff7a6a",
-      "flavor": "熬了整夜的濃墨，很苦，但很有效。"
-    },
-    {
-      "id": "st_small",
-      "name": "提神書籤",
+      "id": "stamina",
+      "name": "提神茶",
       "icon": "籤",
       "kind": "stamina",
       "color": "#7fd36b",
-      "flavor": "夾著薄荷葉的書籤，聞一下就醒了。"
-    },
-    {
-      "id": "st_large",
-      "name": "濃茶",
-      "icon": "茶",
-      "kind": "stamina",
-      "color": "#4fd8c0",
-      "flavor": "館員泡的濃茶，喝完可以再讀三卷。"
+      "flavor": "夾著薄荷葉的書籤配一口濃茶，聞一下就醒了。"
     },
     {
       "id": "cleanse_small",

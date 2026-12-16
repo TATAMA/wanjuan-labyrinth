@@ -407,12 +407,12 @@
    "name": "噴墨靈",
    "render": "sprite",
    "texture": [
-    114,
-    119
+    86,
+    105
    ],
    "anchor": [
-    41.55,
-    113.58
+    41.16,
+    99.36
    ],
    "displayH": 34,
    "feetDropPx": 2,
@@ -422,8 +422,8 @@
      "name": "body",
      "file": "art/enemies/spitter.png",
      "pivot": [
-      41.55,
-      113.58
+      41.16,
+      99.36
      ]
     }
    ],
@@ -534,8 +534,8 @@
    "billboard": {
     "file": "art/enemies/spitter.png",
     "pivot": [
-     41.55,
-     113.58
+     41.16,
+     99.36
     ],
     "worldH": 34
    },

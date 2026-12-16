@@ -85,6 +85,7 @@ export class GameScene extends Phaser.Scene {
   private stText!: Phaser.GameObjects.Text;
 
   private hotBg: Phaser.GameObjects.Rectangle[] = [];
+  private quick: Record<'hp' | 'stamina', { bg: Phaser.GameObjects.Rectangle; icon: Phaser.GameObjects.Text; img: Phaser.GameObjects.Image; count: Phaser.GameObjects.Text; cd: Phaser.GameObjects.Rectangle }> = {} as never;
 
   private hotIcon: Phaser.GameObjects.Text[] = [];
   private hotImg: Phaser.GameObjects.Image[] = [];
@@ -207,11 +208,16 @@ export class GameScene extends Phaser.Scene {
         for (const f of Object.values(e.poses ?? {})) files.add(f);
       }
       for (const f of files) this.load.image(artKey(f), `${base}${f}`);
+      // (applied in create) M2.13: drawn art is downscaled ~2.75x on a canvas that is itself scaled by a fractional FIT factor, so nearest filtering
+      // drops / doubles outline pixels (jagged, uneven edges). Linear filtering (as the hero already uses) keeps the outline even;
+      // transparent texels carry ink RGB, so the blended edge stays dark, never light.
     });
     this.load.on('loaderror', (f: { key: string }) => { if (f.key.startsWith('hero-') || f.key === 'art-manifest') this.heroLoadFailed = true; });
   }
 
   create(): void {
+    // M2.13: linear filtering for the drawn art (see preload note)
+    for (const key of this.textures.getTextureKeys()) if (key.startsWith('art:')) this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
     const qs = new URLSearchParams(window.location.search);
     this.sim.mode = qs.get('mode') === 'feel' ? 'feel' : 'dungeon';
     const roomParam = qs.get('room');
@@ -289,10 +295,22 @@ export class GameScene extends Phaser.Scene {
       this.add.text(x - 13, y - 13, `${i + 1}`, { fontFamily: 'monospace', fontSize: '10px', color: '#cfc3a0' }).setOrigin(0, 0).setDepth(22);
       this.hotCd.push(this.add.rectangle(x - 14, y + 14, 28, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23));
     }
+    // M2.13: fixed potion slots. Q = HP potion, E = stamina potion (always these keys; the count is the backpack count).
+    for (const [kind, key, x] of [['hp', 'Q', 404], ['stamina', 'E', 440]] as Array<['hp' | 'stamina', string, number]>) {
+      const y = 464;
+      const bg = this.add.rectangle(x, y, 30, 30, 0x1c1528, 0.95).setStrokeStyle(2, 0x6b5a8a).setDepth(20);
+      const icon = this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setDepth(21);
+      const img = this.add.image(x, y, '__DEFAULT').setDepth(21).setVisible(false);
+      const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22);
+      this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
+      const cd = this.add.rectangle(x - 15, y + 15, 30, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23);
+      this.quick[kind] = { bg, icon, img, count, cd };
+    }
+    this.add.text(491, 447, '道具 1–4', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0.5).setDepth(22);
 
     const hintBg = this.add.rectangle(0, 0, 500, 164, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
     const hintTitle = this.add.text(0, -64, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    1–4 使用道具    C 圖鑑    F3 除錯面板', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具    C 圖鑑    F3 除錯面板', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 62, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
@@ -322,6 +340,12 @@ export class GameScene extends Phaser.Scene {
     const numKey = (i: number) => (e: KeyboardEvent) => { if (!e.repeat) this.numberKey(i); };
     kb.on('keydown-ONE', numKey(0)); kb.on('keydown-TWO', numKey(1)); kb.on('keydown-THREE', numKey(2)); kb.on('keydown-FOUR', numKey(3));
     kb.on('keydown-NUMPAD_ONE', numKey(0)); kb.on('keydown-NUMPAD_TWO', numKey(1)); kb.on('keydown-NUMPAD_THREE', numKey(2)); kb.on('keydown-NUMPAD_FOUR', numKey(3));
+    const potionKey = (kind: 'hp' | 'stamina') => (e: KeyboardEvent) => {
+      if (e.repeat || this.sim.choice.open || this.sim.bagOpen || this.sim.tabOpen || this.sim.codexOpen) return;
+      this.sim.usePotion(kind);
+    };
+    kb.on('keydown-Q', potionKey('hp'));
+    kb.on('keydown-E', potionKey('stamina'));
     kb.on('keydown-B', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('bag'); });
     kb.on('keydown-I', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('bag'); });
     kb.on('keydown-TAB', (e: KeyboardEvent) => { e.preventDefault(); if (!e.repeat) this.togglePanel('tab'); });
@@ -494,6 +518,19 @@ export class GameScene extends Phaser.Scene {
       this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 2, f.ms > 0 ? f.color : def && n > 0 ? cssToInt(def.color) : 0x6b5a8a);
       this.hotCd[i].setSize(28, def ? 28 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1) : 0);
     }
+    for (const kind of ['hp', 'stamina'] as Array<'hp' | 'stamina'>) {
+      const q = this.quick[kind]; if (!q) continue;
+      const def = itemById(kind)!, n = this.sim.bag.count(kind);
+      q.icon.setText(def.icon).setColor(def.color).setAlpha(n > 0 ? 1 : 0.35);
+      const art = this.itemArt(kind);
+      q.img.setVisible(!!art);
+      if (art) { if (q.img.texture.key !== artKey(art)) q.img.setTexture(artKey(art)); q.img.setScale(25 / Math.max(q.img.width, q.img.height)).setAlpha(n > 0 ? 1 : 0.35); }
+      q.icon.setVisible(!art);
+      q.count.setText(`${n}`);
+      const f = this.sim.quickFlash[kind];
+      q.bg.setStrokeStyle(f.ms > 0 ? 3 : 2, f.ms > 0 ? f.color : n > 0 ? cssToInt(def.color) : 0x6b5a8a);
+      q.cd.setSize(30, 30 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1));
+    }
   }
 
   private hotX(i: number): number { return 530 + (i - 1.5) * 34; }
@@ -577,7 +614,7 @@ export class GameScene extends Phaser.Scene {
         this.bagRects.push({ kind: 'stack', i, id: st.id, x, y, w: cw, h: cw });
       }
     }
-    items.push(this.add.text(400, 252, '快捷欄（遊戲中按 1–4 使用）', { fontFamily: FONT, fontSize: '14px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 252, '快捷欄（遊戲中按 1–4 使用；補血固定 Q、回體力固定 E）', { fontFamily: FONT, fontSize: '14px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const hw = 84, x = 400 + (i - 1.5) * (hw + 14) - hw / 2, y = 270;
       const id = this.sim.hotbar[i], def = id ? itemById(id) : undefined, n = id ? this.sim.bag.count(id) : 0;
@@ -1902,7 +1939,7 @@ export class GameScene extends Phaser.Scene {
       stamina: { value: this.sim.stamina, max: this.sim.tuning.stamina.max, exhausted: this.sim.exhausted, flashMs: this.sim.staminaFlash, denied: this.sim.denied, exhaustedMs: this.sim.exhaustedMs, spent: this.sim.staminaSpent, costMult: this.sim.stats.staminaCostMult },
       items: {
         backpack: [...this.sim.bag.counts].map(([id, count]) => ({ id, count })), stacks: this.sim.bag.stacks(), slotsUsed: this.sim.bag.slotsUsed(), slots: this.sim.bag.slots, stackCap: this.sim.bag.cap,
-        hotbar: this.sim.hotbar.map((id) => ({ id, count: id ? this.sim.bag.count(id) : 0 })), useCooldownMs: this.sim.useCd, uses: this.sim.itemUses, refused: this.sim.itemRefused,
+        hotbar: this.sim.hotbar.map((id) => ({ id, count: id ? this.sim.bag.count(id) : 0 })), quick: { hp: this.sim.bag.count('hp'), stamina: this.sim.bag.count('stamina') }, useCooldownMs: this.sim.useCd, uses: this.sim.itemUses, refused: this.sim.itemRefused,
         panelOpen: this.sim.bagOpen, selected: this.sim.bagSel, ground: this.sim.itemDrops.filter((d) => d.roomId === this.sim.roomId).map((d) => ({ x: d.x, y: d.y, itemId: d.itemId })),
         hud: { slotsVisible: this.hotBg.filter((b) => b.visible).length, staminaBarVisible: this.stBg.visible, staminaFrac: this.stFill.width / 120 },
       },

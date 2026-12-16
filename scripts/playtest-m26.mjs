@@ -187,91 +187,114 @@ try {
 
   // ================================================================ pickups + backpack (dungeon)
   await load('seed=4242');
-  await H((g) => g.dropItem('st_small', 300, 300));
-  await H((g) => g.dropItem('hp_small', 360, 300));
+  await H((g) => g.dropItem('stamina', 300, 300));
+  await H((g) => g.dropItem('hp', 360, 300));
   s = await S();
   check('item drops lie on the ground and are listed', s.items.ground.length === 2);
   await H((g) => g.teleportPlayer(300, 300)); await sleep(150);
   s = await S();
-  check('walking over an item picks it up into the backpack', s.items.backpack.length === 1 && s.items.backpack[0].id === 'st_small' && s.items.ground.length === 1, JSON.stringify(s.items.backpack));
-  check('a new item type is auto-assigned to the first empty hotkey slot', s.items.hotbar[0].id === 'st_small' && s.items.hotbar[1].id === null);
+  check('walking over an item picks it up into the backpack', s.items.backpack.length === 1 && s.items.backpack[0].id === 'stamina' && s.items.ground.length === 1, JSON.stringify(s.items.backpack));
+  check('M2.13: potions do NOT take a number hotkey slot (they live on Q / E)', s.items.hotbar.every((h) => h.id === null) && s.items.quick.stamina === 1, JSON.stringify(s.items.hotbar));
   await H((g) => g.teleportPlayer(360, 300)); await sleep(150);
   s = await S();
-  check('the second type goes to slot 2; the ground is empty again', s.items.hotbar[1].id === 'hp_small' && s.items.ground.length === 0);
-  await H((g) => g.giveItem('st_small', 1)); await sleep(60);
+  check('the second potion is in the backpack too; the ground is empty again', s.items.quick.hp === 1 && s.items.ground.length === 0);
+  await H((g) => g.giveItem('cleanse_small', 1)); await sleep(60);
   s = await S();
-  check('picking up more of the same type stacks (no new slot, same hotkey)', s.items.slotsUsed === 2 && s.items.hotbar[0].count === 2 && s.items.hotbar[2].id === null);
+  check('a new non-potion item type (cleanse) is auto-assigned to the first empty hotkey slot', s.items.hotbar[0].id === 'cleanse_small' && s.items.hotbar[1].id === null);
+  await H((g) => g.giveItem('cleanse_all', 1)); await sleep(60);
+  s = await S();
+  check('the second non-potion type goes to slot 2', s.items.hotbar[1].id === 'cleanse_all');
+  await H((g) => g.giveItem('cleanse_small', 1)); await sleep(60);
+  s = await S();
+  check('picking up more of the same type stacks (no new slot, same hotkey)', s.items.slotsUsed === 4 && s.items.hotbar[0].count === 2 && s.items.hotbar[2].id === null, `slots ${s.items.slotsUsed}`);
 
   // stack cap + slot limit
   await load('seed=4242');
-  await H((g, cap) => { for (let i = 0; i < cap; i++) g.giveItem('hp_small'); }, IT.stackCap);
+  await H((g, cap) => { for (let i = 0; i < cap; i++) g.giveItem('hp'); }, IT.stackCap);
   s = await S();
   check(`a stack holds up to ${IT.stackCap}; the next unit starts a second slot`, s.items.slotsUsed === 1 && s.items.stacks.length === 1 && s.items.stacks[0].count === IT.stackCap);
-  await H((g) => g.giveItem('hp_small'));
+  await H((g) => g.giveItem('hp'));
   s = await S();
-  check('overflow units use another slot but are still one hotkey item', s.items.slotsUsed === 2 && s.items.stacks.length === 2 && s.items.hotbar[0].count === IT.stackCap + 1);
-  await H((g, cap, slots) => { for (let i = 0; i < (slots - 2) * cap; i++) g.giveItem('st_small'); }, IT.stackCap, IT.backpackSlots);
+  check('overflow units use another slot but are still one item (Q count)', s.items.slotsUsed === 2 && s.items.stacks.length === 2 && s.items.quick.hp === IT.stackCap + 1);
+  await H((g, cap, slots) => { for (let i = 0; i < (slots - 2) * cap; i++) g.giveItem('stamina'); }, IT.stackCap, IT.backpackSlots);
   s = await S();
   const full = s.items.slotsUsed === IT.backpackSlots;
-  const refused = await H((g) => g.giveItem('hp_large'));
-  const refusedStack = await H((g, cap) => { let ok = true; for (let i = 0; i < cap + 2; i++) ok = g.giveItem('hp_small') && ok; return ok; }, IT.stackCap);
+  const refused = await H((g) => g.giveItem('cleanse_small'));
+  const refusedStack = await H((g, cap) => { let ok = true; for (let i = 0; i < cap + 2; i++) ok = g.giveItem('hp') && ok; return ok; }, IT.stackCap);
   check(`the backpack has ${IT.backpackSlots} slots: when full, a new type and further overflow are refused`, full && refused === false && refusedStack === false, `used ${s.items.slotsUsed}`);
-  await H((g) => g.dropItem('hp_large', 400, 300)); await H((g) => g.teleportPlayer(400, 300)); await sleep(200);
+  await H((g) => g.dropItem('cleanse_small', 400, 300)); await H((g) => g.teleportPlayer(400, 300)); await sleep(200);
   s = await S();
-  check('a pickup that does not fit stays on the ground ("背包已滿")', s.items.ground.some((d) => d.itemId === 'hp_large') && !s.items.backpack.some((x) => x.id === 'hp_large'));
+  check('a pickup that does not fit stays on the ground ("背包已滿")', s.items.ground.some((d) => d.itemId === 'cleanse_small') && !s.items.backpack.some((x) => x.id === 'cleanse_small'));
 
-  // ================================================================ hotkeys: use / cooldown / refuse
+  // ================================================================ Q / E potions: use / cooldown / refuse
   await load('seed=4242');
-  await H((g) => { g.giveItem('hp_small', 3); g.giveItem('st_small', 2); g.setHp(2); g.setStamina(30); });
+  await H((g) => { g.giveItem('hp', 3); g.giveItem('stamina', 2); g.setHp(2); g.setStamina(30); });
   s = await S();
-  await page.keyboard.press('Digit1'); await sleep(80);
+  check('Q / E slots show the backpack counts of the HP and stamina potions', s.items.quick.hp === 3 && s.items.quick.stamina === 2, JSON.stringify(s.items.quick));
+  await page.keyboard.press('KeyQ'); await sleep(80);
   let u = await S();
-  check(`key 1 uses 回血墨水: +${IT.types.hp_small.amount} HP, one unit consumed`, u.player.hp === 2 + IT.types.hp_small.amount && u.items.hotbar[0].count === 2 && u.items.uses === 1, `hp ${u.player.hp}`);
+  check(`Q uses the HP potion: +${IT.types.hp.amount} HP, one unit consumed`, u.player.hp === 2 + IT.types.hp.amount && u.items.quick.hp === 2 && u.items.uses === 1, `hp ${u.player.hp}`);
   check('using an item starts a short use cooldown', u.items.useCooldownMs > 0 && u.items.useCooldownMs <= IT.useCooldownMs);
-  await page.keyboard.press('Digit1'); await sleep(60);
+  await page.keyboard.press('KeyQ'); await sleep(60);
   u = await S();
-  check('pressing again during the cooldown does nothing (no spam)', u.items.hotbar[0].count === 2 && u.items.uses === 1);
+  check('pressing Q again during the cooldown does nothing (no spam)', u.items.quick.hp === 2 && u.items.uses === 1);
   await sleep(IT.useCooldownMs + 80);
-  await page.keyboard.press('Digit2'); await sleep(80);
+  await page.keyboard.press('KeyE'); await sleep(80);
   u = await S();
-  check(`key 2 uses 提神書籤: +${IT.types.st_small.amount} stamina`, u.items.hotbar[1].count === 1 && u.stamina.value > 30 + IT.types.st_small.amount - 12, `stamina ${f(u.stamina.value)}`);
+  check(`E uses the stamina potion: +${IT.types.stamina.amount} stamina`, u.items.quick.stamina === 1 && u.stamina.value > 30 + IT.types.stamina.amount - 12, `stamina ${f(u.stamina.value)}`);
   await sleep(IT.useCooldownMs + 80);
   // refuse at full
   await H((g) => { g.setHp(5); });
-  await page.keyboard.press('Digit1'); await sleep(80);
+  await page.keyboard.press('KeyQ'); await sleep(80);
   u = await S();
-  check('using an HP item at full HP is refused (item kept, feedback)', u.items.hotbar[0].count === 2 && u.items.refused === 1 && u.player.hp === u.player.maxHp);
+  check('Q at full HP is refused (item kept, feedback)', u.items.quick.hp === 2 && u.items.refused === 1 && u.player.hp === u.player.maxHp);
   await sleep(IT.useCooldownMs + 80);
   await H((g) => g.setStamina(100));
-  await page.keyboard.press('Digit2'); await sleep(80);
+  await page.keyboard.press('KeyE'); await sleep(80);
   u = await S();
-  check('using a stamina item at full stamina is refused (item kept, feedback)', u.items.hotbar[1].count === 1 && u.items.refused === 2);
+  check('E at full stamina is refused (item kept, feedback)', u.items.quick.stamina === 1 && u.items.refused === 2);
   await page.keyboard.press('Digit3'); await sleep(60);
   u = await S();
   check('an empty hotkey slot does nothing and does not crash', u.items.uses === 2 && u.items.refused === 2);
+  // run out: Q with none left is refused; picking one up refills the Q slot
+  await H((g) => { g.setHp(1); });
+  await page.keyboard.press('KeyQ'); await sleep(IT.useCooldownMs + 80); await page.keyboard.press('KeyQ'); await sleep(80);
+  u = await S();
+  const usedAll = u.items.quick.hp === 0;
+  await page.keyboard.press('KeyQ'); await sleep(80);
+  u = await S();
+  check('Q with no HP potion left uses nothing', usedAll && u.items.quick.hp === 0 && u.items.uses === 4, `hp left ${u.items.quick.hp}, uses ${u.items.uses}`);
+  await H((g) => { g.giveItem('hp', 2); g.setHp(1); }); await sleep(60);
+  await sleep(IT.useCooldownMs + 80);
+  await page.keyboard.press('KeyQ'); await sleep(80);
+  u = await S();
+  check('the next HP potion picked up refills the Q slot automatically and Q works again', u.items.quick.hp === 1 && u.items.uses === 5, `left ${u.items.quick.hp}`);
+  await page.keyboard.press('Digit1'); await sleep(60);
+  u = await S();
+  check('number keys no longer drink potions (potions are only on Q / E)', u.items.quick.hp === 1);
   await page.screenshot({ path: `${OUT}/m26-hud.png` });
 
   // ================================================================ card panel conflict: 1-3 pick cards while it is open, otherwise 1-4 use items
   await load('seed=4242');
-  await H((g) => { g.giveItem('hp_small', 2); g.setHp(2); g.openChoice(['sharp_edge', 'speed_read', 'hard_spine']); });
+  await H((g) => { g.giveItem('hp', 2); g.giveItem('cleanse_small', 1); g.setHp(2); g.openChoice(['sharp_edge', 'speed_read', 'hard_spine']); });
   await sleep(100);
   s = await S();
   check('card choice open: the game is paused', s.cards.choice.open && s.paused);
   await page.keyboard.press('Digit4'); await sleep(80);
   u = await S();
-  check('while the card panel is open, key 4 does nothing (no item used, panel stays)', u.cards.choice.open && u.items.uses === 0 && u.items.hotbar[0].count === 2);
+  check('while the card panel is open, key 4 does nothing (no item used, panel stays)', u.cards.choice.open && u.items.uses === 0 && u.items.quick.hp === 2);
   await page.keyboard.press('Digit1'); await sleep(120);
   u = await S();
-  check('key 1 picks the first card (and does NOT drink the item)', !u.cards.choice.open && u.cards.owned.length === 1 && u.items.uses === 0 && u.player.hp === 2 && u.items.hotbar[0].count === 2, `owned ${u.cards.owned.length}, hp ${u.player.hp}`);
+  check('key 1 picks the first card (and does NOT drink the item)', !u.cards.choice.open && u.cards.owned.length === 1 && u.items.uses === 0 && u.player.hp === 2 && u.items.quick.hp === 2, `owned ${u.cards.owned.length}, hp ${u.player.hp}`);
   await sleep(100);
-  await page.keyboard.press('Digit1'); await sleep(80);
+  await page.keyboard.press('KeyQ'); await sleep(80);
   u = await S();
-  check('right after the panel closes, key 1 uses the item again', u.items.uses === 1 && u.player.hp === 2 + IT.types.hp_small.amount);
+  check('right after the panel closes, Q uses the HP potion again', u.items.uses === 1 && u.player.hp === 2 + IT.types.hp.amount);
   await sleep(IT.useCooldownMs + 80);
 
   // ================================================================ backpack panel
   await load('seed=4242');
-  await H((g) => { g.giveItem('hp_small', 3); g.giveItem('st_small', 2); g.giveItem('st_large', 1); g.giveItem('hp_large', 1); g.setHp(2); g.setStamina(40); });
+  await H((g) => { g.giveItem('hp', 3); g.giveItem('stamina', 2); g.giveItem('cleanse_small', 1); g.giveItem('cleanse_all', 1); g.setHp(2); g.setStamina(40); });
   await page.keyboard.press('KeyB'); await sleep(120);
   s = await S();
   check('B opens the backpack panel and pauses the game; it lists every stack', s.items.panelOpen && s.paused && s.items.stacks.length === 4);
@@ -282,15 +305,15 @@ try {
   // click-select the 4th stack (濃縮墨水) then key 1 assigns it to slot 1 (swap with the previous slot-1 item)
   await clickAt(stackPos(3).x, stackPos(3).y); await sleep(60);
   u = await S();
-  check('clicking a stack selects it', u.items.selected === 'hp_large');
+  check('clicking a stack selects it', u.items.selected === 'cleanse_all');
   await page.keyboard.press('Digit1'); await sleep(80);
   u = await S();
-  check('select + key 1 assigns the item to hotkey 1 (swapping with its old slot)', u.items.hotbar[0].id === 'hp_large' && u.items.hotbar[3].id === 'hp_small', u.items.hotbar.map((h) => h.id).join(','));
+  check('select + key 1 assigns the item to hotkey 1 (swapping with its old slot)', u.items.hotbar[0].id === 'cleanse_all' && u.items.hotbar[1].id === 'cleanse_small', u.items.hotbar.map((h) => h.id).join(','));
   // drag the 提神書籤 stack (index 1) onto hotkey slot 4
   const from = await toScreen(stackPos(1).x, stackPos(1).y), to = await toScreen(hotPos(3).x, hotPos(3).y);
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 }); await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up(); await sleep(100);
   u = await S();
-  check('dragging a stack onto a hotkey slot assigns it', u.items.hotbar[3].id === 'st_small', u.items.hotbar.map((h) => h.id).join(','));
+  check('dragging a stack onto a hotkey slot assigns it', u.items.hotbar[3].id === 'stamina', u.items.hotbar.map((h) => h.id).join(','));
   // right click a hotkey slot clears it
   await clickAt(hotPos(2).x, hotPos(2).y, 'right'); await sleep(60);
   u = await S();
@@ -298,7 +321,7 @@ try {
   // right click a stack uses it from inside the panel
   await clickAt(stackPos(0).x, stackPos(0).y, 'right'); await sleep(80);
   u = await S();
-  check('right click on a stack uses one unit (panel stays open)', u.items.panelOpen && u.items.uses === 1 && u.player.hp === 4 && u.items.backpack.find((x) => x.id === 'hp_small').count === 2, `hp ${u.player.hp}`);
+  check('right click on a stack uses one unit (panel stays open)', u.items.panelOpen && u.items.uses === 1 && u.player.hp === 2 + IT.types.hp.amount && u.items.backpack.find((x) => x.id === 'hp').count === 2, `hp ${u.player.hp}`);
   await page.screenshot({ path: `${OUT}/m26-backpack-assigned.png` });
   await page.keyboard.press('KeyI'); await sleep(100);
   u = await S();
@@ -313,13 +336,13 @@ try {
   s = await S();
   await H((g, id) => g.gotoRoom(id), s.dungeon.rooms.find((q) => q.type === 'exit').id);
   s = await S();
-  check('final room: a supply cache (濃茶 + 濃縮墨水) lies at the door before the 館長 fight', s.enemies.some((e) => e.type === 'boss') && s.items.ground.map((d) => d.itemId).sort().join() === 'hp_large,st_large', JSON.stringify(s.items.ground.map((d) => d.itemId)));
+  check('final room: a supply cache (stamina potion + HP potion) lies at the door before the 館長 fight', s.enemies.some((e) => e.type === 'boss') && s.items.ground.map((d) => d.itemId).sort().join() === 'hp,stamina', JSON.stringify(s.items.ground.map((d) => d.itemId)));
 
   // screenshot: HUD in a fight (stamina bar, hotbar, items on the ground)
   await load('seed=4242&weapon=quill');
   s = await S();
   await H((g, id) => g.gotoRoom(id), s.dungeon.rooms.find((q) => q.type === 'combat').id);
-  await H((g) => { g.giveItem('hp_small', 2); g.giveItem('st_small', 3); g.giveItem('st_large', 1); g.setHp(3); g.setStamina(34); g.dropItem('hp_small', 250, 330); g.dropItem('st_large', 560, 340); g.dropItem('st_small', 400, 380); });
+  await H((g) => { g.giveItem('hp', 2); g.giveItem('stamina', 3); g.giveItem('cleanse_small', 1); g.setHp(3); g.setStamina(34); g.dropItem('hp', 250, 330); g.dropItem('stamina', 560, 340); g.dropItem('cleanse_small', 400, 380); });
   await sleep(900);
   await page.screenshot({ path: `${OUT}/m26-hud-combat.png` });
 

@@ -30,6 +30,7 @@ import { EntityViews } from '../view/EntityViews';
 import { NullRenderer } from '../view/NullRenderer';
 import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
+import { floorTheme } from '../view/floorThemes';
 import { SpritePool } from '../view/phaser2d/SpritePool';
 import type { EnemyView2D } from '../view/phaser2d/EnemyView2D';
 import type { RenderMode } from '../view/types';
@@ -1331,23 +1332,26 @@ export class GameScene extends Phaser.Scene {
 
   private drawRoom(): void {
     const g = this.roomGfx.clear();
-    const bookColors = [0xb5483a, 0x3f7cac, 0x5b8c5a, 0xc9a227, 0x7a4e9c];
-    const tint = this.sim.mode === 'dungeon' ? (this.sim.floor - 1) % 3 : 0;
-    const floorA = [0x2a2238, 0x22283a, 0x2e2230][tint], floorB = [0x2f2640, 0x272d40, 0x342636][tint];
+    const th = floorTheme(this.sim.mode, this.sim.floor);   // M3(c): 5 floor themes, floor 1 darkest
+    const bookColors = th.books;
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const x = c * TILE, y = r * TILE;
         const v = this.sim.grid[r][c];
         if (v === WALL) {
-          g.fillStyle(0x5a3d22, 1).fillRect(x, y, TILE, TILE);
+          g.fillStyle(th.wall, 1).fillRect(x, y, TILE, TILE);
           for (let i = 0; i < 4; i++) {
             g.fillStyle(bookColors[(c * 3 + r * 5 + i) % bookColors.length], 1).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, TILE - 8);
             g.fillStyle(0xf4ecd0, 0.35).fillRect(x + 2 + i * 7, y + 3 + ((i + c) % 2) * 3, 5, 2); // page edges catch the light
           }
-          g.fillStyle(0x2a1a0c, 1).fillRect(x, y + TILE - 3, TILE, 3);
+          g.fillStyle(th.wallShadow, 1).fillRect(x, y + TILE - 3, TILE, 3);
         } else {
-          g.fillStyle((r + c) % 2 === 0 ? floorA : floorB, 1).fillRect(x, y, TILE, TILE);
-          if (v === DOOR) g.fillStyle(0x4a3a2a, 1).fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+          g.fillStyle((r + c) % 2 === 0 ? th.floorA : th.floorB, 1).fillRect(x, y, TILE, TILE);
+          if (th.foldAlpha > 0 && (r * 7 + c * 3) % 5 === 0) {   // a faint paper-fold crease, never strong enough to compete with telegraphs
+            g.lineStyle(1, th.fold, th.foldAlpha);
+            if ((r + c) % 2) g.lineBetween(x + 3, y + 3, x + TILE - 3, y + TILE - 3); else g.lineBetween(x + TILE - 3, y + 3, x + 3, y + TILE - 3);
+          }
+          if (v === DOOR) g.fillStyle(th.door, 1).fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
         }
       }
     }
@@ -1357,7 +1361,7 @@ export class GameScene extends Phaser.Scene {
       if (this.sim.grid[r][c] !== WALL) continue;
       const x = c * TILE, y = r * TILE;
       const open = (cc: number, rr: number) => cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS && this.sim.grid[rr][cc] !== WALL;
-      rim.fillStyle(0xe2c98f, 1);
+      rim.fillStyle(th.rim, 1);
       if (open(c, r - 1)) rim.fillRect(x, y, TILE, 3);
       if (open(c, r + 1)) rim.fillRect(x, y + TILE - 4, TILE, 4);
       if (open(c - 1, r)) rim.fillRect(x, y, 3, TILE);
@@ -1999,6 +2003,7 @@ export class GameScene extends Phaser.Scene {
       },
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
+      floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
       dungeon: {
         seed: this.sim.seed, floor: this.sim.floor, floorSeed: dungeon ? this.sim.layout.floorSeed : 0, roomId: this.sim.roomId,
         roomType: dungeon ? this.sim.layout.rooms[this.sim.roomId].type : 'test', templateId: this.sim.template?.id ?? '',

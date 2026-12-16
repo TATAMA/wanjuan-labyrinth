@@ -14,6 +14,12 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'tools'))
 from inkcut import key, defringe, edge_stats, INK
+from paperborder import PAPER, dilate as pdilate, erode as perode
+# M3(c): origami redesign. PAPER=1 (default) builds from art/enemies/raw/origami/ with ONE even-width off-white paper border
+# (user option a) instead of the M2 ink ring; PAPER=0 rebuilds the M2 ink art from art/enemies/raw/.
+PAPER_MODE = os.environ.get('PAPER', '1') == '1'
+RAWDIR = os.path.join(HERE, 'raw', 'origami') if PAPER_MODE else os.path.join(HERE, 'raw')
+PAPER_W = float(os.environ.get('PAPER_W', 6.0))   # border in texture px (~2.2 world px, same on-screen width as the cat)
 ROOT = os.path.join(HERE, '..', '..')
 OUT = os.path.join(ROOT, 'public', 'art', 'enemies')
 PREV = os.path.join(HERE, 'preview')
@@ -42,6 +48,13 @@ SPEC = {
     'ember':    dict(h=38, name='餘燼抄寫員', sheet=S6),
     'worm':     dict(h=34, name='蠹蟲', sheet=S4),
 }
+if PAPER_MODE:
+    # the origami pose sheets came back as 3x3 grids for some enemies: 'skip' cells are extra poses we do not use
+    SPEC['spitter']['sheet'] = (3, 3, ['idle2', 'move1', 'move2', 'skip', 'skip', 'skip', 'windup', 'attack', 'hurt'], 0.05)
+    SPEC['charger']['sheet'] = (3, 3, ['idle2', 'move1', 'move2', 'skip', 'skip', 'skip', 'windup', 'attack', 'hurt'], 0.05)
+    SPEC['bomber']['sheet'] = (3, 3, ['idle2', 'move1', 'move2', 'windup', 'skip', 'skip', 'skip', 'windup2', 'hurt'], 0.05)
+    SPEC['ember']['sheet'] = (3, 3, ['idle2', 'move1', 'move2', 'windup', 'skip', 'attack', 'skip', 'skip', 'hurt'], 0.05)
+    SPEC['scribe']['sheet'] = (3, 2, ['idle2', 'move1', 'move2', 'windup', 'attack', 'hurt'], 0.03)
 
 
 def shift_dilate(m, r):
@@ -93,7 +106,7 @@ def label_components(m):
 def sheet_cells(key_name, cols, rows, names, keep):
     """key one generated sheet, slice it into cells by connected components (not by trusting the grid lines): every component goes to
     the cell its centroid is in; inside a cell only components >= keep * the biggest one survive (drops stray sparks / speed lines)."""
-    k = key(Image.open(os.path.join(HERE, 'raw', f'{key_name}-sheet.jpg')), holes=True)
+    k = paper_key(Image.open(os.path.join(RAWDIR, f'{key_name}-sheet.jpg'))) if PAPER_MODE else key(Image.open(os.path.join(RAWDIR, f'{key_name}-sheet.jpg')), holes=True)
     H, W = k.shape[:2]; F = 4
     small = (np.asarray(Image.fromarray(np.clip(k[..., 3], 0, 255).astype('uint8')).resize((W // F, H // F), Image.BOX)) > 127)
     lab, sizes = label_components(small)
@@ -104,6 +117,7 @@ def sheet_cells(key_name, cols, rows, names, keep):
         cell_of[i] = min(rows - 1, int(ys.mean() / Hs * rows)) * cols + min(cols - 1, int(xs.mean() / Ws * cols))
     out = {}
     for ci, nm in enumerate(names):
+        if nm == 'skip': continue
         ids = [i for i, c in cell_of.items() if c == ci]
         if not ids: print('  !! empty cell', key_name, nm); continue
         big = max(sizes[i] for i in ids)
@@ -139,7 +153,27 @@ def largest_components(alpha, keep_frac=0.01):
     return shift_dilate(km, 3)  # include the soft edge around kept parts
 
 
+def paper_key(pil, tol=90):
+    """flat-background key for the origami masters: everything far from the corner colour is art (holes between legs included),
+    eroded 1 px so blended background pixels never sit under the paper border; RGBA float array like inkcut.key."""
+    rgb = np.asarray(pil.convert('RGB')).astype(np.float32)
+    H, W = rgb.shape[:2]
+    c = np.concatenate([rgb[:10, :10].reshape(-1, 3), rgb[:10, -10:].reshape(-1, 3), rgb[-10:, :10].reshape(-1, 3), rgb[-10:, -10:].reshape(-1, 3)])
+    bg = np.median(c, 0)
+    fg = np.abs(rgb - bg).sum(-1) >= tol
+    fg = perode(pdilate(fg, 1.5), 1.5)      # close pinholes
+    fg = perode(fg, 1.0)
+    return np.dstack([rgb, np.where(fg, 255.0, 0.0)])
+
+
 def keyed(path):
+    if PAPER_MODE:
+        k = paper_key(Image.open(path))
+        small = Image.fromarray(np.clip(k[..., 3], 0, 255).astype('uint8')).resize((256, 256), Image.NEAREST)
+        keepm = largest_components(np.asarray(small) / 255.0, 0.03)
+        keepm = np.asarray(Image.fromarray(keepm.astype('uint8') * 255).resize(k.shape[1::-1], Image.NEAREST)) > 0
+        k[..., 3] = np.where(keepm, k[..., 3], 0)
+        return k
     k = key(Image.open(path), holes=True)
     small = Image.fromarray(np.clip(k[..., 3], 0, 255).astype('uint8')).resize((256, 256), Image.NEAREST)
     keepm = largest_components(np.asarray(small) / 255.0)
@@ -160,10 +194,10 @@ def feet_x(a, y1, y0):
 
 
 def build(key_name, spec):
-    master = keyed(os.path.join(HERE, 'raw', f'{key_name}.jpg'))
+    master = keyed(os.path.join(RAWDIR, f'{key_name}.jpg'))
     poses = {'idle': master}
     for p in spec.get('poses', []):
-        fp = os.path.join(HERE, 'raw', f'{key_name}-{p}.jpg')
+        fp = os.path.join(RAWDIR, f'{key_name}-{p}.jpg')
         if os.path.exists(fp): poses[p] = keyed(fp)
     # M2.12: drawn frames from the pose sheet, brought to the master's pixel scale (mean sqrt-area ratio of the idle / walk cells)
     if spec.get('sheet'):
@@ -188,7 +222,7 @@ def build(key_name, spec):
     # extents relative to the feet (source px)
     L = max(fx - b[2] for _, fx, fy, b in placed.values()); R = max(b[3] - fx for _, fx, fy, b in placed.values())
     U = max(fy - b[0] for _, fx, fy, b in placed.values()); D = 0
-    pad = int(np.ceil((RING + 3) / scale))   # room for the ring + defringe skirt
+    pad = int(np.ceil(((PAPER_W if PAPER_MODE else RING) + 3) / scale))   # room for the ring + defringe skirt
     L += pad; R += pad; U += pad; D += pad
     tw = int(np.ceil((L + R) * scale)); th = int(np.ceil((U + D) * scale))
     anchor = [round(L * scale, 2), round(U * scale, 2)]
@@ -202,12 +236,19 @@ def build(key_name, spec):
         big = resize_premul(win, (tw * SS, th * SS))
         # thick ink ring outside the silhouette (supersampled)
         m = big[..., 3] > 127
-        ring = shift_dilate(m, RING * SS) & ~m
-        for i in range(3): big[..., i] = np.where(ring & (big[..., 3] < 255), INK[i], big[..., i])
-        big[..., 3] = np.where(ring, 255, big[..., 3])
-        fin = resize_premul(big, (tw, th))
-        fin = defringe(fin, INK)
-        if spec.get('rim'):
+        if PAPER_MODE:
+            # ONE even paper border: exact disc dilation of the art silhouette in flat PAPER, art inside stays untouched
+            ring = pdilate(m, PAPER_W * SS) & ~m
+            for i in range(3): big[..., i] = np.where(m, big[..., i], PAPER[i])
+            big[..., 3] = np.where(m | ring, 255, 0)
+            fin = resize_premul(big, (tw, th))
+        else:
+            ring = shift_dilate(m, RING * SS) & ~m
+            for i in range(3): big[..., i] = np.where(ring & (big[..., 3] < 255), INK[i], big[..., i])
+            big[..., 3] = np.where(ring, 255, big[..., 3])
+            fin = resize_premul(big, (tw, th))
+            fin = defringe(fin, INK)
+        if spec.get('rim') and not PAPER_MODE:
             # dark sprites on dark floors: a faint rim in the entity's OWN accent colour (user rule: never white / cream)
             acc = tuning['enemyTypes'][key_name]['color']
             acc = np.array([int(acc[i:i + 2], 16) for i in (1, 3, 5)], np.float64)
@@ -276,7 +317,7 @@ if __name__ == '__main__':
     only = sys.argv[1:]
     for k, spec in SPEC.items():
         if only and k not in only: continue
-        if not os.path.exists(os.path.join(HERE, 'raw', f'{k}.jpg')): print('missing', k); continue
+        if not os.path.exists(os.path.join(RAWDIR, f'{k}.jpg')): print('missing', k); continue
         results[k] = build(k, spec)
     # manifest fragment (merged by art/tools/build_manifest.py)
     frag_path = os.path.join(OUT, 'manifest-fragment.json')
@@ -296,7 +337,8 @@ if __name__ == '__main__':
             'states': make_states(k, spec, d, r['poses']),
             'billboard': {'file': r['poses']['idle']['file'], 'pivot': r['anchor'], 'worldH': spec['h']},
             'model3d': None,
-            'src': f'art/enemies/raw/{k}.jpg (GenerateImage, style ref art/hero v3)',
+            'src': (f'art/enemies/raw/origami/{k}.jpg (GenerateImage, M3 origami style sheet)' if PAPER_MODE else f'art/enemies/raw/{k}.jpg (GenerateImage, style ref art/hero v3)'),
+            **({'paperBorder': {'color': list(PAPER), 'widthPx': PAPER_W}} if PAPER_MODE else {}),
         }
     json.dump(frag, open(frag_path, 'w'), indent=1, ensure_ascii=False)
     if not only: preview(results)

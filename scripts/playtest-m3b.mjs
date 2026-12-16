@@ -46,7 +46,7 @@ try {
   const paper = paperFiles(man);
   const others = manifestFiles(man).filter((f) => !paper.has(f));
   const ec = await edgeCheck(page, base, others);
-  check('non-paper art still has 0 light / green / magenta fringe pixels', ec.length >= 140 && ec.every((r) => !r.error && r.light === 0 && r.green === 0 && r.magenta === 0), `${ec.length} files`);
+  check('non-paper art still has 0 light / green / magenta fringe pixels', ec.length + paper.size >= 150 && ec.every((r) => !r.error && r.light === 0 && r.green === 0 && r.magenta === 0), `${ec.length} files`);
   let s = await S();
   check('hero rig loaded in game', s.hero.loaded && s.hero.active, JSON.stringify(s.hero.size));
   check('hitbox unchanged (20 px)', s.tuning.player.size === 20);

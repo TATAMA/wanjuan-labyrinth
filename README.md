@@ -40,6 +40,13 @@
 - **死亡或中途重新整理**：拿不到新的指定卡，但以前的指定卡都保留。
 - 目前 38 張卡：一般卡 24 張、指定卡 14 張（全收集需要通關 14 次）。設計文件見 `docs/REDESIGN-M3.md`。
 
+## M3：摺紙美術與樓層主題
+
+- **主角紙貓**（M3(b)）：`art/hero/build_cat.py` 由 `art/hero/cat-master.jpg` 做出 4 層紙偶（身體／頭／羽毛筆／手），外圍一圈等寬米白紙邊；`?hero=off` 仍可換回方塊。
+- **11 種敵人與頭目**（M3(c)）：全部換成摺紙版，原圖在 `art/enemies/raw/origami/`，`python3 art/enemies/build_enemies.py`（預設 `PAPER=1`；`PAPER=0` 可重建 M2 墨線版）＋ `build_death.py` ＋ `art/tools/build_manifest.py`。影格、動畫片段、eventsAt 和 M2 相同，預警姿勢都保留。
+- **紙邊檢查**：`node scripts/paper-border-check.mjs` 檢查每張紙藝圖（主角合成圖與每個活著的敵人姿勢）只有一圈乾淨、等寬的米白紙邊；非紙藝的圖仍由 `edge-check.mjs` 檢查不得有亮邊。
+- **五層樓主題**（M3(c)）：`src/view/floorThemes.ts`：閱覽室（最暗）、墨水工坊、檔案庫、燭光抄本廳、館長的大圖書館，各有地板、摺痕、牆、書背與牆邊顏色。
+
 ## 書頁卡與武器（M2）
 
 ### 書頁卡

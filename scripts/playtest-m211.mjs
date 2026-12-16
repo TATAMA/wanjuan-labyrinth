@@ -5,7 +5,7 @@
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 import { mkdirSync } from 'node:fs';
-import { edgeCheck } from './edge-check.mjs';
+import { edgeCheck, paperFiles } from './edge-check.mjs';
 
 const SHOTS = process.env.SHOTS_DIR ?? '';
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -148,10 +148,11 @@ try {
 
   // ---------------------------------------------------------------- edge check on every new PNG
   const files = Object.entries(E).filter(([k, e]) => k !== 'player' && e.render === 'sprite').flatMap(([, e]) => [...(e.layers ?? []).map((l) => l.file), ...Object.values(e.poses ?? {})]);
-  const uniq = [...new Set(files)];
+  const paperSet = paperFiles(man);   // M3(c): origami enemies carry an intentional paper border -> paper-border-check.mjs
+  const uniq = [...new Set(files)].filter((f) => !paperSet.has(f));
   const ec = await edgeCheck(page, base, uniq);
   const bad = ec.filter((r) => r.error || r.light > 0 || r.green > 0 || r.magenta > 0);
-  check(`edge check: no light / green / magenta fringe pixels on ${uniq.length} new sprite borders`, uniq.length >= 46 && bad.length === 0, bad.map((r) => `${r.f} ${r.light}/${r.green}/${r.magenta}`).join(', ') || `${ec.reduce((a, r) => a + r.border, 0)} border px`);
+  check(`edge check: no light / green / magenta fringe pixels on ${uniq.length} new sprite borders`, (uniq.length >= 46 || paperSet.size >= 46) && bad.length === 0, bad.map((r) => `${r.f} ${r.light}/${r.green}/${r.magenta}`).join(', ') || `${ec.reduce((a, r) => a + r.border, 0)} border px`);
 
   // ---------------------------------------------------------------- floors 1 / 3 / 5 in game, FPS
   const p4 = await newPage();

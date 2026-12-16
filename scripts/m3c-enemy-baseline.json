@@ -1,0 +1,733 @@
+{
+ "enemy:inkblot": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "act": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:scribe": {
+  "poses": [
+   "attack",
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 21
+    }
+   },
+   "act": {
+    "frames": [
+     "attack"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:tome": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "act": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:spitter": {
+  "poses": [
+   "attack",
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 39
+    }
+   },
+   "act": {
+    "frames": [
+     "attack"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:charger": {
+  "poses": [
+   "attack",
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 45
+    }
+   },
+   "act": {
+    "frames": [
+     "attack"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:bomber": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2",
+   "windup",
+   "windup2"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup",
+     "windup2"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 48
+    }
+   },
+   "act": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:turret": {
+  "poses": [
+   "attack",
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 45
+    }
+   },
+   "act": {
+    "frames": [
+     "attack"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:guardian": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "dead6",
+   "idle",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 48
+    }
+   },
+   "act": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5",
+     "dead6"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:boss": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "dead6",
+   "idle",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 48
+    }
+   },
+   "act": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5",
+     "dead6"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:ember": {
+  "poses": [
+   "attack",
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2",
+   "windup"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [
+     "windup"
+    ],
+    "eventsAt": {
+     "tell": 0,
+     "hit": 30
+    }
+   },
+   "act": {
+    "frames": [
+     "attack"
+    ],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ },
+ "enemy:worm": {
+  "poses": [
+   "dead1",
+   "dead2",
+   "dead3",
+   "dead4",
+   "dead5",
+   "hurt",
+   "idle",
+   "idle2",
+   "move1",
+   "move2"
+  ],
+  "states": {
+   "idle": {
+    "frames": [
+     "idle",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "move": {
+    "frames": [
+     "move1",
+     "idle",
+     "move2",
+     "idle2"
+    ],
+    "eventsAt": null
+   },
+   "windup": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "act": {
+    "frames": [],
+    "eventsAt": null
+   },
+   "recover": {
+    "frames": [
+     "idle"
+    ],
+    "eventsAt": null
+   },
+   "hurt": {
+    "frames": [
+     "hurt"
+    ],
+    "eventsAt": null
+   },
+   "dead": {
+    "frames": [
+     "dead1",
+     "dead2",
+     "dead3",
+     "dead4",
+     "dead5"
+    ],
+    "eventsAt": null
+   }
+  }
+ }
+}

@@ -1,0 +1,89 @@
+{
+ "doc": "held-weapon prop layers: pivot = grip point in prop texture px; drawn at the hero weapon pivot behind the hand layer; texScale = prop texture px per hero texture px",
+ "props": {
+  "tome": {
+   "file": "art/hero/prop-tome.png",
+   "texture": [
+    43,
+    74
+   ],
+   "pivot": [
+    19.76,
+    61.48
+   ],
+   "texScale": 1.5,
+   "restDeg": 12,
+   "lengthHeroTexPx": 46
+  },
+  "pen": {
+   "file": "art/hero/prop-pen.png",
+   "texture": [
+    18,
+    89
+   ],
+   "pivot": [
+    8.54,
+    74.65
+   ],
+   "texScale": 1.5,
+   "restDeg": 14,
+   "lengthHeroTexPx": 56
+  },
+  "whip": {
+   "file": "art/hero/prop-whip.png",
+   "texture": [
+    57,
+    102
+   ],
+   "pivot": [
+    17.1,
+    85.32
+   ],
+   "texScale": 1.5,
+   "restDeg": 14,
+   "lengthHeroTexPx": 64
+  },
+  "scissors": {
+   "file": "art/hero/prop-scissors.png",
+   "texture": [
+    39,
+    80
+   ],
+   "pivot": [
+    19.37,
+    66.56
+   ],
+   "texScale": 1.5,
+   "restDeg": 14,
+   "lengthHeroTexPx": 50
+  },
+  "staff": {
+   "file": "art/hero/prop-staff.png",
+   "texture": [
+    31,
+    111
+   ],
+   "pivot": [
+    15.2,
+    93.12
+   ],
+   "texScale": 1.5,
+   "restDeg": 12,
+   "lengthHeroTexPx": 70
+  },
+  "boomerang": {
+   "file": "art/hero/prop-boomerang.png",
+   "texture": [
+    60,
+    71
+   ],
+   "pivot": [
+    29.39,
+    58.95
+   ],
+   "texScale": 1.5,
+   "restDeg": 10,
+   "lengthHeroTexPx": 44
+  }
+ }
+}

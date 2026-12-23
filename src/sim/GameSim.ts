@@ -10,7 +10,7 @@ import { floorCfg, planTraps, trapSkin, validateTraps, type TrapSpec } from '../
 import weaponDoc from '../data/weapons.json';
 import {
   CARDS, RARITY_COLOR, RARITY_CSS, RARITY_LABEL, SYNERGIES, cardById, computeStats, loadCodex, rewardRng, rollDrop, rollOffer, saveCodex,
-  carriedCards, isDesignated, rollClearOffer, savePocket, type Pocket,
+  carriedCards, isDesignated, rollClearOffer, savePocket, RUN_CARDS, type Pocket,
   type CardStats,
 } from '../cards';
 import { parseSeed } from '../dungeon/rng';
@@ -26,10 +26,21 @@ export const POTION_IDS = ['hp', 'stamina'];
 import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
 
 import {
-  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, CORE_PEDESTALS, EXTRA_PEDESTAL_COLS, lerpColor, GameState,
+  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, GuardPat, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, CORE_PEDESTALS, EXTRA_PEDESTAL_COLS, lerpColor, GameState,
 } from './defs';
 import { EventBus } from './events';
 import { clamp, degToRad, wrapAngle, linear, radToDeg, hexColor } from './math';
+import {
+  clampEdicts, emptyEdicts, emptyMeta, inkOf, activeEdictNames, unlocksFor, metaRng, recordClear, saveMeta, ROSTER_B, EVENT_NAME,
+  type EdictLevels, type Meta, type RoomEvent, type EventKind, type EliteAffix,
+} from './expansion';
+import { forbiddenTiles, stillConnected } from '../dungeon/traps';
+
+/** Rare-or-better normal card (書蟲巢 reward), seeded. */
+function weightedRare(rng: () => number): string {
+  const pool = RUN_CARDS.filter((c) => c.rarity !== 'common');
+  return pool[Math.floor(rng() * pool.length)].id;
+}
 
 export type StepResult = 'won' | 'paused' | 'hitstop' | 'dead' | 'ok';
 
@@ -163,6 +174,24 @@ export class GameSim {
   binderRefused = 0;
   carriedThisRun: string[] = [];
   clearsThisSession = 0;
+
+  // ---- M3 4.5 expansion: 禁書令 + per-run variety
+  meta: Meta = emptyMeta();
+  /** Debug / query override of the clear count (?clears=N); null = use meta. */
+  clearsOverride: number | null = null;
+  /** Clauses chosen for the next run (edited in the 借閱櫃台 panel). */
+  edictSel: EdictLevels = emptyEdicts();
+  /** Clauses active in the current run. */
+  edicts: EdictLevels = emptyEdicts();
+  edictOpen = false;
+  eventOpen: RoomEvent | null = null;
+  events: RoomEvent[] = [];
+  inkPools: Array<{ x: number; y: number; r: number; warn: number; left: number; tick: number; src: string }> = [];
+  floorMs = 0;
+  tide = { phase: 'off' as 'off' | 'warn' | 'on', t: 0, depth: 0, tick: 0 };
+  elitesPlaced = new Set<number>();
+  challenge: { ev: RoomEvent; left: number } | null = null;
+  lastClearBadges: string[] = [];
 
   gold = 0;
 
@@ -380,7 +409,10 @@ export class GameSim {
     this.denied = 0; this.exhaustedMs = 0; this.staminaSpent = 0; this.secPaid = 0; this.syncBag();
     this.setWeapon(this.mode === 'feel' ? (this.urlWeapon ?? 'practice') : (this.urlWeapon ?? t.weapons.startWeapon), false);
     // M3: 指定卡 chosen in the 指定口袋 start in hand (they take binder slots); a carried weapon card sets the starting weapon.
-    this.carriedThisRun = this.mode === 'dungeon' ? carriedCards(this.pocket, t.cards.carryMax ?? 3) : [];
+    this.edicts = this.mode === 'dungeon' && this.edictsUnlocked() ? clampEdicts(this.edictSel) : emptyEdicts();
+    this.planEvents();
+    this.inkPools = []; this.challenge = null; this.eventOpen = null;
+    this.carriedThisRun = this.mode === 'dungeon' ? carriedCards(this.pocket, this.carryMax()) : [];
     for (const id of this.carriedThisRun) {
       const w = cardById(id)?.effect.weapon;
       if (w && !this.urlWeapon && (WEAPON_IDS as string[]).includes(w)) this.setWeapon(w as WeaponSlot, false);
@@ -434,6 +466,7 @@ export class GameSim {
 
   startFloor(floor: number): void {
     this.floor = floor;
+    this.floorMs = 0; this.tide = { phase: 'off', t: 0, depth: 0, tick: 0 }; this.elitesPlaced = new Set();
     this.reseedRng(this.seed * 31 + floor);
     this.layout = generateFloor(this.seed, floor);
     this.pst.clear(); this.ward = 0; this.stunImmune = 0; // a new floor starts clean
@@ -470,6 +503,7 @@ export class GameSim {
     const firstVisit = !this.visited.has(id);
     this.visited.add(id);
     this.clearEnemies();
+    this.inkPools = []; this.challenge = null; this.eventOpen = null;
     this.roomKills = 0;
     this.shield = this.stats.shieldPerRoom;
     this.buildFloorTraps(id);
@@ -521,7 +555,7 @@ export class GameSim {
     const isBoss = node.type === 'exit' && this.floor >= this.runFloors;
     let n = 0;
     for (const m of markers(this.template).filter((k) => 'crh'.includes(k.ch))) {
-      const type = m.ch === 'h' && node.type === 'exit' ? (isBoss ? 'boss' : 'guardian') : this.pickSpawn(m.ch as 'c' | 'r' | 'h', rng);
+      const type = m.ch === 'h' && node.type === 'exit' ? (isBoss ? 'boss' : 'guardian') : this.rosterType(this.pickSpawn(m.ch as 'c' | 'r' | 'h', rng));
       if (isBoss && m.ch !== 'h') continue; // the final guardian fights alone
       this.spawnEnemy(type, (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, delay);
       n++;
@@ -536,10 +570,12 @@ export class GameSim {
         const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
         if (Math.hypot(x - this.px, y - this.py) < sc.minExtraDistancePx) continue;
         if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
-        this.spawnEnemy(this.pickSpawn('extra', rng), x, y, delay);
+        this.spawnEnemy(this.rosterType(this.pickSpawn('extra', rng)), x, y, delay);
         extra--; n++;
       }
     }
+    if (node.type === 'combat' && this.ev(3) > 0) this.spawnExtraEnemies(this.ev(3), delay);
+    if (node.type === 'combat') this.placeElites(id, delay);
     return n;
   }
 
@@ -558,13 +594,13 @@ export class GameSim {
     const def = this.tuning.enemyTypes[type] ?? this.tuning.enemyTypes.inkblot;
     const color = hexColor(def.color);
     const m = this.floorMult();
-    const hp = Math.max(1, Math.round(def.hp * m.hp));
+    const hp = Math.max(1, Math.round(def.hp * m.hp * this.enemyHpMult(type)));
     this.enemies.push({
       id: this.nextEnemyId++, type, def, x, y, vx: 0, vy: 0, hp,
       backoffLeft: 0, stunLeft: 0, flashLeft: 0, spawnLeft: delay, fireCd: (def.fireCooldownMs ?? 0) * 0.6, windupLeft: 0, color, z: 0,
       fx: new StatusSet(), lx: x, ly: y,
       st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
-      maxHp: hp, dmg: this.dmgOf(def.contactDamage), spd: m.spd, cdm: m.cd, tele: null,
+      maxHp: hp, dmg: this.enemyDmg(type, this.dmgOf(def.contactDamage)), spd: m.spd * (1 + 0.08 * this.ev(4)), cdm: m.cd, tele: null,
     });
   }
 
@@ -583,6 +619,7 @@ export class GameSim {
     this.popNext = null; this.popTag = '';
     if (!this.enemies.includes(e)) return;
     const sw = this.curSwing;
+    if (e.paperArmor && e.paperArmor > 0 && dmg < 999) { e.paperArmor -= dmg; dmg *= 0.5; if (e.paperArmor <= 0) { e.paperArmor = 0; this.floatText(e.x, e.y - e.def.size, '紙甲破裂', '#f4ecd0'); } }
     e.hp -= dmg;
     e.flashLeft = 90;
     if (dmg < 999) {
@@ -692,8 +729,13 @@ export class GameSim {
     if (this.mode === 'dungeon' && e.def.behavior !== 'guardian') {
       this.roomKills++;
       const it = this.tuning.items, r = rewardRng(this.seed, this.floor, this.roomId, `edrop:${this.roomKills}`);
-      if (r() < it.enemyDropChance) this.spawnItemDrop(rollItemId(r, it.types, this.floor), e.x, e.y);
+      if (r() < it.enemyDropChance) this.dropItemMaybe(rollItemId(r, it.types, this.floor), e.x, e.y, `edrop:${this.roomKills}`);
     }
+    // 禁書令 11 墨跡回流 / 精英「濕墨」: the fallen enemy leaves an ink pool (0.6 s pale warning first)
+    if (this.mode === 'dungeon' && (this.ev(11) > 0 || e.elite === 'wet') && e.def.behavior !== 'guardian') {
+      this.inkPools.push({ x: e.x, y: e.y, r: 32, warn: 600, left: 4200, tick: 0, src: e.elite === 'wet' ? 'wet' : 'return' });
+    }
+    if (this.challenge && this.challenge.ev.roomId === this.roomId) this.challengeKill();
     // 連鎖引用: ink burst
     if (s.chainDmg > 0) {
       this.fxBurst(e.x, e.y, s.chainRadius, 0x6b4ad8);
@@ -718,7 +760,7 @@ export class GameSim {
     }
     if (this.mode === 'dungeon' && (type === 'combat' || (type === 'exit' && this.floor < this.runFloors))) {
       const it = this.tuning.items, r = rewardRng(this.seed, this.floor, this.roomId, 'itemdrop');
-      if (r() < (type === 'combat' ? it.clearDropChance : it.guardianDropChance)) this.spawnItemDrop(rollItemId(r, it.types, this.floor), this.lastKill.x + 30, this.lastKill.y);
+      if (r() < (type === 'combat' ? it.clearDropChance : it.guardianDropChance)) this.dropItemMaybe(rollItemId(r, it.types, this.floor), this.lastKill.x + 30, this.lastKill.y, 'itemdrop');
     }
     this.doorsLocked = false;
     this.bolts = [];
@@ -743,11 +785,15 @@ export class GameSim {
     const offers = rollClearOffer(this.seed, this.pocket.owned.length + this.clearsThisSession, this.pocket.owned, this.tuning.cards.clearWeights ?? { common: 0, rare: 70, legendary: 30 });
     this.clearsThisSession++;
     if (offers.length) this.openChoice('clear', offers);
+    if (this.mode === 'dungeon') {
+      this.lastClearBadges = recordClear(this.meta, inkOf(this.edicts), String(this.weaponId));
+      saveMeta(this.meta);
+    }
   }
 
   /** Cards held in this run's binder (stacks count per copy). */
   binderCount(): number { return [...this.owned.values()].reduce((a, n) => a + n, 0); }
-  binderMax(): number { return this.tuning.cards.binderMax ?? 12; }
+  binderMax(): number { const b = this.tuning.cards.binderMax ?? 12; const lv = this.ev(8); return lv === 0 ? b : lv === 1 ? Math.min(b, 10) : Math.min(b, 8); }
 
   /** Put a hotkey (active) card into the first free hotkey slot. */
   private slotActive(id: string): void {
@@ -800,7 +846,7 @@ export class GameSim {
   /** M3: toggle a 指定卡 to start in hand next run (max carryMax). Returns the new carry list. */
   toggleCarry(id: string): string[] {
     if (!this.pocket.owned.includes(id)) return carriedCards(this.pocket, this.tuning.cards.carryMax ?? 3);
-    const max = this.tuning.cards.carryMax ?? 3;
+    const max = this.carryMax();
     const cur = carriedCards(this.pocket, max);
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.length < max ? [...cur, id] : cur;
     this.pocket.carry = next;
@@ -1220,6 +1266,7 @@ export class GameSim {
     this.updateFloorTraps(dtMs);
     this.updateTraps(dtMs);
     this.updateEnemies(dtMs);
+    if (this.mode === 'dungeon') this.updateExpansion(dtMs);
     this.bus.emit({ type: 'feelTick', dtMs });   // visual springs advance here (same point in the frame as pre-M2.10)
     this.updateBolts(dt);
 
@@ -1352,12 +1399,12 @@ export class GameSim {
     const r = e.def.boltRadius ?? 5;
     const fx = this.enemyFx(e, 'bolt');
     const stroke = e.def.boltColor ? parseInt(e.def.boltColor.replace('#', ''), 16) : 0xb48cd8;
-    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.dmgOf(e.def.boltDamage ?? 1), fill: 0x1a0f2e, stroke, fx });
+    this.bolts.push({ x: e.x, y: e.y, vx: ((this.px - e.x) / d) * sp, vy: ((this.py - e.y) / d) * sp, r, dmg: this.enemyDmg(e.type, this.dmgOf(e.def.boltDamage ?? 1)), fill: 0x1a0f2e, stroke, fx });
     e.fireCd = (e.def.fireCooldownMs ?? 1500) * e.cdm;
   }
 
-  enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8, fx?: { status: StatusId; ms?: number }): void {
-    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg, fill: 0x1a0f2e, stroke, fx });
+  enemyBolt(x: number, y: number, ang: number, speed: number, r: number, dmg: number, stroke = 0xb48cd8, fx?: { status: StatusId; ms?: number }, shooter?: string): void {
+    this.bolts.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, r, dmg: shooter ? this.enemyDmg(shooter, dmg) : dmg, fill: 0x1a0f2e, stroke, fx });
   }
 
   setSt(e: Enemy, st: Enemy['st']): void {
@@ -1402,7 +1449,7 @@ export class GameSim {
         if (e.st === 'wind') {
           if (e.stT >= (d.windupMs ?? 650)) {
             const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = degToRad(d.fanDeg ?? 24);
-            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8, this.enemyFx(e, 'bolt'));
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 165, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0x5fe0c8, this.enemyFx(e, 'bolt'), e.type);
             e.fireCd = (d.fireCooldownMs ?? 2300) * e.cdm;
             this.setSt(e, 'move');
           }
@@ -1423,8 +1470,8 @@ export class GameSim {
           if (e.stT >= (d.windupMs ?? 750)) {
             e.pat++;
             const a0 = Math.atan2(e.dy, e.dx);
-            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
-            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'));
+            if (e.pat % 3 === 0) for (let i = 0; i < 8; i++) this.enemyBolt(e.x, e.y, a0 + (i * Math.PI) / 4, (d.boltSpeed ?? 235) * 0.65, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'), e.type);
+            else this.enemyBolt(e.x, e.y, a0, d.boltSpeed ?? 235, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xe8c070, this.enemyFx(e, 'bolt'), e.type);
             e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
             this.setSt(e, 'move');
           }
@@ -1457,7 +1504,7 @@ export class GameSim {
             const r = d.blastRadiusPx ?? 58;
             this.fxRing(e.x, e.y, 8, r, 260, 0xffa030);
             this.fxBurst(e.x, e.y, r, 0xff7a1a);
-            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.dmgOf(d.blastDamage ?? 1), null, this.enemyFx(e, 'blast'));
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, this.enemyDmg(e.type, this.dmgOf(d.blastDamage ?? 1)), null, this.enemyFx(e, 'blast'));
             this.damageEnemy(e, 9999, 0, 0, 0, 0);
           }
           return;
@@ -1471,8 +1518,12 @@ export class GameSim {
     }
   }
 
-  guardPatterns(e: Enemy): Array<'slam' | 'ring' | 'charge'> {
-    if (e.type === 'boss') return ['slam', 'ring', 'charge'];
+  guardPatterns(e: Enemy): GuardPat[] {
+    if (e.type === 'boss') {
+      const base: GuardPat[] = this.bossOpener2() ? ['ring', 'charge', 'slam'] : ['slam', 'ring', 'charge'];
+      if (this.ev(14) > 0) base.push('rain');   // 禁書令 14 館長的新章
+      return base;
+    }
     if (this.floor <= 1) return ['slam'];
     if (this.floor === 2) return ['slam', 'ring'];
     return ['slam', 'ring', 'charge'];
@@ -1497,13 +1548,24 @@ export class GameSim {
     if (e.st === 'wind') {
       const total = e.tele?.total ?? 800;
       if (e.stT < total) return;
-      const pat = this.guardPatterns(e)[(e.pat - 1 + 30) % this.guardPatterns(e).length];
+      const pat = e.gp ?? this.guardPatterns(e)[(e.pat - 1 + 30) % this.guardPatterns(e).length];
+      if (pat === 'rain') {
+        for (const c of e.rain ?? []) {
+          const r = 52;
+          this.fxRing(c.x, c.y, 6, r, 260, 0xff5a3a);
+          this.fxBurst(c.x, c.y, r, 0xff3a2a);
+          if (Math.hypot(this.px - c.x, this.py - c.y) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(c.x, c.y, this.enemyDmg(e.type, this.dmgOf(d.slamDamage ?? 1)), null, this.enemyFx(e, 'slam'));
+        }
+        e.rain = undefined; e.tele = null;
+        this.shake(120, 0.006);
+        this.setSt(e, 'rec'); return;
+      }
       if (pat === 'slam') {
         const r = d.slamRadiusPx ?? 66;
         this.fxRing(e.tx, e.ty, 6, r, 260, 0xff5a3a);
         this.fxBurst(e.tx, e.ty, r, 0xff3a2a);
         this.shake(120, 0.006);
-        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.dmgOf(d.slamDamage ?? 1), null, this.enemyFx(e, 'slam'));
+        if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.enemyDmg(e.type, this.dmgOf(d.slamDamage ?? 1)), null, this.enemyFx(e, 'slam'));
         e.combo = 0;
         if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(650, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
         e.dy = 0; this.setSt(e, 'rec'); return;
@@ -1511,7 +1573,7 @@ export class GameSim {
       if (pat === 'ring') {
         const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0);
         const off = (e.pat % 2) * (Math.PI / n);
-        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a, this.enemyFx(e, 'ring'));
+        for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * 2 * Math.PI) / n, d.ringBoltSpeed ?? 150, d.boltRadius ?? 5, this.dmgOf(d.boltDamage ?? 1), 0xff7a9a, this.enemyFx(e, 'ring'), e.type);
         this.fxRing(e.x, e.y, 10, 60, 240, 0xff7a9a);
         this.setSt(e, 'rec'); return;
       }
@@ -1527,6 +1589,7 @@ export class GameSim {
     if (e.stT >= (d.pauseMs ?? 1400) * e.cdm * mult && (los || dist < 200)) {
       const pats = this.guardPatterns(e);
       const pat = pats[e.pat % pats.length];
+      e.gp = pat;
       e.pat++;
       const l = Math.hypot(this.px - e.x, this.py - e.y) || 1;
       e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l;
@@ -1535,6 +1598,20 @@ export class GameSim {
         this.setSt(e, 'wind');
         const n = (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0), off = (e.pat % 2) * (Math.PI / n);
         e.tele = { kind: 'lines', x: e.x, y: e.y, angles: Array.from({ length: n }, (_, i) => off + (i * 2 * Math.PI) / n), len: 110, w: 3, r: 0, k: 0, total: this.teleMs(e, d.ringWindupMs ?? 750) };
+      } else if (pat === 'rain') {
+        // 墨雨落頁: 4 landing circles locked at wind-up start (player position + 3 seeded spots), >= 1000 ms warning, dodge gaps between them
+        const rng = metaRng(this.seed, this.floor, this.roomId, `rain:${e.pat}`);
+        const spots = [{ x: this.px, y: this.py }];
+        for (let k = 0; k < 3; k++) {
+          for (let tries = 0; tries < 30; tries++) {
+            const a = rng() * Math.PI * 2, dist = 90 + rng() * 110;
+            const x = Math.max(TILE * 1.5, Math.min((COLS - 1.5) * TILE, this.px + Math.cos(a) * dist)), y = Math.max(TILE * 1.5, Math.min((ROWS - 1.5) * TILE, this.py + Math.sin(a) * dist));
+            if (spots.every((q) => Math.hypot(q.x - x, q.y - y) > 118)) { spots.push({ x, y }); break; }
+          }
+        }
+        e.rain = spots;
+        this.setSt(e, 'wind');
+        e.tele = { kind: 'circle', x: spots[0].x, y: spots[0].y, angles: [], len: 0, w: 0, r: 52, k: 0, total: this.teleMs(e, 1050) };
       } else { this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 280, d.size, d.windupMs ?? 800); }
     }
   }
@@ -2021,9 +2098,9 @@ export class GameSim {
     if (walking) {
       this.staminaIdle = 0;
       this.stamina = Math.max(0, this.stamina - s.walkDrainPerSec * this.stats.staminaCostMult * dt);
-      if (this.exhausted) this.stamina = Math.min(s.max, this.stamina + s.exhaustedTrickle * dt); // catching your breath while shuffling along
+      if (this.exhausted) this.stamina = Math.min(s.max, this.stamina + s.exhaustedTrickle * (1 - 0.15 * this.ev(6)) * dt); // catching your breath while shuffling along
     } else if (this.staminaIdle >= s.regenDelayMs) {
-      this.stamina = Math.min(s.max, this.stamina + s.regenPerSec * (still ? s.idleRegenMult : 1) * (this.pst.has('fatigue') ? this.tuning.status.player.fatigue.regenMult : 1) * dt);
+      this.stamina = Math.min(s.max, this.stamina + s.regenPerSec * (still ? s.idleRegenMult : 1) * (this.pst.has('fatigue') ? this.tuning.status.player.fatigue.regenMult : 1) * (1 - 0.15 * this.ev(6)) * dt);
     }
     this.updateExhausted();
     if (this.exhausted) this.exhaustedMs += dtMs;
@@ -2281,7 +2358,7 @@ export class GameSim {
   }
 
   isPaused(): boolean {
-    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen || this.pocketOpen;
+    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen || this.pocketOpen || this.edictOpen || !!this.eventOpen;
   }
 
   refreshStats(): void {
@@ -2448,6 +2525,47 @@ export class GameSim {
     this.floorTraps = []; this.arrows = [];
     if (this.mode !== 'dungeon' || this.layout.rooms[id].type !== 'combat') return;
     for (const s of planTraps(this.seed, this.floor, id, this.template, this.tuning.traps)) this.floorTraps.push(this.makeTrap(s, this.tuning.traps.graceMs + s.offset));
+    if (this.ev(5) > 0) this.addEdictTraps(id, this.ev(5));
+  }
+
+  /** 禁書令 5 精裝陷阱: +1 trap per level in combat rooms; from level 1, floors 2+ may also get a trap kind of the next floor
+   *  ("later-floor traps appear earlier"). Floor 1 keeps only its harmless shallow 2x2 pool: no damaging trap is ever added there. */
+  addEdictTraps(id: number, lv: number): void {
+    const tun = this.tuning.traps, t = this.template;
+    const rng = metaRng(this.seed, this.floor, id, 'edict-traps');
+    const cfg = floorCfg(tun, this.floor >= 2 ? Math.min(5, this.floor + 1) : 1);
+    const kinds = (Object.keys(cfg.weights) as TrapKind[]).filter((k) => (cfg.weights[k] ?? 0) > 0);
+    if (!kinds.length) return;
+    const banned = forbiddenTiles(t);
+    const blocked = new Set<string>();
+    for (const tr of this.floorTraps) for (let dr = 0; dr < tr.size; dr++) for (let dc = 0; dc < tr.size; dc++) blocked.add(`${tr.c + dc},${tr.r + dr}`);
+    for (let n = 0; n < lv; n++) {
+      for (let tries = 0; tries < 60; tries++) {
+        const kind: TrapKind = this.floor === 1 ? 'pool' : kinds[Math.floor(rng() * kinds.length)];
+        const size = this.floor === 1 ? 2 : 1;
+        if (this.floor === 1 && this.floorTraps.some((tr) => tr.size > 1)) break;   // floor 1: at most one shallow pool per room
+        const c = 1 + Math.floor(rng() * (COLS - 1 - size)), r = 1 + Math.floor(rng() * (ROWS - 1 - size));
+        const cells: Array<{ c: number; r: number }> = [];
+        for (let dr = 0; dr < size; dr++) for (let dc = 0; dc < size; dc++) cells.push({ c: c + dc, r: r + dr });
+        if (cells.some((q) => t.rows[q.r]?.[q.c] !== '.' || banned.has(`${q.c},${q.r}`))) continue;
+        if (this.floorTraps.some((tr) => Math.max(Math.abs(tr.c - c), Math.abs(tr.r - r)) < tun.spacing)) continue;
+        let shooter: TrapSpec['shooter'];
+        if (kind === 'plate') {
+          if (!((r >= 1 && r <= 4) || (r >= 10 && r <= 13))) continue;
+          const side: 'e' | 'w' = rng() < 0.5 ? 'w' : 'e';
+          const ok = (sd: 'e' | 'w') => { const sc = sd === 'w' ? 0 : COLS - 1; if (t.rows[r][sc] !== '#') return false; for (let x = sc + (sd === 'w' ? 1 : -1); x !== c; x += sd === 'w' ? 1 : -1) if (t.rows[r][x] !== '.') return false; return true; };
+          const sd = ok(side) ? side : ok(side === 'w' ? 'e' : 'w') ? (side === 'w' ? 'e' : 'w') : null;
+          if (!sd) continue;
+          shooter = { c: sd === 'w' ? 0 : COLS - 1, r, dir: sd === 'w' ? 'e' : 'w' };
+        }
+        const nb = new Set(blocked); for (const q of cells) nb.add(`${q.c},${q.r}`);
+        if (!stillConnected(t, nb)) continue;
+        for (const q of cells) blocked.add(`${q.c},${q.r}`);
+        const spec: TrapSpec = { kind, c, r, size, offset: Math.floor(rng() * 1200), toxic: kind === 'pool' && this.floor > 1 ? rng() < (cfg.toxicPool ?? 0) : false, shooter };
+        this.floorTraps.push(this.makeTrap(spec, tun.graceMs + spec.offset));
+        break;
+      }
+    }
   }
 
   makeTrap(s: TrapSpec, idleLen: number): FloorTrap {
@@ -2617,8 +2735,374 @@ export class GameSim {
   }
   /** Close TAB / codex / bag (they pause the sim). The UI layer drops its panel on 'panelsClosed'. */
   closePanels(): void {
-    this.tabOpen = false; this.codexOpen = false; this.bagOpen = false; this.pocketOpen = false; this.bagSel = null;
+    this.tabOpen = false; this.codexOpen = false; this.bagOpen = false; this.pocketOpen = false; this.bagSel = null; this.edictOpen = false; this.eventOpen = null;
     this.bus.emit({ type: 'panelsClosed' });
   }
+
+  // ================================================================== M3 4.5 expansion (禁書令 + per-run variety)
+  /** Level of clause n (1-based) active in this run. */
+  ev(n: number): number { return this.mode === 'dungeon' ? (this.edicts[n - 1] ?? 0) : 0; }
+  clearsCount(): number { return this.clearsOverride ?? Math.max(this.meta.clears, this.pocket.owned.length > 0 ? 1 : 0); }
+  /** 禁書令 opens after the first clear (4.5.4). */
+  edictsUnlocked(): boolean { return this.clearsCount() >= 1; }
+  ink(): number { return inkOf(this.edicts); }
+  pocketCount(): number { return this.pocket.owned.length; }
+  unlocks() { return unlocksFor(this.pocketCount()); }
+  /** 禁書令 9 減少借閱: carried 指定卡 3 -> 2 -> 1. Uses the chosen clauses (applies from the next start). */
+  carryMax(): number {
+    const base = this.tuning.cards.carryMax ?? 3;
+    const lv = this.edictsUnlocked() ? (clampEdicts(this.edictSel)[8] ?? 0) : 0;
+    return Math.max(1, base - lv);
+  }
+  inStartRoom(): boolean { return this.mode === 'dungeon' && !!this.layout && this.floor === 1 && this.roomId === this.layout.startId && !this.leftStartOnce; }
+  /** 借閱櫃台 position in the start room (tile 3.5, 2.5: top-left, away from doors, pedestals and the centre spawn). */
+  counterPos(): { x: number; y: number } | null {
+    if (this.mode !== 'dungeon' || !this.layout || this.floor !== 1 || this.roomId !== this.layout.startId) return null;
+    return { x: 3.5 * TILE, y: 2.5 * TILE };
+  }
+  nearCounter(): boolean { const c = this.counterPos(); return !!c && Math.hypot(c.x - this.px, c.y - this.py) < 52; }
+
+  enemyHpMult(type: string): number {
+    let m = 1 + 0.15 * this.ev(1);
+    const pc = this.pocketCount();
+    if (pc >= 4 && pc <= 9 && this.floor >= 4) m *= 1.07;   // 4.5.3: floors 4-5 +5-10% enemy HP in runs 4-9
+    return m;
+  }
+  enemyDmg(type: string, dmg: number): number {
+    const lv = this.ev(2);
+    if (lv <= 0 || dmg <= 0) return dmg;
+    const boss = type === 'guardian' || type === 'boss';
+    return lv >= 2 || boss ? dmg + 1 : dmg;
+  }
+
+  /** 4.5.2: 2nd enemy roster per floor (unlocked at 6 指定卡), picked by the seed. */
+  rosterB(): boolean {
+    if (!this.unlocks().roster2) return false;
+    return metaRng(this.seed, this.floor, 0, 'roster')() < 0.5;
+  }
+  rosterType(type: string): string {
+    if (!this.rosterB()) return type;
+    return ROSTER_B[Math.min(5, this.floor)]?.[type] ?? type;
+  }
+  /** 4.5.2: floor variant 0..2 (visual only: motif / shelves / light). Variant 2 unlocks at 10 指定卡. */
+  floorVariant(): number {
+    const n = this.unlocks().variant3 ? 3 : 2;
+    return Math.floor(metaRng(this.seed, this.floor, 0, 'variant')() * n) % n;
+  }
+
+  /** Free floor spot for an extra spawn, away from the player, traps and other enemies. */
+  private freeSpot(rng: () => number, minDist = 150): { x: number; y: number } | null {
+    for (let tries = 0; tries < 80; tries++) {
+      const c = 2 + Math.floor(rng() * (COLS - 4)), r = 2 + Math.floor(rng() * (ROWS - 4));
+      if (this.grid[r]?.[c] !== FLOOR) continue;
+      if (this.floorTraps.some((tr) => c >= tr.c - 1 && c < tr.c + tr.size + 1 && r >= tr.r - 1 && r < tr.r + tr.size + 1)) continue;
+      const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
+      if (Math.hypot(x - this.px, y - this.py) < minDist) continue;
+      if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < 44)) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  /** 禁書令 3 增訂版: +1 enemy per combat room per level (own RNG stream). */
+  spawnExtraEnemies(n: number, delay: number): void {
+    const rng = metaRng(this.seed, this.floor, this.roomId, 'revised');
+    for (let i = 0; i < n && this.enemies.length < 12; i++) {
+      const p = this.freeSpot(rng);
+      if (!p) break;
+      this.spawnEnemy(this.rosterType(this.pickSpawn('extra', rng)), p.x, p.y, delay);
+    }
+  }
+
+  makeElite(e: Enemy, affix: EliteAffix): void {
+    e.elite = affix;
+    if (affix === 'thick') { e.maxHp = Math.round(e.maxHp * 1.6); e.hp = e.maxHp; }
+  }
+
+  /** Elites: 4.5.2 occasional elites from 8 指定卡, plus 禁書令 10 巡館員 (+1 elite per floor per level). */
+  placeElites(id: number, _delay: number): void {
+    const cands = this.enemies.filter((e) => e.def.behavior !== 'guardian' && !e.elite);
+    if (!cands.length) return;
+    const rng = metaRng(this.seed, this.floor, id, 'elite');
+    if (this.unlocks().elites && rng() < 0.3) {
+      const e = cands[Math.floor(rng() * cands.length)];
+      this.makeElite(e, rng() < 0.5 ? 'thick' : 'wet');
+    }
+    const want = this.ev(10);
+    if (want > 0 && this.elitesPlaced.size < want) {
+      const rooms = this.layout.rooms.filter((r) => r.type === 'combat').map((r) => r.id).sort((a, b) => a - b);
+      const pick = metaRng(this.seed, this.floor, 0, 'patrol');
+      const chosen = new Set<number>();
+      const pool = [...rooms];
+      while (chosen.size < want && pool.length) chosen.add(pool.splice(Math.floor(pick() * pool.length), 1)[0]);
+      // if a chosen room had no candidates it is simply skipped; fall back to the first combat room with enemies
+      if (chosen.has(id) || (this.elitesPlaced.size === 0 && id === rooms[0])) {
+        const left = cands.filter((e) => !e.elite);
+        if (left.length) { this.makeElite(left[Math.floor(rng() * left.length)], rng() < 0.5 ? 'thick' : 'wet'); this.elitesPlaced.add(id); }
+      }
+    }
+  }
+
+  /** 禁書令 7 藥櫃上鎖: Q/E potion drops -25% per level (separate roll, only when active). */
+  dropItemMaybe(id: string, x: number, y: number, purpose: string): void {
+    const lv = this.ev(7);
+    if (lv > 0 && (id === 'hp' || id === 'stamina') && metaRng(this.seed, this.floor, this.roomId, `cabinet:${purpose}`)() < 0.25 * lv) return;
+    this.spawnItemDrop(id, x, y);
+  }
+
+  // ---------------------------------------------------------------- room events (4.5.2)
+  /** 1-2 events per run, seeded; only kinds unlocked by the 指定口袋 count. */
+  planEvents(): void {
+    this.events = [];
+    if (this.mode !== 'dungeon') return;
+    const u = this.unlocks();
+    const kinds = ([['shop', u.shop], ['exchange', u.exchange], ['sealed', u.sealed], ['rain', u.rain], ['nest', u.nest]] as Array<[EventKind, boolean]>).filter((k) => k[1]).map((k) => k[0]);
+    if (!kinds.length) return;
+    const rng = metaRng(this.seed, 0, 0, 'events');
+    const count = rng() < 0.5 ? 1 : 2;
+    const pool = [...kinds];
+    const floors = [1 + Math.floor(rng() * 2), 3 + Math.floor(rng() * 2)];
+    for (let i = 0; i < count && pool.length; i++) {
+      const kind = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+      this.events.push({ floor: floors[i], roomId: -1, kind, x: 0, y: 0, used: false, state: 'idle', t: 0, wave: 0 });
+    }
+  }
+
+  /** Events of this floor get a combat room (deterministic) once the layout exists. */
+  eventHere(): RoomEvent | null {
+    if (this.mode !== 'dungeon' || !this.layout) return null;
+    for (const ev of this.events) {
+      if (ev.floor !== this.floor) continue;
+      if (ev.roomId < 0) {
+        const rooms = this.layout.rooms.filter((r) => r.type === 'combat').sort((a, b) => a.id - b.id);
+        if (!rooms.length) continue;
+        const taken = new Set(this.events.filter((o) => o !== ev && o.floor === this.floor).map((o) => o.roomId));
+        const rng = metaRng(this.seed, this.floor, 0, `event-room:${ev.kind}`);
+        const free = rooms.filter((r) => !taken.has(r.id));
+        const room = (free.length ? free : rooms)[Math.floor(rng() * (free.length ? free.length : rooms.length))];
+        ev.roomId = room.id;
+        const p = this.eventSpot(room.templateId, rng);
+        ev.x = p.x; ev.y = p.y;
+      }
+      if (ev.roomId === this.roomId) return ev;
+    }
+    return null;
+  }
+
+  private eventSpot(templateId: string, rng: () => number): { x: number; y: number } {
+    const t = templateById(templateId)!;
+    const g = t.rows;
+    const cands: Array<{ c: number; r: number }> = [];
+    for (let r = 2; r < ROWS - 2; r++) for (let c = 2; c < COLS - 2; c++) {
+      if (g[r][c] !== '.') continue;
+      if (Math.abs(c - 12) <= 2 && Math.abs(r - 7) <= 2) continue;      // centre spawn
+      if (r >= 5 && r <= 9 && (c <= 3 || c >= COLS - 4)) continue;      // side door lanes
+      if (c >= 10 && c <= 14 && (r <= 3 || r >= ROWS - 4)) continue;    // top / bottom door lanes
+      let near = false;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (g[r + dr]?.[c + dc] === '#') near = true;
+      if (c >= 17 && r <= 4) continue;                              // under the minimap (top-right)
+      cands.push({ c, r });
+    }
+    const top = cands.filter((q) => q.r <= 5);
+    const list = top.length ? top : cands;
+    if (!list.length) return { x: 6.5 * TILE, y: 3.5 * TILE };
+    const q = list[Math.floor(rng() * list.length)];
+    return { x: (q.c + 0.5) * TILE, y: (q.r + 0.5) * TILE };
+  }
+
+  nearEvent(): RoomEvent | null {
+    const ev = this.eventHere();
+    return ev && Math.hypot(ev.x - this.px, ev.y - this.py) < 50 ? ev : null;
+  }
+
+  /** G / click: open the nearby event (only in a cleared room, so it never interrupts a fight). */
+  interact(): boolean {
+    if (this.dead || this.won || this.isPaused()) return false;
+    const ev = this.nearEvent();
+    if (!ev || !this.cleared.has(this.roomId)) return false;
+    if (ev.kind === 'rain' || ev.kind === 'nest') {
+      if (ev.state !== 'idle') return false;
+      this.startChallenge(ev);
+      return true;
+    }
+    if (ev.used) return false;
+    this.eventOpen = ev;
+    this.mouseDown = false;
+    return true;
+  }
+
+  closeEvent(): void { this.eventOpen = null; }
+
+  shopOffers(ev: RoomEvent): Array<{ kind: 'card' | 'hp' | 'stamina'; id: string; price: number }> {
+    const rng = metaRng(this.seed, ev.floor, ev.roomId, 'shop');
+    const out: Array<{ kind: 'card' | 'hp' | 'stamina'; id: string; price: number }> = [];
+    const price = { common: 4, rare: 7, legendary: 12 } as const;
+    const used = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      const pool = RUN_CARDS.filter((c) => !used.has(c.id));
+      const c = pool[Math.floor(rng() * pool.length)];
+      used.add(c.id);
+      out.push({ kind: 'card', id: c.id, price: price[c.rarity] });
+    }
+    out.push({ kind: 'hp', id: 'hp', price: 5 }, { kind: 'stamina', id: 'stamina', price: 3 });
+    return out;
+  }
+  shopBought = new Map<string, Set<number>>();
+
+  buyShop(i: number): boolean {
+    const ev = this.eventOpen;
+    if (!ev || ev.kind !== 'shop') return false;
+    const o = this.shopOffers(ev)[i];
+    if (!o) return false;
+    const key = `${ev.floor}:${ev.roomId}`;
+    const bought = this.shopBought.get(key) ?? new Set<number>();
+    if (bought.has(i)) return false;
+    if (this.gold < o.price) { this.floatText(this.px, this.py - 26, '墨錠不足', '#cfc3a0'); return false; }
+    if (o.kind === 'card' && this.binderCount() >= this.binderMax()) { this.floatText(this.px, this.py - 26, '收藏冊已滿', '#cfc3a0'); return false; }
+    this.gold -= o.price;
+    bought.add(i); this.shopBought.set(key, bought);
+    if (o.kind === 'card') this.giveCard(o.id);
+    else if (!this.addItem(o.id, 1, true)) { this.gold += o.price; bought.delete(i); return false; }
+    this.beep(880, 80, 'triangle', 0.05, 1200);
+    return true;
+  }
+
+  /** Normal (non-designated) cards in the binder that can be exchanged. */
+  exchangeables(): string[] { return [...this.owned.keys()].filter((id) => !isDesignated(id)); }
+
+  exchangeCard(id: string): string | null {
+    const ev = this.eventOpen;
+    if (!ev || ev.kind !== 'exchange' || ev.used) return null;
+    const c = cardById(id);
+    if (!c || isDesignated(id) || !this.owned.has(id)) return null;
+    const pool = RUN_CARDS.filter((q) => q.rarity === c.rarity && q.id !== id);
+    if (!pool.length) return null;
+    const rng = metaRng(this.seed, ev.floor, ev.roomId, `exchange:${id}`);
+    const got = pool[Math.floor(rng() * pool.length)];
+    const n = this.owned.get(id)!;
+    if (n > 1) this.owned.set(id, n - 1); else this.owned.delete(id);
+    if (c.active) {
+      this.cardUses.delete(id);
+      this.cardHot = this.cardHot.map((h) => (h === id && !this.owned.has(id) ? null : h));
+    }
+    this.refreshStats();
+    this.giveCard(got.id);
+    ev.used = true;
+    this.eventOpen = null;
+    return got.id;
+  }
+
+  /** 封印書櫃: spend 1 HP (never below 1) for a hotkey card. */
+  openSealed(): string | null {
+    const ev = this.eventOpen;
+    if (!ev || ev.kind !== 'sealed' || ev.used) return null;
+    if (this.hp <= 1) { this.floatText(this.px, this.py - 26, '生命不足', '#cfc3a0'); return null; }
+    if (this.binderCount() >= this.binderMax()) { this.floatText(this.px, this.py - 26, '收藏冊已滿', '#cfc3a0'); return null; }
+    const pool = RUN_CARDS.filter((c) => !!c.active);
+    const rng = metaRng(this.seed, ev.floor, ev.roomId, 'sealed');
+    const got = pool[Math.floor(rng() * pool.length)];
+    this.hp -= 1;
+    this.rebuildHearts();
+    this.giveCard(got.id);
+    ev.used = true;
+    this.eventOpen = null;
+    return got.id;
+  }
+
+  startChallenge(ev: RoomEvent): void {
+    ev.state = 'running'; ev.wave = 1;
+    this.challenge = { ev, left: ev.kind === 'rain' ? 45000 : 0 };
+    this.doorsLocked = true;
+    this.spawnChallengeWave(ev);
+    this.showBanner(ev.kind === 'rain' ? '落頁之雨：限時打倒所有敵人！' : '書蟲巢：蟲群來了！');
+    this.drawRoom();
+  }
+
+  private spawnChallengeWave(ev: RoomEvent): void {
+    const rng = metaRng(this.seed, ev.floor, ev.roomId, `wave:${ev.kind}:${ev.wave}`);
+    const n = ev.kind === 'rain' ? 2 + ev.wave + Math.floor(this.floor / 2) : 4 + Math.floor(this.floor * 0.8);
+    for (let i = 0; i < n; i++) {
+      const p = this.freeSpot(rng, 130) ?? { x: (4 + (i % 3) * 7.5) * TILE, y: 3.5 * TILE };
+      const type = ev.kind === 'nest' ? (i % 3 === 2 ? 'inkblot' : 'worm') : this.rosterType(this.pickSpawn('extra', rng));
+      this.spawnEnemy(type, p.x, p.y, 700);
+      this.enemies[this.enemies.length - 1].summoned = true;
+    }
+    if (ev.kind === 'nest' && this.enemies.length) { const e = this.enemies[this.enemies.length - 1]; if (e.type === 'worm') this.makeElite(e, 'thick'); }
+  }
+
+  private challengeKill(): void {
+    const ch = this.challenge;
+    if (!ch) return;
+    // called before the killed enemy is fully gone? damageEnemy removes it before onEnemyKilled, so length 0 = wave done
+    if (this.enemies.length > 0) return;
+    const ev = ch.ev;
+    if (ev.kind === 'rain' && ev.wave < 3) { ev.wave++; this.spawnChallengeWave(ev); this.showBanner(`落頁之雨：第 ${ev.wave} 波`); return; }
+    this.finishChallenge(true);
+  }
+
+  private finishChallenge(success: boolean): void {
+    const ch = this.challenge;
+    if (!ch) return;
+    const ev = ch.ev;
+    this.challenge = null;
+    ev.state = success ? 'done' : 'failed';
+    ev.used = true;
+    this.doorsLocked = this.enemies.length > 0;
+    if (!success) { this.showBanner('落頁之雨：時間到，挑戰結束'); for (const e of [...this.enemies]) if (e.summoned) this.enemies = this.enemies.filter((q) => q !== e); this.doorsLocked = false; this.drawRoom(); return; }
+    if (ev.kind === 'rain') {
+      this.openChoice('event', rollOffer(this.seed, ev.floor, ev.roomId, 'event-rain', this.tuning.cards.guardianWeights));
+    } else {
+      const id = weightedRare(metaRng(this.seed, ev.floor, ev.roomId, 'nest-reward'));
+      const p = this.nearestFloor(ev.x, ev.y + 40);
+      this.drops.push({ roomId: this.roomId, x: p.x, y: p.y, cardId: id });
+      this.showBanner('書蟲巢清除！掉落稀有以上的一般卡');
+    }
+    this.drawRoom();
+  }
+
+  // ---------------------------------------------------------------- per-step updates
+  updateExpansion(dtMs: number): void {
+    this.eventHere();
+    // 禁書令 12 封面加固: gatekeepers at <= 50% HP put on paper armour once
+    if (this.ev(12) > 0) for (const e of this.enemies) {
+      if (e.type === 'guardian' && e.paperArmor === undefined && e.hp <= e.maxHp * 0.5) {
+        e.paperArmorMax = Math.max(4, Math.round(e.maxHp * 0.35)); e.paperArmor = e.paperArmorMax;
+        this.showBanner('守門者套上了紙甲！');
+      }
+    }
+    // ink pools from 墨跡回流 / 濕墨
+    for (const p of [...this.inkPools]) {
+      if (p.warn > 0) { p.warn -= dtMs; continue; }
+      p.left -= dtMs;
+      p.tick -= dtMs;
+      if (p.tick <= 0 && Math.hypot(this.px - p.x, this.py - p.y) < p.r + this.tuning.player.size / 2 - 4) {
+        if (this.hurtPlayer(p.x, p.y, 1, null)) p.tick = 900;
+      }
+      if (p.left <= 0) this.inkPools = this.inkPools.filter((q) => q !== p);
+    }
+    // 禁書令 13 閉館時間
+    const cl = this.ev(13);
+    if (cl > 0 && !this.dead) {
+      this.floorMs += dtMs;
+      const par = [0, 150000, 170000, 190000, 210000, 240000][Math.min(5, this.floor)] ?? 240000;
+      const td = this.tide;
+      if (td.phase === 'off' && this.floorMs > par) { td.phase = 'warn'; td.t = 0; this.showBanner('閉館時間：墨潮將從房間邊緣湧入'); }
+      if (td.phase === 'warn') { td.t += dtMs; if (td.t >= 1500) { td.phase = 'on'; td.t = 0; } }
+      if (td.phase === 'on') {
+        td.t += dtMs;
+        const speed = cl >= 2 ? 9 : 5;   // px per second
+        td.depth = Math.min(96, td.depth + speed * dtMs / 1000);
+        td.tick -= dtMs;
+        const dl = this.px - TILE, dr = (COLS - 1) * TILE - this.px, dtp = this.py - TILE, db = (ROWS - 1) * TILE - this.py;
+        if (td.tick <= 0 && Math.min(dl, dr, dtp, db) < td.depth) { if (this.hurtPlayer(this.px, this.py, 1, null)) td.tick = 1000; }
+      }
+    }
+    // challenge timer
+    const ch = this.challenge;
+    if (ch && ch.ev.kind === 'rain') { ch.left -= dtMs; if (ch.left <= 0) this.finishChallenge(false); }
+  }
+
+  /** Boss 2nd opener (12 指定卡): a different opening order. */
+  bossOpener2(): boolean { return this.unlocks().bossOpener2 && metaRng(this.seed, 0, 0, 'opener')() < 0.5; }
 
 }

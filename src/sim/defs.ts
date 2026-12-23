@@ -54,7 +54,16 @@ export interface Enemy {
   pat: number; combo: number; phase2: boolean;
   maxHp: number; dmg: number; spd: number; cdm: number;
   tele: Tele | null;
+  // M3 4.5 expansion (optional; absent on default runs)
+  elite?: EliteAffix;          // 精英詞綴: thick 厚紙 / wet 濕墨
+  paperArmor?: number;         // 禁書令 12: remaining paper-armour points (> 0 = damage halved)
+  paperArmorMax?: number;
+  gp?: GuardPat;               // guardian / boss: the pattern currently winding up
+  rain?: Array<{ x: number; y: number }>;   // 館長的新章: locked landing circles of 墨雨落頁
+  summoned?: boolean;          // spawned by a room event / challenge wave
 }
+export type GuardPat = 'slam' | 'ring' | 'charge' | 'rain';
+export type EliteAffix = 'thick' | 'wet';
 
 /** M2.8 enemy intent tag: what this enemy will do next and how soon (ready 0..1; alert = winding up right now). */
 export type IntentKind = 'contact' | 'shoot' | 'fan' | 'ring' | 'charge' | 'bomb' | 'slam';
@@ -95,7 +104,7 @@ export const TRAP_INFO: Array<{ kind: TrapKind; name: string; from: number; desc
   { kind: 'vent', name: '火墨噴口', from: 3, desc: '噴口先亮起並擴大紅圈 0.95 秒，之後噴出火柱：傷害並點燃（翻滾可撲滅）' },
   { kind: 'plate', name: '壓力板', from: 4, desc: '踩上去（敵人也會）牆上的射口亮起紅色射線，0.75 秒後射出箭，沿整排飛行' },
 ];
-export type ChoiceSource = 'treasure' | 'guardian' | 'test' | 'clear';
+export type ChoiceSource = 'treasure' | 'guardian' | 'test' | 'clear' | 'event';
 export interface ItemDrop { roomId: number; x: number; y: number; itemId: string }
 /** Start room, floor 1: the three core weapons always; two of the four newer ones rotate in per run (seeded), on two more pedestals. */
 export const CORE_PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
@@ -109,6 +118,7 @@ export const lerpColor = (a: number, b: number, t: number): number => {
 };
 
 export interface GameState {
+  [extra: string]: unknown;
   hud?: Record<string, unknown>;   // bottom HUD bounds (view only, overlap check)
   wheel?: { sel: number; entries: number[]; steps: number; pop: { x: number; y: number } | null; popDepth?: number | null };   // wheel selection (view only)
   ready: boolean;
@@ -196,6 +206,7 @@ declare global {
       setHp(hp: number): void;
       exitTile(): { x: number; y: number } | null;
       pageTile(): { x: number; y: number } | null;
+      [extra: string]: unknown;
       spawnEnemy(type: string, x: number, y: number): void;
       clearEnemies(): void;
       giveCard(id: string): void;

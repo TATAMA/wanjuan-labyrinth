@@ -34,6 +34,9 @@ import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
 import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
+import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, inkOf, activeEdictNames, PAPER_REWARDS, CONTENT_MILESTONES } from '../sim/expansion';
+import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
+
 import { HUD_STRIP, RES } from '../view/res';
 /** Bottom HUD margin: rows moved from the room (y 428 / 464) into the strip below the room (room bottom = 480). */
 const HUD_ROW1 = 480 + 22, HUD_ROW2 = 480 + 62, HUD_DY1 = HUD_ROW1 - 428, HUD_DY2 = HUD_ROW2 - 464;
@@ -204,6 +207,15 @@ export class GameScene extends Phaser.Scene {
   private hintBox!: Phaser.GameObjects.Container;
 
   private signLabels: Phaser.GameObjects.Text[] = [];
+  // M3 4.5 expansion visuals
+  private xBack!: Phaser.GameObjects.Graphics; private xFront!: Phaser.GameObjects.Graphics; private nightGfx!: Phaser.GameObjects.Graphics;
+  private xLabels: Phaser.GameObjects.Text[] = [];
+  private inkBadge!: Phaser.GameObjects.Container; private inkBadgeText!: Phaser.GameObjects.Text;
+  private promptText!: Phaser.GameObjects.Text;
+  private edictRects: Array<{ i: number; dir: number; x: number; y: number; w: number; h: number }> = [];
+  private eventRects: Array<{ i: number; id?: string; x: number; y: number; w: number; h: number }> = [];
+  private pocketTabRects: Array<{ page: 'pocket' | 'edict'; x: number; y: number; w: number; h: number }> = [];
+  private edictDirty = false;
 
   private doorPulse = 0;
 
@@ -258,12 +270,19 @@ export class GameScene extends Phaser.Scene {
     if (wq && (WEAPON_IDS as string[]).includes(wq)) this.sim.urlWeapon = wq as WeaponId;
     this.sim.codex = loadCodex();
     this.sim.pocket = loadPocket();
+    this.sim.meta = loadMeta();
+    this.sim.edictSel = clampEdicts(this.sim.meta.edicts);
+    const cq = qs.get('clears');
+    if (cq !== null && /^\d{1,3}$/.test(cq)) this.sim.clearsOverride = Number(cq);
     try { const raw = window.localStorage.getItem(WEAPONS_KEY); const arr = raw ? (JSON.parse(raw) as unknown) : []; if (Array.isArray(arr)) for (const x of arr) if (typeof x === 'string' && (WEAPON_IDS as string[]).includes(x)) this.sim.weaponsSeen.add(x); } catch { /* private mode */ }
     this.sim.runFloors = this.sim.tuning.run.floors;
     const fl = Number(qs.get('floors'));
     if (Number.isInteger(fl) && fl >= 1 && fl <= 20) this.sim.runFloors = fl;
 
     this.roomGfx = this.add.graphics().setDepth(0);
+    this.xBack = this.add.graphics().setDepth(1.6);
+    this.xFront = this.add.graphics().setDepth(18);
+    this.nightGfx = this.add.graphics().setDepth(17.5);
     this.propGfx = this.add.graphics().setDepth(1);
     this.ambient = new Ambient(this.add.graphics().setDepth(1.5));   // M3 subtle diegetic ambient (below entities, no filters)
     this.doorGfx = this.add.graphics().setDepth(2);
@@ -366,6 +385,10 @@ export class GameScene extends Phaser.Scene {
     const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
+    this.inkBadgeText = this.add.text(24, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#e8e0ff', fontStyle: 'bold' }).setOrigin(0, 0.5);
+    const inkG = this.add.graphics();
+    this.inkBadge = this.add.container(8, 56, [inkG, this.inkBadgeText]).setDepth(20).setVisible(false);
+    this.promptText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5, 1).setPadding(4, 1, 4, 1).setDepth(33).setVisible(false);
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
       .setPadding(6, 4, 6, 4).setDepth(58).setVisible(false);
 
@@ -403,14 +426,21 @@ export class GameScene extends Phaser.Scene {
     // M3: hotkey cards R / F / V; P = 指定口袋 (choose up to 3 指定卡 to start in hand)
     const cardKey = (i: number) => (e: KeyboardEvent) => { if (!e.repeat && !this.sim.choice.open) this.sim.useCard(i); };
     kb.on('keydown-R', cardKey(0)); kb.on('keydown-F', cardKey(1)); kb.on('keydown-V', cardKey(2));
-    kb.on('keydown-P', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('pocket'); });
+    kb.on('keydown-P', (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (this.sim.edictOpen) { this.closeExpansionPanels(); return; }
+      // near the 借閱櫃台 in the start room, P opens the 禁書令 panel (4.5.4); elsewhere P stays the 指定口袋
+      if (this.sim.nearCounter() && !this.sim.pocketOpen && !this.sim.choice.open) { this.openEdicts(); return; }
+      this.togglePanel('pocket');
+    });
+    kb.on('keydown-G', (e: KeyboardEvent) => { if (!e.repeat) { if (this.sim.eventOpen) this.closeExpansionPanels(); else this.sim.interact(); } });
     kb.on('keydown-B', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('bag'); });
     kb.on('keydown-I', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('bag'); });
     kb.on('keydown-TAB', (e: KeyboardEvent) => { e.preventDefault(); if (!e.repeat) this.togglePanel('tab'); });
     kb.on('keydown-C', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('codex'); });
     const codexNav = (d: number) => (e: KeyboardEvent) => { if (!e.repeat && this.sim.codexOpen) this.setCodexPage(this.codexPage + d); };
     kb.on('keydown-LEFT', codexNav(-1)); kb.on('keydown-RIGHT', codexNav(1)); kb.on('keydown-A', codexNav(-1)); kb.on('keydown-D', codexNav(1));
-    kb.on('keydown-ESC', () => { if (this.sim.tabOpen || this.sim.codexOpen || this.sim.bagOpen || this.sim.pocketOpen) this.togglePanel(null); });
+    kb.on('keydown-ESC', () => { if (this.sim.edictOpen || this.sim.eventOpen) { this.closeExpansionPanels(); return; } if (this.sim.tabOpen || this.sim.codexOpen || this.sim.bagOpen || this.sim.pocketOpen) this.togglePanel(null); });
     kb.on('keydown-K', (e: KeyboardEvent) => { if (!e.repeat && !this.sim.dead && !this.sim.isPaused()) { this.sim.keyK = true; this.sim.secBuffer = buf(); } });
     kb.on('keyup-K', () => { this.sim.keyK = false; });
     kb.on('keydown-J', queueAttack);
@@ -427,6 +457,8 @@ export class GameScene extends Phaser.Scene {
       if (this.sim.isPaused()) {
         if (this.sim.bagOpen) { this.bagPointer(p.button); return; }
         if (this.sim.codexOpen) { this.codexClick(); return; }
+        if (this.sim.edictOpen) { this.edictClick(); return; }
+        if (this.sim.eventOpen) { this.eventClick(); return; }
         if (this.sim.pocketOpen) { this.pocketClick(); return; }
         if (p.button === 0 && this.sim.choice.open) {
           const w = this.sim.cursorWorld!;
@@ -516,6 +548,20 @@ export class GameScene extends Phaser.Scene {
       rollOffer: (seed, floor, roomId, source) => rollOffer(seed, floor, roomId, source, source === 'guardian' ? this.sim.tuning.cards.guardianWeights : this.sim.tuning.cards.offerWeights),
       exitTile: () => this.sim.findMarker('X'),
       pageTile: () => this.sim.findMarker('T'),
+      // M3 4.5 expansion hooks
+      setClears: (n: number | null) => { this.sim.clearsOverride = n; },
+      setGold: (n: number) => { this.sim.gold = n; },
+      setMeta: (m: Partial<{ clears: number; bestInk: number }>) => { this.sim.meta = { ...loadMeta(), ...m }; saveMeta(this.sim.meta); this.sim.clearsOverride = null; },
+      setEdicts: (lv: number[]) => { this.sim.edictSel = clampEdicts(lv); this.sim.meta.edicts = [...this.sim.edictSel]; saveMeta(this.sim.meta); },
+      openEdicts: () => this.openEdicts(),
+      closeExpansion: () => this.closeExpansionPanels(),
+      interact: () => this.sim.interact(),
+      buyShop: (i: number) => this.sim.buyShop(i),
+      exchangeCard: (id: string) => this.sim.exchangeCard(id),
+      openSealed: () => this.sim.openSealed(),
+      expansionInfo: () => this.expansionInfo(),
+      makeElite: (i: number, affix: 'thick' | 'wet') => { const e = this.sim.enemies[i]; if (e) this.sim.makeElite(e, affix); },
+      setFloorMs: (ms: number) => { this.sim.floorMs = ms; },
     };
 
     this.sim.restart();
@@ -866,6 +912,7 @@ export class GameScene extends Phaser.Scene {
   private togglePanel(which: 'tab' | 'codex' | 'bag' | 'pocket' | null): void {
     if (which && this.sim.choice.open) return;
     if (which === 'bag' && (this.sim.dead || this.sim.won)) return;
+    if (this.sim.edictOpen || this.sim.eventOpen) this.closeExpansionPanels();
     const wasTab = this.sim.tabOpen, wasCodex = this.sim.codexOpen, wasBag = this.sim.bagOpen, wasPocket = this.sim.pocketOpen;
     this.sim.pocketOpen = which === 'pocket' && !wasPocket;
     this.pocketRects = [];
@@ -893,7 +940,7 @@ export class GameScene extends Phaser.Scene {
   private buildPocketPanel(): void {
     this.panelUi?.destroy();
     const items: Phaser.GameObjects.GameObject[] = [];
-    const max = this.sim.tuning.cards.carryMax ?? 3;
+    const max = this.sim.carryMax();
     const carry = carriedCards(this.sim.pocket, max);
     items.push(this.add.rectangle(400, 240, 760, 440, 0x0c0814, 0.96).setStrokeStyle(3, 0xffd27a));
     items.push(this.add.text(400, 40, `指定口袋（永久保留）  ${this.sim.pocket.owned.length} 張`, { fontFamily: FONT, fontSize: '22px', color: '#ffd27a', fontStyle: 'bold' }).setOrigin(0.5));
@@ -920,11 +967,22 @@ export class GameScene extends Phaser.Scene {
     const note = this.canApplyCarryNow() ? '在第 1 層起點房間關閉面板會立即重新開局，套用新的手牌' : '更改會在下一局開始時生效';
     items.push(this.add.text(400, 426, `已選攜帶 ${carry.length}/${max}    ${note}`, { fontFamily: FONT, fontSize: '13px', color: '#7fffd4' }).setOrigin(0.5));
     items.push(this.add.text(400, 446, 'P / Esc 關閉    （攜帶上限可在 tuning.cards.carryMax 調整）', { fontFamily: FONT, fontSize: '11px', color: '#8a7a9a' }).setOrigin(0.5));
+    this.pocketTabRects = [];
+    if (this.sim.edictsUnlocked()) {
+      items.push(this.add.rectangle(690, 40, 120, 26, 0x2a2238, 1).setStrokeStyle(2, 0xc9a24a));
+      items.push(this.add.text(690, 40, '禁書令 ▸', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', fontStyle: 'bold' }).setOrigin(0.5));
+      this.pocketTabRects.push({ page: 'edict', x: 630, y: 27, w: 120, h: 26 });
+    }
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
   }
 
   private pocketClick(): void {
     const w = this.sim.cursorWorld; if (!w) return;
+    if (this.pocketTabRects.some((r) => w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h)) {
+      this.togglePanel(null);
+      this.openEdicts();
+      return;
+    }
     const hit = this.pocketRects.find((r) => w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h);
     if (!hit) return;
     this.sim.toggleCarry(hit.id);
@@ -1673,6 +1731,7 @@ export class GameScene extends Phaser.Scene {
     this.drawAimAndSlash();
     this.drawFx();
     this.drawStatusOverlays();
+    this.drawExpansion();
     this.renderStatusHud();
 
     this.projectiles?.sync([...this.sim.bolts, ...this.sim.playerBolts]);
@@ -1883,7 +1942,7 @@ export class GameScene extends Phaser.Scene {
       case 'guardian': {
         const pats = this.sim.guardPatterns(e);
         const p = pats[(e.st === 'wind' || e.st === 'act' ? e.pat - 1 + pats.length * 10 : e.pat) % pats.length]; // winding: this move; otherwise: the next one
-        kind = p; inf = p === 'charge' ? 'contact' : p;
+        kind = p === 'rain' ? 'slam' : p; inf = p === 'charge' ? 'contact' : p === 'rain' ? 'slam' : p;
         n = p === 'ring' ? (d.ringCount ?? 10) + (e.phase2 ? (d.phase2RingExtra ?? 0) : 0) : 1;
         const mult = e.phase2 ? (d.phase2PauseMult ?? 0.6) : 1;
         ready = alert ? 1 : e.st === 'move' ? Math.max(0, Math.min(1, e.stT / Math.max(1, (d.pauseMs ?? 1400) * e.cdm * mult))) : 0;
@@ -2218,8 +2277,276 @@ export class GameScene extends Phaser.Scene {
       },
       status: this.sim.enemies.map((e) => ({ id: e.id, burnMs: e.fx.left('burn'), soakMs: e.fx.left('slow'), list: e.fx.list.map((s) => ({ id: s.id, leftMs: s.left, stacks: s.stacks })) })),
       tuning: this.sim.tuning,
+      expansion: this.expansionInfo(),
     };
   }
+
+
+  // ================================================================== M3 4.5 expansion UI
+  private openEdicts(): void {
+    if (this.sim.choice.open || this.sim.dead || this.sim.won) return;
+    this.togglePanel(null);
+    this.sim.edictOpen = true;
+    this.sim.mouseDown = false; this.sim.attackBuffer = 0;
+    this.buildEdictPanel();
+  }
+
+  private closeExpansionPanels(): void {
+    const wasEdict = this.sim.edictOpen;
+    this.sim.edictOpen = false; this.sim.eventOpen = null;
+    this.panelUi?.destroy(); this.panelUi = null;
+    this.edictRects = []; this.eventRects = [];
+    // changing clauses in the floor-1 start room restarts so they apply right away (same rule as the 指定口袋 carry)
+    if (wasEdict && this.edictDirty && this.canApplyCarryNow()) { this.edictDirty = false; this.sim.restart(); }
+  }
+
+  private changeEdict(i: number, dir: number): void {
+    if (!this.sim.edictsUnlocked() || !this.sim.inStartRoom()) return;
+    const lv = [...this.sim.edictSel];
+    lv[i] = Math.max(0, Math.min(EDICTS[i].max, (lv[i] ?? 0) + dir));
+    if (lv[i] === this.sim.edictSel[i]) return;
+    this.sim.edictSel = lv;
+    this.sim.meta.edicts = [...lv];
+    saveMeta(this.sim.meta);
+    this.edictDirty = true;
+    this.buildEdictPanel();
+  }
+
+  private buildEdictPanel(): void {
+    this.panelUi?.destroy();
+    const items: Phaser.GameObjects.GameObject[] = [];
+    this.edictRects = [];
+    const unlocked = this.sim.edictsUnlocked();
+    const sel = clampEdicts(this.sim.edictSel);
+    const ink = inkOf(sel);
+    // paper sheet
+    items.push(this.add.rectangle(400, 240, 770, 456, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
+    items.push(this.add.rectangle(400, 240, 754, 440, 0x000000, 0).setStrokeStyle(1, 0xb8a67e));
+    items.push(this.add.text(400, 30, '借閱櫃台 · 禁書令', { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+    // ink bottle: fill grows with 墨度
+    const bg = this.add.graphics();
+    bg.fillStyle(0xf8f2e2, 1).fillRoundedRect(44, 20, 30, 40, 6);
+    bg.lineStyle(2, 0x5a4a3a, 1).strokeRoundedRect(44, 20, 30, 40, 6);
+    bg.fillStyle(0x3a2a1a, 1).fillRect(53, 13, 12, 8);
+    const fh = 32 * Math.min(1, ink / 36);
+    bg.fillStyle(0x1d2a4a, 0.92).fillRect(47, 57 - fh, 24, fh);
+    items.push(bg);
+    items.push(this.add.text(84, 40, `墨度 ${ink} / ${EDICT_MAX_INK}`, { fontFamily: FONT, fontSize: '18px', color: '#1d2a4a', fontStyle: 'bold' }).setOrigin(0, 0.5));
+    items.push(this.add.text(756, 32, `最高墨度通關 ${this.sim.meta.bestInk}`, { fontFamily: FONT, fontSize: '13px', color: '#5a4a3a' }).setOrigin(1, 0.5));
+    const badges = PAPER_REWARDS.filter((b) => this.sim.meta.badges.includes(b.id)).map((b) => b.name);
+    items.push(this.add.text(756, 50, badges.length ? `外觀：${badges.join('、')}` : '獎勵只有隱藏內容與外觀，不加戰鬥數值', { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(1, 0.5));
+    if (!unlocked) {
+      items.push(this.add.text(400, 230, '禁書令尚未開放。\n第一次通關後，就能在借閱櫃台挑選條款。', { fontFamily: FONT, fontSize: '18px', color: '#5a4a3a', align: 'center', lineSpacing: 8 }).setOrigin(0.5));
+    } else {
+      const canEdit = this.sim.inStartRoom();
+      EDICTS.forEach((ed, i) => {
+        const col = i < 8 ? 0 : 1, row = i < 8 ? i : i - 8;
+        const x = 26 + col * 378, y = 66 + row * 42;
+        const lv = sel[i];
+        items.push(this.add.rectangle(x + 184, y + 19, 368, 38, lv > 0 ? 0xf8f0d8 : 0xf6efdc, 1).setStrokeStyle(lv > 0 ? 2 : 1, lv > 0 ? 0x8a6a3a : 0xc8b890));
+        items.push(this.add.text(x + 8, y + 3, `${i + 1}. ${ed.name}`, { fontFamily: FONT, fontSize: '13px', color: '#2a2018', fontStyle: 'bold' }));
+        items.push(this.add.text(x + 8, y + 20, lv > 0 ? ed.desc[lv - 1] : ed.desc[0], { fontFamily: FONT, fontSize: '10px', color: lv > 0 ? '#3a4a7a' : '#8a7a66' }));
+        // level pips
+        for (let k = 0; k < ed.max; k++) items.push(this.add.rectangle(x + 236 + k * 11, y + 11, 8, 8, k < lv ? 0x1d2a4a : 0xd8ccb0).setStrokeStyle(1, 0x6a5a48));
+        items.push(this.add.text(x + 212, y + 10, '◀', { fontFamily: FONT, fontSize: '15px', color: canEdit && lv > 0 ? '#3a2a1a' : '#b8a890' }).setOrigin(0.5));
+        items.push(this.add.text(x + 282, y + 10, '▶', { fontFamily: FONT, fontSize: '15px', color: canEdit && lv < ed.max ? '#3a2a1a' : '#b8a890' }).setOrigin(0.5));
+        items.push(this.add.text(x + 360, y + 27, `${lv * ed.ink} 墨度`, { fontFamily: FONT, fontSize: '10px', color: '#5a4a3a' }).setOrigin(1, 0.5));
+        this.edictRects.push({ i, dir: -1, x: x + 200, y: y - 1, w: 24, h: 24 }, { i, dir: 1, x: x + 270, y: y - 1, w: 24, h: 24 });
+      });
+      const note = this.sim.inStartRoom() ? '◀ ▶ 調整等級；關閉後在起點房間立即套用' : '只能在第 1 層起點房間更改條款';
+      items.push(this.add.text(400, 412, note, { fontFamily: FONT, fontSize: '12px', color: '#5a4a3a' }).setOrigin(0.5));
+    }
+    const ms = CONTENT_MILESTONES.filter((m) => this.sim.meta.bestInk >= m.ink).map((m) => m.name);
+    items.push(this.add.text(400, 432, `${ms.length ? `已解鎖內容：${ms.join('、')}    ` : ''}P / G / Esc 關閉`, { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(0.5));
+    this.panelUi = this.add.container(0, 0, items).setDepth(63);
+  }
+
+  private edictClick(): void {
+    const w = this.sim.cursorWorld; if (!w) return;
+    const hit = this.edictRects.find((r) => w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h);
+    if (hit) this.changeEdict(hit.i, hit.dir);
+  }
+
+  private buildEventPanel(): void {
+    this.panelUi?.destroy();
+    const ev = this.sim.eventOpen;
+    this.eventRects = [];
+    if (!ev) { this.panelUi = null; return; }
+    const items: Phaser.GameObjects.GameObject[] = [];
+    items.push(this.add.rectangle(400, 240, 560, 330, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
+    items.push(this.add.text(400, 104, EVENT_NAME[ev.kind], { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+    const txt = (x: number, y: number, t: string, size = 13, color = '#3a2a1a') => items.push(this.add.text(x, y, t, { fontFamily: FONT, fontSize: `${size}px`, color }).setOrigin(0.5));
+    if (ev.kind === 'shop') {
+      txt(400, 132, `用墨錠購買（目前 ${this.sim.gold} 墨錠）`, 13, '#5a4a3a');
+      const bought = this.sim.shopBought.get(`${ev.floor}:${ev.roomId}`) ?? new Set<number>();
+      this.sim.shopOffers(ev).forEach((o, i) => {
+        const x = 150 + i * 125, y = 160;
+        const gone = bought.has(i);
+        items.push(this.add.rectangle(x + 55, y + 90, 112, 180, 0xf8f2e2, 1).setStrokeStyle(2, 0xb8a67e));
+        if (o.kind === 'card') {
+          const c = cardById(o.id)!;
+          txt(x + 55, y + 30, c.icon, 26);
+          items.push(this.add.text(x + 55, y + 70, wrapCjk(c.name, 100, 13), { fontFamily: FONT, fontSize: '13px', color: '#2a2018', fontStyle: 'bold', align: 'center' }).setOrigin(0.5));
+          items.push(this.add.text(x + 55, y + 108, wrapCjk(c.desc, 100, 10), { fontFamily: FONT, fontSize: '10px', color: '#5a4a3a', align: 'center' }).setOrigin(0.5));
+        } else {
+          txt(x + 55, y + 40, o.kind === 'hp' ? '❤' : '✦', 26, o.kind === 'hp' ? '#4a7a4a' : '#4a6a9a');
+          txt(x + 55, y + 80, o.kind === 'hp' ? '補血藥水（Q）' : '體力藥水（E）', 12);
+        }
+        txt(x + 55, y + 158, gone ? '已售出' : `${o.price} 墨錠`, 13, gone ? '#8a7a66' : '#3a4a7a');
+        if (!gone) this.eventRects.push({ i, x, y, w: 112, h: 180 });
+      });
+    } else if (ev.kind === 'exchange') {
+      txt(400, 132, '丟掉 1 張一般卡，換 1 張同稀有度的隨機一般卡', 13, '#5a4a3a');
+      const list = this.sim.exchangeables();
+      if (!list.length) txt(400, 230, '目前沒有可以交換的一般卡', 15, '#8a7a66');
+      list.slice(0, 12).forEach((id, i) => {
+        const c = cardById(id)!;
+        const col = i % 3, row = Math.floor(i / 3);
+        const x = 150 + col * 170, y = 152 + row * 52;
+        items.push(this.add.rectangle(x + 80, y + 23, 160, 46, 0xf8f2e2, 1).setStrokeStyle(2, RARITY_COLOR[c.rarity]));
+        items.push(this.add.text(x + 80, y + 23, `${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '13px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5));
+        this.eventRects.push({ i, id, x, y, w: 160, h: 46 });
+      });
+    } else if (ev.kind === 'sealed') {
+      txt(400, 170, '花 1 點生命打開封印，裡面是一張熱鍵卡。', 15);
+      txt(400, 196, this.sim.hp <= 1 ? '生命只剩 1，打不開（不會因此倒下）' : `目前生命 ${this.sim.hp}`, 13, '#5a4a3a');
+      const ok = this.sim.hp > 1;
+      items.push(this.add.rectangle(400, 270, 180, 44, ok ? 0x3a4a7a : 0x8a8070, 1).setStrokeStyle(2, 0xc9b58a));
+      txt(400, 270, '花 1 生命打開', 15, '#f8f2e2');
+      if (ok) this.eventRects.push({ i: 0, x: 310, y: 248, w: 180, h: 44 });
+    }
+    txt(400, 384, 'G / Esc 關閉', 12, '#6a5a48');
+    this.panelUi = this.add.container(0, 0, items).setDepth(63);
+  }
+
+  private eventClick(): void {
+    const w = this.sim.cursorWorld; if (!w) return;
+    const ev = this.sim.eventOpen; if (!ev) return;
+    const hit = this.eventRects.find((r) => w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h);
+    if (!hit) return;
+    if (ev.kind === 'shop') this.sim.buyShop(hit.i);
+    else if (ev.kind === 'exchange' && hit.id) this.sim.exchangeCard(hit.id);
+    else if (ev.kind === 'sealed') this.sim.openSealed();
+    if (this.sim.eventOpen) this.buildEventPanel();
+  }
+
+  private expansionInfo() {
+    const s = this.sim;
+    s.eventHere();
+    const ev = s.mode === 'dungeon' && s.layout ? s.eventHere() : null;
+    return {
+      unlocked: s.edictsUnlocked(), clears: s.clearsCount(), meta: { clears: s.meta.clears, bestInk: s.meta.bestInk, bestByWeapon: { ...s.meta.bestByWeapon }, badges: [...s.meta.badges] },
+      selected: [...s.edictSel], active: [...s.edicts], ink: s.ink(), selectedInk: inkOf(clampEdicts(s.edictSel)), activeNames: activeEdictNames(s.edicts),
+      edictOpen: s.edictOpen, pocketCount: s.pocketCount(), unlocks: s.unlocks(), carryMax: s.carryMax(), binderMax: s.binderMax(),
+      counter: s.counterPos(), nearCounter: s.nearCounter(), inStartRoom: s.inStartRoom(),
+      events: s.events.map((e) => ({ ...e })),
+      eventHere: ev ? { ...ev, cleared: s.cleared.has(s.roomId) } : null, nearEvent: !!s.nearEvent(), eventOpen: s.eventOpen ? s.eventOpen.kind : null,
+      shopOffers: s.eventOpen?.kind === 'shop' ? s.shopOffers(s.eventOpen) : [],
+      challenge: s.challenge ? { kind: s.challenge.ev.kind, leftMs: Math.max(0, Math.round(s.challenge.left)), wave: s.challenge.ev.wave } : null,
+      inkPools: s.inkPools.map((p) => ({ x: p.x, y: p.y, r: p.r, warning: p.warn > 0, warnLeftMs: Math.max(0, Math.round(p.warn)), src: p.src })),
+      floorMs: Math.round(s.floorMs), tide: { ...s.tide },
+      variant: s.mode === 'dungeon' ? s.floorVariant() : 0, rosterB: s.mode === 'dungeon' && s.layout ? s.rosterB() : false, bossOpener2: s.bossOpener2(),
+      elites: s.enemies.filter((e) => e.elite).map((e) => ({ id: e.id, type: e.type, affix: e.elite, hp: e.hp, maxHp: e.maxHp })),
+      bossRain: s.enemies.find((e) => e.type === 'boss')?.rain?.map((c) => ({ ...c })) ?? null, bossGp: s.enemies.find((e) => e.type === 'boss')?.gp ?? null, armor: s.enemies.filter((e) => e.paperArmor !== undefined).map((e) => ({ id: e.id, armor: e.paperArmor, max: e.paperArmorMax })),
+      badgeVisible: !!this.inkBadge?.visible,
+    };
+  }
+
+  private drawExpansion(): void {
+    const s = this.sim;
+    const back = this.xBack.clear(), front = this.xFront.clear(), night = this.nightGfx.clear();
+    for (const t of this.xLabels) t.destroy();
+    this.xLabels = [];
+    if (s.mode !== 'dungeon' || !s.layout) { this.inkBadge.setVisible(false); this.promptText.setVisible(false); return; }
+    const label = (x: number, y: number, text: string, color = '#f4ecd0', size = 11) => {
+      this.xLabels.push(this.add.text(x, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, backgroundColor: '#120c1ccc' }).setOrigin(0.5, 0).setPadding(3, 0, 3, 0).setDepth(18.1));
+    };
+    // floor variant (visual only): subtle motif / tint differences, floor 1 stays the darkest
+    const v = s.floorVariant();
+    if (v > 0) {
+      const tint = v === 1 ? 0x3a4a6a : 0x6a5a3a;
+      back.fillStyle(tint, s.floor === 1 ? 0.05 : 0.08).fillRect(TILE, TILE, (COLS - 2) * TILE, (ROWS - 2) * TILE);
+      back.lineStyle(1, 0xf3ead2, s.floor === 1 ? 0.035 : 0.06);
+      const step = v === 1 ? 64 : 48;
+      if (v === 1) for (let x = TILE; x <= (COLS - 1) * TILE; x += step) back.lineBetween(x, TILE, x, (ROWS - 1) * TILE);
+      else for (let y = TILE; y <= (ROWS - 1) * TILE; y += step) back.lineBetween(TILE, y, (COLS - 1) * TILE, y);
+    }
+    // pools, tide, rain circles
+    const isNight = s.ev(15) > 0;
+    drawInkPools(back, s, isNight);
+    drawTide(back, s, TILE, COLS, ROWS);
+    drawRain(front, s, isNight);
+    // 借閱櫃台
+    const c = s.counterPos();
+    if (c) {
+      drawCounter(front, c.x, c.y, s.edictsUnlocked(), s.nearCounter());
+      label(c.x, c.y - 52, s.edictsUnlocked() ? '借閱櫃台' : '借閱櫃台（通關後開放）');
+    }
+    // room event prop
+    const ev = s.eventHere();
+    if (ev) {
+      drawEventProp(front, ev.kind, ev.x, ev.y, ev.used, !!s.nearEvent() && s.cleared.has(s.roomId), this.time.now);
+      const st = ev.kind === 'rain' || ev.kind === 'nest' ? (ev.state === 'idle' ? '' : ev.state === 'running' ? '（進行中）' : ev.state === 'done' ? '（完成）' : '（失敗）') : ev.used ? '（已使用）' : '';
+      label(ev.x, ev.y + 26, `${EVENT_NAME[ev.kind]}${st}`);
+    }
+    drawEnemyMarks(front, s, isNight);
+    for (const e of s.enemies) if (e.elite) {
+      const tx = e.x - e.def.size / 2 - 12, ty = e.y - e.def.size / 2 - 8;
+      this.xLabels.push(this.add.text(tx, ty, eliteLabel(e), { fontFamily: FONT, fontSize: '9px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5).setDepth(18.2));
+    }
+    if (isNight) {
+      drawNight(night, 800, 480);
+      // telegraphs stay bright: white outline over every telegraph
+      for (const e of s.enemies) {
+        const t = e.tele; if (!t) continue;
+        if (t.kind === 'circle') night.lineStyle(2, 0xffffff, 0.95).strokeCircle(t.x, t.y, t.r + 3);
+        else for (const a of t.angles) night.lineStyle(Math.max(2, t.w) + 3, 0xffffff, 0.35).lineBetween(e.x, e.y, e.x + Math.cos(a) * t.len, e.y + Math.sin(a) * t.len);
+      }
+      for (const tr of s.floorTraps) if (tr.phase === 'warn') night.lineStyle(2, 0xffffff, 0.9).strokeRect(tr.c * TILE - 2, tr.r * TILE - 2, TILE * tr.size + 4, TILE * tr.size + 4);
+    }
+    // prompt
+    let prompt = '';
+    if (!s.dead && !s.isPaused()) {
+      if (c && s.nearCounter()) prompt = 'P：翻開禁書令';
+      else if (ev && s.nearEvent()) {
+        if (!s.cleared.has(s.roomId)) prompt = '清除房間後可以查看';
+        else if ((ev.kind === 'rain' || ev.kind === 'nest') && ev.state === 'idle') prompt = `G：開始「${EVENT_NAME[ev.kind]}」${ev.kind === 'rain' ? '（限時 45 秒）' : '（較難的戰鬥）'}`;
+        else if (ev.used || ev.state !== 'idle') prompt = '';
+        else prompt = `G：查看「${EVENT_NAME[ev.kind]}」`;
+      }
+    }
+    this.promptText.setVisible(!!prompt);
+    if (prompt) this.promptText.setText(prompt).setPosition(s.px, s.py - 30);
+    // challenge timer
+    if (s.challenge && s.challenge.ev.kind === 'rain') {
+      label(400, 40, `落頁之雨  第 ${s.challenge.ev.wave} / 3 波  剩 ${Math.ceil(Math.max(0, s.challenge.left) / 1000)} 秒`, '#f4ecd0', 13);
+    } else if (s.ev(13) > 0 && s.tide.phase === 'off') {
+      const par = [0, 150000, 170000, 190000, 210000, 240000][Math.min(5, s.floor)] ?? 240000;
+      label(400, 40, `閉館倒數 ${Math.max(0, Math.ceil((par - s.floorMs) / 1000))} 秒`, '#e8e0ff', 11);
+    }
+    // 墨度 badge top-left
+    const ink = s.ink();
+    this.inkBadge.setVisible(ink > 0);
+    // sit below the top-left status chips (y 36, e.g. 疲憊) only while one is shown
+    this.inkBadge.setY((!s.dead && (s.pst.list.length > 0 || s.ward > 0)) ? 68 : 56);
+    if (ink > 0) {
+      const t = `墨度 ${ink}`;
+      this.inkBadgeText.setText(t);
+      const w = this.inkBadgeText.width + 30;
+      const g = this.inkBadge.list[0] as Phaser.GameObjects.Graphics;
+      g.clear();
+      g.fillStyle(0x120c1c, 0.85).fillRoundedRect(0, -10, w, 20, 6);
+      g.lineStyle(1.5, 0xc9b58a, 1).strokeRoundedRect(0, -10, w, 20, 6);
+      g.fillStyle(0xf3ead2, 1).fillRoundedRect(6, -7, 11, 14, 3);
+      g.fillStyle(0x1d2a4a, 1).fillRoundedRect(7.5, -3, 8, 9, 2);
+    }
+    // event panel rebuild when opened
+    if (s.eventOpen && !this.panelUi) this.buildEventPanel();
+    if (!s.eventOpen && !s.edictOpen && this.panelUi && (this.eventRects.length || this.edictRects.length) && !s.pocketOpen && !s.tabOpen && !s.codexOpen && !s.bagOpen) { this.panelUi.destroy(); this.panelUi = null; this.eventRects = []; this.edictRects = []; }
+    if (s.eventOpen && this.eventPanelFor !== s.eventOpen) { this.eventPanelFor = s.eventOpen; this.buildEventPanel(); }
+    if (!s.eventOpen) this.eventPanelFor = null;
+  }
+  private eventPanelFor: unknown = null;
 
 }
 

@@ -64,7 +64,7 @@ export class HeroSprite {
       layers.push(this.hand); scene.textures.get(meta.hand).setFilter(Phaser.Textures.FilterMode.LINEAR);
     }
     layers.push(this.weapon);
-    this.root = scene.add.container(0, 0, layers).setDepth(6);
+    this.root = scene.add.container(0, 0, layers).setDepth(6).setData('vp', 'feet');
     this.info.w = meta.texture[0] * this.k; this.info.h = meta.texture[1] * this.k;
     // crisp downscale of a 2.5x texture
     for (const k of ['hero-body', 'hero-head', 'hero-weapon']) scene.textures.get(k).setFilter(Phaser.Textures.FilterMode.LINEAR);

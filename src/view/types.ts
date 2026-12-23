@@ -15,6 +15,7 @@ export type RenderMode = '2d' | 'null' | 'billboard' | '3d';
 export interface ViewContext {
   nowMs: number;     // presentation clock (ms) for idle breathing, blinking etc. - never fed back into the sim
   debug: boolean;    // F3 overlay on (show true hitboxes)
+  softHitFlash?: boolean;  // 巨型書 (2026-12-24): warm parchment hurt tint instead of the solid white fill flash
 }
 
 export interface EntityView {

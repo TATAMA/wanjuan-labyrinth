@@ -106,11 +106,10 @@ export const TRAP_INFO: Array<{ kind: TrapKind; name: string; from: number; desc
 ];
 export type ChoiceSource = 'treasure' | 'guardian' | 'test' | 'clear' | 'event';
 export interface ItemDrop { roomId: number; x: number; y: number; itemId: string }
-/** Start room, floor 1: the three core weapons always; two of the four newer ones rotate in per run (seeded), on two more pedestals. */
-export const CORE_PEDESTALS: Array<{ weapon: WeaponId; c: number; r: number }> = [
-  { weapon: 'quill', c: 14, r: 11 }, { weapon: 'tome', c: 16, r: 11 }, { weapon: 'pen', c: 18, r: 11 },
-];
-export const EXTRA_PEDESTAL_COLS = [12, 10];
+/** Start room, floor 1 (2026-12-24, user: 開場武器改只有3樣隨機): 3 distinct weapons picked per run from the run seed,
+ *  evenly spaced on row 11 (columns 11 / 15.5 / 20). A ?weapon=X start always has X among the three. */
+export const START_PEDESTAL_COLS = [11, 15.5, 20];
+export const START_PEDESTAL_ROW = 11;
 
 export const lerpColor = (a: number, b: number, t: number): number => {
   const r = ((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t, g = ((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t, bl = (a & 255) * (1 - t) + (b & 255) * t;

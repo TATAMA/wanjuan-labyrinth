@@ -32,7 +32,7 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
+  const q = await page.evaluate(([x, y]) => window.__GAME_TEST__.proj(x, y), [wx, wy]); return { x: b.left + (q.x * b.width) / 800, y: b.top + (q.y * b.height) / 568 };   // 3/4 view
 };
 const aimAt = async (wx, wy) => { const p = await toScreen(wx, wy); await page.mouse.move(p.x, p.y); await sleep(40); };
 const tap = async (ms = 60) => { await page.mouse.down(); await sleep(ms); await page.mouse.up(); };
@@ -309,12 +309,11 @@ try {
   // ================================================================ weapons: pedestals / codex of weapons
   const peds = [];
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) { await load(`seed=${seed}`); peds.push((await S()).cards.pedestals.map((p) => p.weapon).sort().join(',')); }
-  const extras = peds.map((p) => p.split(',').filter((w) => !['quill', 'tome', 'pen'].includes(w)));
-  check('start room: 3 core pedestals + 2 rotating new weapons (seeded)', peds.every((p) => p.split(',').length === 5) && extras.every((e) => e.length === 2) && new Set(peds).size >= 3, [...new Set(peds)].join(' | '));
+  check('start room: 3 distinct random weapons per run (seeded; different seeds differ)', peds.every((p) => p.split(',').length === 3 && new Set(p.split(',')).size === 3) && new Set(peds).size >= 3, [...new Set(peds)].join(' | '));
   await load('seed=1');
-  const ped = (await S()).cards.pedestals.find((p) => !['quill', 'tome', 'pen'].includes(p.weapon));
+  const ped = (await S()).cards.pedestals.find((p) => p.weapon !== 'quill');
   await H((g, x, y) => g.teleportPlayer(x, y), ped.x, ped.y); await sleep(250); a = await S();
-  check('walking onto a new-weapon pedestal equips it; codex records it', a.weapon.id === ped.weapon && a.cards.codex.weapons.collected.includes(ped.weapon), `${ped.weapon} -> ${a.weapon.id}`);
+  check('walking onto a start-room pedestal equips it; codex records it', a.weapon.id === ped.weapon && a.cards.codex.weapons.collected.includes(ped.weapon), `${ped.weapon} -> ${a.weapon.id}`);
   await page.screenshot({ path: `${OUT}/m27-start-room.png` });
   const keepKey = await page.evaluate(() => localStorage.getItem('wanjuan.weapons.v1'));
   await load('seed=1'); a = await S();

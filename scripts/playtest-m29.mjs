@@ -30,7 +30,7 @@ const api = (page) => ({
   S: async () => { await sleep(45); return page.evaluate(() => JSON.parse(JSON.stringify(window.__GAME_STATE__))); },
   H: (fn, ...args) => page.evaluate(([src, a]) => (0, eval)(src)(window.__GAME_TEST__, ...a), [fn.toString(), args]),
   load: async (qs) => { await page.goto(`${base}?${qs}`); await page.waitForFunction(() => window.__GAME_STATE__?.ready === true, null, { timeout: 20000 }); await sleep(300); },
-  aimAt: async (wx, wy) => { const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); await page.mouse.move(b.left + (wx * b.width) / 800, b.top + (wy * b.height) / 568); await sleep(40); },
+  aimAt: async (wx, wy) => { const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); const q = await page.evaluate(([x, y]) => window.__GAME_TEST__.proj(x, y), [wx, wy]); await page.mouse.move(b.left + (q.x * b.width) / 800, b.top + (q.y * b.height) / 568); await sleep(40); },   // 3/4 view
   crop: async (name, wx, wy, w = 120, h = 120) => { if (!SHOTS) return; const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); const k = b.width / 800; await page.screenshot({ path: `${SHOTS}/${name}`, clip: { x: b.left + (wx - w / 2) * k, y: b.top + (wy - h / 2) * k, width: w * k, height: h * k } }); },
   full: async (name) => { if (!SHOTS) return; const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); await page.screenshot({ path: `${SHOTS}/${name}`, clip: b }); },
 });

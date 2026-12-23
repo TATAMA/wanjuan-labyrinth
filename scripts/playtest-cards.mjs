@@ -31,7 +31,7 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
+  const q = await page.evaluate(([x, y]) => window.__GAME_TEST__.proj(x, y), [wx, wy]); return { x: b.left + (q.x * b.width) / 800, y: b.top + (q.y * b.height) / 568 };   // 3/4 view
 };
 const aimAt = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
@@ -279,16 +279,16 @@ try {
   const SEED = 4242;
   await load(`seed=${SEED}`);
   s = await S();
-  check('start room has the 3 core weapon pedestals (+2 rotating extras); run starts with 羽毛筆短劍', s.cards.pedestals.length === 5 && ['quill', 'tome', 'pen'].every((w) => s.cards.pedestals.some((p) => p.weapon === w)) && s.weapon.id === 'quill', s.cards.pedestals.map((p) => p.weapon).join(','));
-  const pedTome = s.cards.pedestals.find((p) => p.weapon === 'tome');
-  await H((g, x, y) => g.teleportPlayer(x, y), pedTome.x, pedTome.y);
+  check('start room has 3 distinct random weapon pedestals (2026-12-24); run starts with 羽毛筆短劍', s.cards.pedestals.length === 3 && new Set(s.cards.pedestals.map((p) => p.weapon)).size === 3 && s.weapon.id === 'quill', s.cards.pedestals.map((p) => p.weapon).join(','));
+  const pedA = s.cards.pedestals.find((p) => p.weapon !== 'quill') ?? s.cards.pedestals[0];
+  await H((g, x, y) => g.teleportPlayer(x, y), pedA.x, pedA.y);
   await sleep(120);
   s = await S();
-  check('walking onto a pedestal equips that weapon (巨型精裝書)', s.weapon.id === 'tome', s.weapon.id);
-  const pedPen = s.cards.pedestals.find((p) => p.weapon === 'pen');
-  await H((g, x, y) => g.teleportPlayer(x, y), pedPen.x, pedPen.y);
+  check(`walking onto a pedestal equips that weapon (${pedA.weapon})`, s.weapon.id === pedA.weapon, s.weapon.id);
+  const pedB = s.cards.pedestals.find((p) => p.weapon !== pedA.weapon);
+  await H((g, x, y) => g.teleportPlayer(x, y), pedB.x, pedB.y);
   await sleep(120);
-  check('another pedestal swaps again (墨水筆)', (await S()).weapon.id === 'pen');
+  check(`another pedestal swaps again (${pedB.weapon})`, (await S()).weapon.id === pedB.weapon);
   await page.screenshot({ path: `${OUT}/m2-start-pedestals.png` });
 
   const tr0 = s.dungeon.rooms.find((r) => r.type === 'treasure');

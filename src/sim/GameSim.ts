@@ -26,7 +26,7 @@ export const POTION_IDS = ['hp', 'stamina'];
 import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
 
 import {
-  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, GuardPat, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, CORE_PEDESTALS, EXTRA_PEDESTAL_COLS, lerpColor, GameState,
+  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, GuardPat, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, START_PEDESTAL_COLS, START_PEDESTAL_ROW, lerpColor, GameState,
 } from './defs';
 import { EventBus } from './events';
 import { clamp, degToRad, wrapAngle, linear, radToDeg, hexColor } from './math';
@@ -2446,16 +2446,17 @@ export class GameSim {
 
   pedestalsHere(): Array<{ weapon: WeaponId; x: number; y: number }> {
     if (this.mode !== 'dungeon' || !this.layout || this.floor !== 1 || this.roomId !== this.layout.startId) return [];
-    return [
-      ...CORE_PEDESTALS.map((p) => ({ weapon: p.weapon, x: (p.c + 0.5) * TILE, y: (p.r + 0.5) * TILE })),
-      ...this.extraPed.map((w, i) => ({ weapon: w, x: (EXTRA_PEDESTAL_COLS[i] + 0.5) * TILE, y: 11.5 * TILE })),
-    ];
+    return this.extraPed.map((w, i) => ({ weapon: w, x: (START_PEDESTAL_COLS[i] + 0.5) * TILE, y: (START_PEDESTAL_ROW + 0.5) * TILE }));
   }
 
-  /** Two of the four newer weapons are on pedestals in the start room this run (seeded by the run seed). */
+  /** 3 distinct weapons on the start-room pedestals this run (seeded by the run seed); ?weapon=X is always included. */
   rollPedestalExtras(): WeaponId[] {
-    const rng = rewardRng(this.seed, 0, 0, 'pedestals'), pool = [...EXTRA_WEAPONS], out: WeaponId[] = [];
-    for (let i = 0; i < 2; i++) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    const rng = rewardRng(this.seed, 0, 0, 'pedestals'), pool = [...WEAPON_IDS], out: WeaponId[] = [];
+    for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    const forced = this.urlWeapon;
+    if (forced && (WEAPON_IDS as string[]).includes(forced) && !out.includes(forced)) out[Math.floor(rng() * 3)] = forced;
+    // shuffle the left-to-right order so the forced weapon is not always in one slot
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
     return out;
   }
 

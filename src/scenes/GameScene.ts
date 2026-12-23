@@ -20,7 +20,7 @@ import { FlowField, UNREACHABLE } from '../dungeon/pathfind';
 import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
 
 import {
-  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, CORE_PEDESTALS, EXTRA_PEDESTAL_COLS, lerpColor, GameState,
+  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, lerpColor, GameState,
 } from '../sim/defs';
 import { GameSim, type StepResult } from '../sim/GameSim';
 import type { SimEvent } from '../sim/events';
@@ -38,6 +38,7 @@ import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, ink
 import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
 
 import { HUD_STRIP, RES } from '../view/res';
+import { ProjGfx, proj, projX, projY, unproj, scaleAt, TOP, BOTTOM, KY, S_BACK, S_FRONT, ROOM_W, ROOM_H } from '../view/viewProj';
 /** Bottom HUD margin: rows moved from the room (y 428 / 464) into the strip below the room (room bottom = 480). */
 const HUD_ROW1 = 480 + 22, HUD_ROW2 = 480 + 62, HUD_DY1 = HUD_ROW1 - 428, HUD_DY2 = HUD_ROW2 - 464;
 import { MoveKeys } from '../view/moveKeys';
@@ -170,6 +171,8 @@ export class GameScene extends Phaser.Scene {
   private propGfx!: Phaser.GameObjects.Graphics;
   private ambient: Ambient | null = null;
   private floorTex: Phaser.GameObjects.TileSprite | null = null;
+  private floorMesh: Phaser.GameObjects.Mesh2D | null = null;
+  private backdropGfx!: Phaser.GameObjects.Graphics;
   private moveKeys!: MoveKeys;
   private spaceByPhaser = 0;
   private wheelSel = 0; private wheelAcc = 0; private wheelLock = false; private wheelLast = -1e9; private wheelSteps = 0;
@@ -315,7 +318,8 @@ export class GameScene extends Phaser.Scene {
     this.sim.bus.on((e) => this.onSimEvent(e));
     this.aimGfx = this.add.graphics().setDepth(7);
     this.slashGfx = this.add.graphics().setDepth(8);
-    this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7);
+    this.setupViewProjection();
+    this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7).setData('vp', 'label');
 
     this.add.text(12, 5, 'HP', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
     this.hudText = this.add.text(150, 5, '', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8', backgroundColor: '#14101c' }).setDepth(20).setPadding(4, 1, 4, 1);
@@ -382,13 +386,13 @@ export class GameScene extends Phaser.Scene {
 
     const hintBg = this.add.rectangle(0, 0, 520, 184, 0x120c1c, 0.94).setStrokeStyle(3, 0xc9a24a);
     const hintTitle = this.add.text(0, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上右下台座換武器\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
     this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
     this.inkBadgeText = this.add.text(24, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#e8e0ff', fontStyle: 'bold' }).setOrigin(0, 0.5);
     const inkG = this.add.graphics();
     this.inkBadge = this.add.container(8, 56, [inkG, this.inkBadgeText]).setDepth(20).setVisible(false);
-    this.promptText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5, 1).setPadding(4, 1, 4, 1).setDepth(33).setVisible(false);
+    this.promptText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5, 1).setPadding(4, 1, 4, 1).setDepth(33).setVisible(false).setData('vp', 'label');
     this.tooltip = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', backgroundColor: '#120c1cee', wordWrap: { width: 230, useAdvancedWrap: true } })
       .setPadding(6, 4, 6, 4).setDepth(58).setVisible(false);
 
@@ -448,7 +452,9 @@ export class GameScene extends Phaser.Scene {
     // mouse: moving = aim (full 360°); left button = attack; holding it repeats at the cooldown (tuning.attack.holdRepeat)
     const readCursor = (p: Phaser.Input.Pointer) => {
       const w = this.cameras.main.getWorldPoint(p.x, p.y);
-      this.sim.cursorWorld = { x: w.x, y: w.y };
+      // 3/4 view: panels are flat 2D (screen coords); in play the pointer is mapped back onto the tilted floor (exact inverse)
+      const u = this.sim.isPaused() ? { x: w.x, y: w.y } : unproj(w.x, w.y);
+      this.sim.cursorWorld = { x: u.x, y: u.y };
       this.sim.mouseSeen = true;
     };
     this.input.on('pointermove', readCursor);
@@ -493,6 +499,8 @@ export class GameScene extends Phaser.Scene {
       teleportEnemy: (x, y) => { const e = this.sim.enemies[0]; if (e) { e.x = x; e.y = y; } },
       setEnemyChase: (on) => { this.sim.enemyChase = on; },
       reset: () => this.sim.restart(),
+      proj: (x: number, y: number) => proj(x, y),
+      unproj: (sx: number, sy: number) => unproj(sx, sy),
       generate: (seed, floor) => generateFloor(seed, floor),
       checkLayout: (seed, floor) => checkLayout(generateFloor(seed, floor)),
       validateTemplates: () => TEMPLATES.map((t) => ({ id: t.id, errors: validateTemplate(t) })),
@@ -613,7 +621,8 @@ export class GameScene extends Phaser.Scene {
     for (const b of this.sim.bolts) pts.push({ x: b.x, y: b.y, r: 10 });
     for (const t of this.sim.floorTraps) if (t.phase === 'warn' || t.phase === 'active' || t.kind === 'pool') pts.push({ x: t.x, y: t.y, r: t.kind === 'vent' ? this.sim.tuning.traps.vent.radiusPx : 16 * (t.size ?? 1) });
     for (const im of this.fadePieces) {
-      const b = im.getBounds();
+      const sb = im.getData('simBounds') as { x: number; y: number; w: number; h: number };
+      const b = { x: sb.x, y: sb.y, right: sb.x + sb.w, bottom: sb.y + sb.h };
       const hit = pts.some((p) => p.x + p.r > b.x && p.x - p.r < b.right && p.y + p.r > b.y && p.y - p.r < b.bottom);
       const want = hit ? 0.3 : 1;
       im.setAlpha(im.alpha + (want - im.alpha) * 0.35);
@@ -1160,19 +1169,25 @@ export class GameScene extends Phaser.Scene {
 
   private floatText(x: number, y: number, s: string, color: string): void {
     if (this.sim.quiet) return;
-    const t = this.add.text(x, y, s, { fontFamily: FONT, fontSize: '13px', color, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
-    this.tweens.add({ targets: t, y: y - 18, alpha: 0, duration: 600, onComplete: () => t.destroy() });
+    const sp = proj(x, y);
+    const t = this.add.text(sp.x, sp.y, s, { fontFamily: FONT, fontSize: '13px', color, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
+    this.tweens.add({ targets: t, y: sp.y - 18, alpha: 0, duration: 600, onComplete: () => t.destroy() });
   }
 
   private fxBurst(x: number, y: number, r: number, color: number): void {
     if (this.sim.quiet) return;
-    const c = this.add.circle(x, y, r, color, 0.35).setStrokeStyle(2, color, 0.9).setDepth(9);
-    c.setScale(0.4);
-    this.tweens.add({ targets: c, scale: 1, alpha: 0, duration: 240, onComplete: () => c.destroy() });
+    const sp = proj(x, y), sc = scaleAt(y);
+    const c = this.add.circle(sp.x, sp.y, r, color, 0.35).setStrokeStyle(2, color, 0.9).setDepth(9);
+    // 巨型書 重壓 burst (radius = slam radius, gold): soft paper dust instead of a big opaque gold disc
+    const tomeBurst = color === 0xd9a441 && r >= 50;
+    if (tomeBurst) c.setFillStyle(0xdcc9a2, 0.14).setStrokeStyle(2, 0xe6d6b4, 0.35);
+    c.setScale(0.4 * sc, 0.4 * KY);
+    this.tweens.add({ targets: c, scaleX: sc, scaleY: KY, alpha: 0, duration: tomeBurst ? 320 : 240, onComplete: () => c.destroy() });
   }
 
   private spawnHitSpark(x: number, y: number): void {
-    const spark = this.add.star(x, y, 6, 4, 12, 0xfff3b0, 1).setDepth(9);
+    const sp = proj(x, y);
+    const spark = this.add.star(sp.x, sp.y, 6, 4, 12, 0xfff3b0, 1).setDepth(9);
     this.tweens.add({ targets: spark, scale: 2.2, alpha: 0, angle: 40, duration: 180, onComplete: () => spark.destroy() });
   }
 
@@ -1222,6 +1237,7 @@ export class GameScene extends Phaser.Scene {
     const prog = 1 - this.sim.attackSwing / this.sim.attackSwingTotal; // 0 -> 1
     const sa = Math.atan2(this.sim.attackDir.y, this.sim.attackDir.x);
     const alpha = prog < 0.7 ? 1 : 1 - (prog - 0.7) / 0.3;
+    if (this.sim.weaponId === 'tome') { this.drawTomeSweep(sg, prog, sa); return; }
     if (this.sim.weaponId === 'pen' || this.sim.weaponId === 'staff' || this.sim.weaponId === 'boomerang') {
       // muzzle splash at the nib / staff head / throwing hand
       const mx = this.sim.px + Math.cos(sa) * 16, my = this.sim.py + Math.sin(sa) * 16;
@@ -1249,15 +1265,14 @@ export class GameScene extends Phaser.Scene {
     const sw = this.sim.curSwing;
     const half = Phaser.Math.DegToRad(sw.arcDeg / 2);
     const lead = sa - half + 2 * half * Math.min(1, prog * 1.3);
-    const trail = this.sim.weaponId === 'tome' ? 120 : 70;
+    const trail = 70;   // (tome has its own soft sweep, see drawTomeSweep)
     const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(trail));
     const outer = sw.rangePx * this.sim.stats.rangeMult;
     const finisher = this.sim.weaponId === 'quill' && this.sim.comboStep === 2;
     let inner = this.sim.tuning.player.size / 2 + 4, fill = 0xfff6d8, edge = 0xffffff, lw = 3;
     if (this.sim.weaponId === 'scissors') { inner = outer - 12; fill = 0xe8f2ff; edge = 0xffffff; lw = 2; }
     if (this.sim.weaponId === 'quill') { inner = outer - (finisher ? 22 : 12); fill = finisher ? 0xffe9a8 : 0xbfe8ff; edge = finisher ? 0xfff2c0 : 0xe8f8ff; lw = finisher ? 4 : 2; }
-    if (this.sim.weaponId === 'tome') { fill = 0xd9a441; edge = 0x6b3d12; lw = 6; }
-    sg.fillStyle(fill, (this.sim.weaponId === 'tome' ? 0.6 : 0.75) * alpha);
+    sg.fillStyle(fill, 0.75 * alpha);
     sg.beginPath();
     sg.arc(this.sim.px, this.sim.py, outer, tail, lead, false);
     sg.arc(this.sim.px, this.sim.py, inner, lead, tail, true);
@@ -1273,11 +1288,50 @@ export class GameScene extends Phaser.Scene {
       sg.arc(this.sim.px, this.sim.py, outer + 6, tail, lead, false);
       sg.strokePath();
     }
-    if (this.sim.weaponId === 'tome') {
-      // the book itself at the leading edge
-      const bx = this.sim.px + Math.cos(lead) * (outer - 12), by = this.sim.py + Math.sin(lead) * (outer - 12);
-      sg.fillStyle(0x7a3e1a, alpha).fillRect(bx - 9, by - 11, 18, 22);
-      sg.lineStyle(2, 0xf0c060, alpha).strokeRect(bx - 9, by - 11, 18, 22);
+  }
+
+  /**
+   * 巨型書 (2026-12-24, user: 閃爍感太強不舒服): a soft papercraft page sweep instead of the old opaque gold arc (0.6 alpha)
+   * with a 6 px dark edge. Warm parchment / sepia bands, peak fill alpha <= 0.26, smooth fade in and out over the swing,
+   * a few trailing paper pages, the book drawn in muted tones, and a soft dust ring where the swing lands.
+   */
+  private tomeFx = { frames: 0, peakFill: 0, whiteFills: 0 };
+  private drawTomeSweep(sg: Phaser.GameObjects.Graphics, prog: number, sa: number): void {
+    this.tomeFx.frames++;
+    const sw = this.sim.curSwing, px = this.sim.px, py = this.sim.py;
+    const half = Phaser.Math.DegToRad(sw.arcDeg / 2);
+    const ease = (t: number) => 1 - (1 - t) * (1 - t);
+    const lead = sa - half + 2 * half * ease(Math.min(1, prog * 1.15));
+    const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(110));
+    const outer = sw.rangePx * this.sim.stats.rangeMult, inner = this.sim.tuning.player.size / 2 + 6;
+    // envelope: fade in over the first 25%, hold, fade out over the last 40%
+    const env = Math.min(1, prog / 0.25) * (prog < 0.6 ? 1 : Math.max(0, 1 - (prog - 0.6) / 0.4));
+    const e = env * env * (3 - 2 * env);
+    const band = (r0: number, r1: number, a0: number, a1: number, col: number, al: number) => {
+      if (a1 - a0 < 0.01 || al <= 0.003) return;
+      this.tomeFx.peakFill = Math.max(this.tomeFx.peakFill, al);
+      if (col === 0xffffff) this.tomeFx.whiteFills++;
+      sg.fillStyle(col, al).beginPath().arc(px, py, r1, a0, a1, false).arc(px, py, r0, a1, a0, true).closePath().fillPath();
+    };
+    // trailing pages (older positions of the sweep), faintest first
+    for (let i = 3; i >= 1; i--) {
+      const back = Phaser.Math.DegToRad(16 * i);
+      const l1 = lead - back, t1 = Math.max(sa - half, tail - back);
+      if (l1 <= sa - half + 0.02) continue;
+      band(outer - 16, outer - 4, t1, Math.min(l1, lead), 0xe9dcc0, 0.10 * e / i);
+    }
+    // main sweep: soft sepia body + warm parchment rim (no white, no dark hard edge)
+    band(inner, outer, tail, lead, 0xc9a36a, 0.20 * e);
+    band(outer - 9, outer, tail, lead, 0xf1e3c4, 0.26 * e);
+    // the book at the leading edge, muted leather and soft gold
+    const bx = px + Math.cos(lead) * (outer - 12), by = py + Math.sin(lead) * (outer - 12);
+    sg.fillStyle(0x7a4a26, 0.85 * e).fillRect(bx - 9, by - 11, 18, 22);
+    sg.lineStyle(1.5, 0xd8b878, 0.7 * e).strokeRect(bx - 9, by - 11, 18, 22);
+    sg.fillStyle(0xefe3c6, 0.7 * e).fillRect(bx + 5, by - 9, 3, 18);
+    // soft landing dust ring near the end of the swing
+    if (prog > 0.55) {
+      const k = (prog - 0.55) / 0.45, lx = px + Math.cos(sa + half) * (outer - 6), ly = py + Math.sin(sa + half) * (outer - 6);
+      sg.lineStyle(2, 0xe6d6b4, 0.28 * (1 - k)).strokeEllipse(lx, ly, 14 + 26 * k, 8 + 14 * k);
     }
   }
 
@@ -1546,7 +1600,7 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0xf1e9d6, 1).fillCircle(14, -14, 7.5);
     const icon = this.add.text(0, 0, c ? c.icon : '', { fontFamily: FONT, fontSize: '15px', color: c ? RARITY_CSS[c.rarity] : '#ffffff' }).setOrigin(0.5);
     const num = this.add.text(14, -14, `${n + 1}`, { fontFamily: FONT, fontSize: '9px', color: '#2a2438', fontStyle: 'bold' }).setOrigin(0.5);
-    const box = this.add.container(this.sim.px, this.sim.py - 34, [g, icon, num]).setDepth(35);   // above the start-room hint box (34)
+    const box = this.add.container(this.sim.px, this.sim.py - 34, [g, icon, num]).setDepth(35).setData('vp', 'label');   // above the start-room hint box (34)
     this.wheelPop = box; this.wheelPopT = 0;
   }
   private updateWheelPop(dtMs: number): void {
@@ -1569,7 +1623,7 @@ export class GameScene extends Phaser.Scene {
     // M3 dioramas: floor material texture underneath + set pieces inside shelf-block rectangles (never on walkable cells)
     if (hasTex) {
       if (!this.floorTex) this.floorTex = this.add.tileSprite(0, 0, COLS * TILE, ROWS * TILE, texKey).setOrigin(0, 0).setDepth(-1);
-      this.floorTex.setTexture(texKey).setTileScale(0.5, 0.5).setVisible(true);
+      this.floorTex.setTexture(texKey).setTileScale(0.5, 0.5).setVisible(false);
     } else this.floorTex?.setVisible(false);
     for (const im of this.pieceImgs) im.destroy();
     this.pieceImgs = []; this.fadePieces = [];
@@ -1584,6 +1638,8 @@ export class GameScene extends Phaser.Scene {
         const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h + 2, key).setOrigin(0.5, 1).setDepth(sl.inner ? 5.5 : 1).setTint(tint);
         const k = sl.inner ? Math.min((sl.w + 4) / im.width, (sl.h + PIECE_RISE) / im.height) : Math.min((sl.w - 2) / im.width, (sl.h - 1) / im.height);
         im.setScale(k);
+        im.setData('simBounds', { x: im.x - im.displayWidth / 2, y: im.y - im.displayHeight, w: im.displayWidth, h: im.displayHeight });
+        im.setData('vp', 'piece');
         this.pieceImgs.push(im);
         if (sl.inner) this.fadePieces.push(im);
       });
@@ -1597,7 +1653,7 @@ export class GameScene extends Phaser.Scene {
     // (2026-12-17: the start-room stone slab 「萬卷迷城」 at marker P was purely decorative and read as a tombstone; removed. Marker stays in the template.)
     for (const ped of this.sim.pedestalsHere()) {
       const stag = Math.round(ped.x / TILE - 0.5) % 4 === 0 ? 0 : 10;   // neighbouring labels sit at different heights so the longer names never touch
-      this.signLabels.push(this.add.text(ped.x, ped.y + 24 + stag, this.sim.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3));
+      this.signLabels.push(this.add.text(ped.x, ped.y + 24 + stag, this.sim.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3).setData('vp', 'sign'));
     }
     // props: treasure page + exit stairs
     if (this.sim.mode === 'dungeon') {
@@ -1618,6 +1674,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.drawDoors();
+    this.drawTiltedBackdrop(th, hasTex ? texKey : null);
+    this.projectStaticRoomObjects();
   }
 
   private drawArrow(g: Phaser.GameObjects.Graphics, cx: number, cy: number, d: Dir, size: number, color: number, alpha: number): void {
@@ -1722,7 +1780,7 @@ export class GameScene extends Phaser.Scene {
     this.doorPulse = this.time.now;
     this.drawDoors();
     this.hintBox.setVisible(this.startHintVisible());
-    this.views.sync(this.entityStates(), 0, { nowMs: this.time.now, debug: this.debugOn });
+    this.views.sync(this.entityStates(), 0, { nowMs: this.time.now, debug: this.debugOn, softHitFlash: this.sim.weaponId === 'tome' });
     this.deathOverlay.setVisible(this.sim.dead);
     this.victoryUi.setVisible(this.sim.won);
     this.debugText.setVisible(this.debugOn && !this.sim.dead);
@@ -1751,6 +1809,7 @@ export class GameScene extends Phaser.Scene {
     this.secHud.setText(`右鍵／K：${sd.name} ${this.sim.secCd > 0 ? (this.sim.secCd / 1000).toFixed(1) + 's' : '就緒'}`).setColor(this.sim.secCd > 0 ? '#8a7a9a' : '#7fffd4');
     this.banner.setVisible(this.bannerLeft > 0 && !this.sim.dead && !(this.sim.leftStartOnce === false && this.sim.mode === 'dungeon'));
 
+    this.projectFrameObjects();
     if (this.debugOn) {
       const t = this.sim.tuning;
       const room = this.sim.mode === 'dungeon' ? this.sim.layout.rooms[this.sim.roomId] : null;
@@ -1770,6 +1829,138 @@ export class GameScene extends Phaser.Scene {
         `[enemy] chase ${this.sim.enemyChase} kb ${t.enemy.knockbackSpeed} backoff ${t.enemy.backoffMs} sep ${t.enemy.separationPx}`,
         `R = reload tuning.json  (dead: ENTER/SPACE restart)`,
       ]);
+    }
+  }
+
+
+  /** M3 true 3/4 view (2026-12-24): wrap every world-space Graphics in ProjGfx so floor, traps, telegraphs, FX and
+   *  swings render on the tilted ground plane without touching the simulation or any HUD/panel layer. */
+  private setupViewProjection(): void {
+    this.backdropGfx = this.add.graphics().setDepth(-2);
+    for (const g of [this.roomGfx, this.propGfx, this.doorGfx, this.trapGfx, this.trapSkinGfx, this.fxGfx, this.pickupGfx, this.aimGfx, this.slashGfx, this.xBack, this.xFront, this.nightGfx, this.statusGfx]) {
+      new ProjGfx(g, 'ground').wrap();
+    }
+    if (this.ambient) new ProjGfx(this.ambient.g, 'ground').wrap();
+  }
+
+  /** Draw the room's 3/4 shell: tall back bookshelf wall above the tilted floor (y 0..TOP), sloped side wall returns,
+   *  dark surround, front wall lip, and a subdivided Mesh2D carrying the floor texture with perspective foreshortening. */
+  private drawTiltedBackdrop(th: ReturnType<typeof floorTheme>, texKey: string | null): void {
+    const g = this.backdropGfx.clear();
+    // dark paper-theatre surround behind the tilted room
+    g.fillStyle(0x0b0812, 1).fillRect(0, 0, ROOM_W, ROOM_H);
+    const tl = proj(0, 0), tr = proj(ROOM_W, 0), bl = proj(0, ROOM_H), br = proj(ROOM_W, ROOM_H);
+    const fl = proj(TILE, TILE), fr = proj(ROOM_W - TILE, TILE);
+    // tall back bookshelf wall rising vertically from the back floor edge (y = TOP) up to y = 0
+    g.fillStyle(th.wall, 1).fillRect(tl.x, 0, tr.x - tl.x, tl.y + 2);
+    // recessed shelf rows + varied book spines along the tall back wall (purely decorative, no red)
+    const wallW = tr.x - tl.x;
+    for (const sy of [16, 40]) {
+      g.fillStyle(th.wallShadow, 0.85).fillRect(tl.x + 6, sy, wallW - 12, 20);
+      g.fillStyle(th.rim, 0.55).fillRect(tl.x + 4, sy + 19, wallW - 8, 2.5);
+      let bx = tl.x + 10, bi = sy * 13 + this.sim.roomId * 7 + this.sim.floor * 19;
+      while (bx < tr.x - 14) {
+        const h1 = Math.abs(Math.sin(bi * 12.9898) * 43758.5453) % 1;
+        const h2 = Math.abs(Math.sin((bi + 3) * 78.233) * 43758.5453) % 1;
+        const bw = 5 + Math.floor(h1 * 7), bh = 11 + Math.floor(h2 * 7);
+        const col = th.books[Math.floor(h2 * th.books.length) % th.books.length];
+        g.fillStyle(col, 0.92).fillRoundedRect(bx, sy + 19 - bh, bw, bh, 1.5);
+        g.fillStyle(0xf4ecd0, 0.16).fillRect(bx + 1, sy + 19 - bh + 2, bw - 2, 1.5);
+        bx += bw + 1.5; bi++;
+      }
+    }
+    // crown moulding along the top + subtle shadow where back wall meets the floor
+    g.fillStyle(th.wallShadow, 1).fillRect(tl.x, 0, wallW, 5);
+    g.fillStyle(th.rim, 0.7).fillRect(tl.x, 5, wallW, 2);
+    g.fillStyle(0x000000, 0.28).fillPoints([
+      { x: fl.x, y: fl.y }, { x: fr.x, y: fr.y },
+      { x: projX(ROOM_W - TILE, TILE * 2.1), y: projY(TILE * 2.1) }, { x: projX(TILE, TILE * 2.1), y: projY(TILE * 2.1) },
+    ] as Phaser.Math.Vector2[], true);
+    // sloped side-wall faces (left and right trapezoid flanks giving the room real wall thickness)
+    g.fillStyle(th.wallShadow, 0.95)
+      .fillPoints([{ x: tl.x, y: 0 }, { x: tl.x, y: tl.y }, { x: bl.x, y: bl.y }, { x: bl.x, y: bl.y - TOP }] as Phaser.Math.Vector2[], true)
+      .fillPoints([{ x: tr.x, y: 0 }, { x: tr.x, y: tr.y }, { x: br.x, y: br.y }, { x: br.x, y: br.y - TOP }] as Phaser.Math.Vector2[], true);
+    g.lineStyle(2, th.rim, 0.55)
+      .lineBetween(tl.x, 0, bl.x, bl.y - TOP).lineBetween(tr.x, 0, br.x, br.y - TOP)
+      .lineBetween(tl.x, tl.y, bl.x, bl.y).lineBetween(tr.x, tr.y, br.x, br.y);
+    // front lip below the near wall
+    g.fillStyle(th.wallShadow, 1).fillRect(bl.x, bl.y, br.x - bl.x, ROOM_H - bl.y);
+    g.fillStyle(th.rim, 0.5).fillRect(bl.x, bl.y, br.x - bl.x, 2);
+
+    // perspective floor texture via Mesh2D (subdivided so trapezoidal perspective is smooth across every tile)
+    if (texKey && this.textures.exists(texKey)) {
+      const nx = 16, ny = 10, verts: number[] = [], idx: number[] = [];
+      const tex = this.textures.get(texKey).getSourceImage() as { width: number; height: number };
+      const uMax = (ROOM_W / Math.max(1, tex.width)) * 2, vMax = (ROOM_H / Math.max(1, tex.height)) * 2;
+      for (let j = 0; j <= ny; j++) {
+        const ty = j / ny, wy = ty * ROOM_H;
+        for (let i = 0; i <= nx; i++) {
+          const tx = i / nx, wx = tx * ROOM_W, sp = proj(wx, wy);
+          verts.push(sp.x, sp.y, tx * uMax, ty * vMax);
+        }
+      }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const a = j * (nx + 1) + i, b = a + 1, c = a + (nx + 1), d = c + 1;
+        idx.push(a, b, c, 0, b, d, c, 0);
+      }
+      if (!this.floorMesh) {
+        this.floorMesh = this.add.mesh2d(0, 0, texKey, verts, idx, false).setDepth(-1);
+        this.floorMesh.buildOrderedIndices(1);
+        this.floorMesh.setUseOrderedIndices(true);
+      } else {
+        this.floorMesh.setTexture(texKey);
+        this.floorMesh.vertices = verts;
+      }
+      this.floorMesh.setVisible(true);
+    } else this.floorMesh?.setVisible(false);
+  }
+
+  /** Project static room objects (set pieces + pedestal labels) once per drawRoom(). */
+  private projectStaticRoomObjects(): void {
+    for (const im of this.pieceImgs) {
+      const sb = im.getData('simBounds') as { x: number; y: number; w: number; h: number };
+      const simX = sb.x + sb.w / 2, simY = sb.y + sb.h;
+      const sp = proj(simX, simY), sc = scaleAt(simY);
+      im.setPosition(sp.x, sp.y);
+      im.setScale(im.scaleX * sc, im.scaleY * sc);
+    }
+    for (const t of this.signLabels) {
+      const sp = proj(t.x, t.y);
+      t.setPosition(sp.x, sp.y);
+    }
+  }
+
+  /** Project per-frame upright entities, shadows, projectiles, sprite-pool items and labels onto the 3/4 ground plane. */
+  private projectFrameObjects(): void {
+    const move = (o: Phaser.GameObjects.GameObject & { x: number; y: number; scaleX?: number; scaleY?: number; setPosition: (x: number, y: number) => unknown; setScale?: (x: number, y?: number) => unknown; setDepth?: (d: number) => unknown }, kind: string) => {
+      if (!o.active) return;
+      const sy0 = o.y, sp = proj(o.x, sy0), sc = scaleAt(sy0);
+      o.setPosition(sp.x, sp.y);
+      if (kind === 'shadow' && o.setScale) {
+        o.setScale((o.scaleX ?? 1) * sc, (o.scaleY ?? 1) * KY);
+      } else if ((kind === 'feet' || kind === 'body') && o.setScale) {
+        o.setScale((o.scaleX ?? 1) * sc, (o.scaleY ?? 1) * sc);
+        // depth-sort characters by ground y inside the 5.0..5.48 band (below tall obstacles at 5.5, which fade when behind)
+        if (o.setDepth) o.setDepth(5.0 + Math.max(0, Math.min(0.45, (sy0 / ROOM_H) * 0.45)));
+      }
+    };
+    for (const child of this.children.list) {
+      const kind = child.getData?.('vp') as string | undefined;
+      if (!kind || kind === 'piece' || kind === 'sign' || kind === 'fx') continue;
+      move(child as never, kind);
+    }
+    // pooled trap + pickup sprites
+    for (const im of this.trapSprites?.usedImages() ?? []) {
+      const sp = proj(im.x, im.y), sc = scaleAt(im.y);
+      im.setPosition(sp.x, sp.y).setScale(im.scaleX * sc, im.scaleY * KY);
+    }
+    for (const im of this.pickupSprites?.usedImages() ?? []) {
+      const sp = proj(im.x, im.y), sc = scaleAt(im.y);
+      im.setPosition(sp.x, sp.y).setScale(im.scaleX * sc, im.scaleY * sc);
+    }
+    for (const b of this.projectiles?.objects() ?? []) {
+      const sp = proj(b.x, b.y), sc = scaleAt(b.y);
+      b.setPosition(sp.x, sp.y).setScale(sc);
     }
   }
 
@@ -1842,7 +2033,7 @@ export class GameScene extends Phaser.Scene {
       case 'sound': if (vis) this.beep(e.freq, e.ms, e.wave, e.vol, e.slideTo); break;
       case 'spark': if (vis) this.spawnHitSpark(e.x, e.y); break;
       case 'burst': if (vis) this.fxBurst(e.x, e.y, e.r, e.color); break;
-      case 'ring': this.rings.push({ x: e.x, y: e.y, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color }); break;
+      case 'ring': this.rings.push({ x: e.x, y: e.y, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color === 0xf0c060 && e.r1 >= 50 ? 0xe6d6b4 : e.color }); break;   // 巨型書 重壓 ring: soft parchment
       case 'slash': this.slashFx.push({ a: e.a, arc: e.arc, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color, w: e.w }); break;
       case 'fan': this.fanFx = { a: e.a, spread: e.spread, len: e.len, born: this.time.now }; break;
       case 'shake': if (vis) this.cameras.main.shake(e.ms, e.intensity); break;
@@ -1890,7 +2081,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (this.pops.length >= D.max) { const old = this.pops.shift()!; old.t.setVisible(false); this.popPool.push(old.t); }
-    const t = this.popPool.pop() ?? this.add.text(0, 0, '', { fontFamily: FONT, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
+    const t = this.popPool.pop() ?? this.add.text(0, 0, '', { fontFamily: FONT, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(40).setData('vp', 'label');
     const css = color || (style === 'big' ? '#ffd34a' : style === 'player' ? '#ff5a4a' : '#ffffff');
     t.setFontSize(style === 'big' ? 18 : style === 'dot' ? 11 : 14).setColor(css).setText(this.popText(val, style, tag)).setVisible(true).setAlpha(1);
     // slot avoidance: numbers still rising on the same target fan out left / right
@@ -2211,7 +2402,7 @@ export class GameScene extends Phaser.Scene {
         boss: this.bossInfo(),
       },
       hud: this.hudBounds(),
-      wheel: { sel: this.wheelSel, popDepth: this.wheelPop?.depth ?? null, entries: this.wheelEntries(), steps: this.wheelSteps, pop: this.wheelPop ? { x: +this.wheelPop.x.toFixed(1), y: +this.wheelPop.y.toFixed(1) } : null },
+      wheel: { sel: this.wheelSel, popDepth: this.wheelPop?.depth ?? null, entries: this.wheelEntries(), steps: this.wheelSteps, pop: this.wheelPop ? (() => { const u = unproj(this.wheelPop.x, this.wheelPop.y); return { x: +u.x.toFixed(1), y: +u.y.toFixed(1) }; })() : null },
       floorTraps: this.sim.floorTraps.map((t) => ({ id: t.id, kind: t.kind, skin: t.skin, skinName: t.skinName, size: t.size, c: t.c, r: t.r, x: t.x, y: t.y, phase: t.phase, t: t.t, toxic: t.toxic, lane: t.lane ? { x0: t.lane.x0, y0: t.lane.y0, x1: t.lane.x1, y1: t.lane.y1 } : null })),
       arrows: this.sim.arrows.map((a) => ({ x: a.x, y: a.y })),
       weaponFx: {
@@ -2220,8 +2411,9 @@ export class GameScene extends Phaser.Scene {
       },
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
+      view: { top: TOP, bottom: BOTTOM, ky: KY, sBack: S_BACK, sFront: S_FRONT, playerScreen: proj(this.sim.px, this.sim.py), tome: { ...this.tomeFx } },
       floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
-      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => { const b = im.getBounds(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }), floorTex: !!this.floorTex?.visible, tall: this.fadePieces.length, tallFade: this.fadePieces.map((im) => +im.alpha.toFixed(2)), tallDepth: this.fadePieces.every((im) => im.depth > 5 && im.depth < 6), piecesOnWallsOnly: this.pieceImgs.every((im) => { const b = im.getBounds(); const fy = Math.floor((b.bottom - 4) / TILE); for (let y = fy; y <= fy; y++) for (let x = Math.floor((b.x + 4) / TILE); x <= Math.floor((b.right - 4) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
+      decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => ({ ...(im.getData('simBounds') as { x: number; y: number; w: number; h: number }) })), floorTex: !!this.floorTex, tall: this.fadePieces.length, tallFade: this.fadePieces.map((im) => +im.alpha.toFixed(2)), tallDepth: this.fadePieces.every((im) => im.depth > 5 && im.depth < 6), piecesOnWallsOnly: this.pieceImgs.every((im) => { const sb = im.getData('simBounds') as { x: number; y: number; w: number; h: number }; const b = { x: sb.x, y: sb.y, right: sb.x + sb.w, bottom: sb.y + sb.h }; const fy = Math.floor((b.bottom - 4) / TILE); for (let y = fy; y <= fy; y++) for (let x = Math.floor((b.x + 4) / TILE); x <= Math.floor((b.right - 4) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
       dungeon: {
         seed: this.sim.seed, floor: this.sim.floor, floorSeed: dungeon ? this.sim.layout.floorSeed : 0, roomId: this.sim.roomId,
         roomType: dungeon ? this.sim.layout.rooms[this.sim.roomId].type : 'test', templateId: this.sim.template?.id ?? '',
@@ -2459,7 +2651,7 @@ export class GameScene extends Phaser.Scene {
     this.xLabels = [];
     if (s.mode !== 'dungeon' || !s.layout) { this.inkBadge.setVisible(false); this.promptText.setVisible(false); return; }
     const label = (x: number, y: number, text: string, color = '#f4ecd0', size = 11) => {
-      this.xLabels.push(this.add.text(x, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, backgroundColor: '#120c1ccc' }).setOrigin(0.5, 0).setPadding(3, 0, 3, 0).setDepth(18.1));
+      this.xLabels.push(this.add.text(x, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, backgroundColor: '#120c1ccc' }).setOrigin(0.5, 0).setPadding(3, 0, 3, 0).setDepth(18.1).setData('vp', 'label'));
     };
     // floor variant (visual only): subtle motif / tint differences, floor 1 stays the darkest
     const v = s.floorVariant();
@@ -2492,7 +2684,7 @@ export class GameScene extends Phaser.Scene {
     drawEnemyMarks(front, s, isNight);
     for (const e of s.enemies) if (e.elite) {
       const tx = e.x - e.def.size / 2 - 12, ty = e.y - e.def.size / 2 - 8;
-      this.xLabels.push(this.add.text(tx, ty, eliteLabel(e), { fontFamily: FONT, fontSize: '9px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5).setDepth(18.2));
+      this.xLabels.push(this.add.text(tx, ty, eliteLabel(e), { fontFamily: FONT, fontSize: '9px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5).setDepth(18.2).setData('vp', 'label'));
     }
     if (isNight) {
       drawNight(night, 800, 480);

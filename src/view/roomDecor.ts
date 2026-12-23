@@ -111,7 +111,7 @@ interface Mote { x: number; y: number; vx: number; vy: number; life: number; max
 export class Ambient {
   private motes: Mote[] = [];
   private t = 0;
-  constructor(private g: Phaser.GameObjects.Graphics) {}
+  constructor(readonly g: Phaser.GameObjects.Graphics) {}
   reset(): void { this.motes = []; }
   update(dtMs: number, th: FloorTheme, lights: Array<{ x: number; y: number; kind: string }>, w: number, h: number, quiet: boolean): void {
     const g = this.g.clear();

@@ -32,7 +32,7 @@ const load = async (qs) => {
 };
 const toScreen = async (wx, wy) => {
   const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON());
-  return { x: b.left + (wx * b.width) / 800, y: b.top + (wy * b.height) / 568 };
+  const q = await page.evaluate(([x, y]) => (window.__GAME_STATE__.paused ? { x, y } : window.__GAME_TEST__.proj(x, y)), [wx, wy]); return { x: b.left + (q.x * b.width) / 800, y: b.top + (q.y * b.height) / 568 };   // 3/4 view
 };
 const aimAt = async (wx, wy) => { const p = await toScreen(wx, wy); await page.mouse.move(p.x, p.y); await sleep(40); };
 const clickAt = async (wx, wy, button = 'left') => { const p = await toScreen(wx, wy); await page.mouse.click(p.x, p.y, { button }); await sleep(60); };

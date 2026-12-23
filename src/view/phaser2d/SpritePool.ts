@@ -18,6 +18,8 @@ export class SpritePool {
     const s = size / Math.max(im.width, im.height);
     return im.setVisible(true).setPosition(x, y).setScale(s).setAlpha(alpha).setAngle(angle).clearTint();
   }
+  /** images drawn this frame (3/4 view projection) */
+  usedImages(): Phaser.GameObjects.Image[] { return this.pool.slice(0, this.used); }
   end(): void { for (let i = this.used; i < this.pool.length; i++) this.pool[i].setVisible(false); }
   get count(): number { return this.used; }
 }

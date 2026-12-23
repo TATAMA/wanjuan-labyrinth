@@ -37,4 +37,6 @@ export class ProjectileLayer2D {
     for (const [k, o] of this.objs) if (!live.has(k)) { o.destroy(); this.objs.delete(k); }
   }
   get count(): number { return this.objs.size; }
+  /** live projectile circles (3/4 view projection) */
+  objects(): Phaser.GameObjects.Arc[] { return [...this.objs.values()]; }
 }

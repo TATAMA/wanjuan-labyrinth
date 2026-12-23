@@ -31,7 +31,7 @@ export class PlayerView2D implements EntityView {
 
   constructor(private scene: Phaser.Scene, private m: ManifestEntity, private o: PlayerViewOpts) {
     const t = o.tuning(), ph = m.placeholder;
-    this.rect = scene.add.rectangle(0, 0, t.player.size, t.player.size, hex(ph.fill, 0xe8d9a8)).setStrokeStyle(ph.strokeW ?? 2, hex(ph.stroke, 0x3a2a14)).setDepth(6);
+    this.rect = scene.add.rectangle(0, 0, t.player.size, t.player.size, hex(ph.fill, 0xe8d9a8)).setStrokeStyle(ph.strokeW ?? 2, hex(ph.stroke, 0x3a2a14)).setDepth(6).setData('vp', 'body');
     if (o.heroTextures && m.render === 'puppet' && m.layers && m.texture && m.anchor) {
       const pv = (n: string) => (m.layers!.find((l) => l.name === n)?.pivot ?? m.anchor!) as [number, number];
       const props: Record<string, HeroPropMeta> = {};
@@ -39,7 +39,7 @@ export class PlayerView2D implements EntityView {
       const hasHand = m.layers.some((l) => l.name === 'hand');
       const meta: HeroMeta = { texture: m.texture, feet: m.anchor, weaponPivot: pv('weapon'), headPivot: pv('head'), hand: hasHand ? 'hero-hand' : undefined, props: hasHand ? props : undefined };
       const sh = m.shadow ?? { w: 26, h: 8, alpha: 0.42 };
-      this.shadow = scene.add.ellipse(0, 0, sh.w, sh.h, 0x000000, sh.alpha).setDepth(5.9).setVisible(false);
+      this.shadow = scene.add.ellipse(0, 0, sh.w, sh.h, 0x000000, sh.alpha).setDepth(5.9).setVisible(false).setData('vp', 'shadow');
       this.hero = new HeroSprite(scene, { ...t.hero, displayH: t.hero.displayH ?? m.displayH ?? 42 }, meta);
     }
   }

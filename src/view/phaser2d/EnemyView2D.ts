@@ -50,7 +50,7 @@ export class EnemyView2D implements EntityView {
   constructor(private scene: Phaser.Scene, readonly id: number, s: EntityState, private m: ManifestEntity, private tuning: () => Tuning, art: boolean) {
     this.boss = s.kind === 'boss';
     const ph = m.placeholder;
-    this.rect = scene.add.rectangle(s.x, s.y, s.size.w, s.size.h, hex(ph.fill)).setStrokeStyle(ph.strokeW ?? 2, hex(ph.stroke, 0x2a0d0a)).setDepth(5);
+    this.rect = scene.add.rectangle(s.x, s.y, s.size.w, s.size.h, hex(ph.fill)).setStrokeStyle(ph.strokeW ?? 2, hex(ph.stroke, 0x2a0d0a)).setDepth(5).setData('vp', 'body');
     const files = m.poses ?? (m.layers?.[0] ? { idle: m.layers[0].file } : {});
     if (art && m.render === 'sprite' && m.texture && m.anchor && files.idle && Object.values(files).every((f) => scene.textures.exists(artKey(f)))) {
       const k = (m.displayH ?? s.size.h) / m.texture[1];
@@ -61,9 +61,9 @@ export class EnemyView2D implements EntityView {
         this.poses.set(name, im); imgs.push(im);
       }
       const sh = m.shadow ?? { w: s.size.w, h: Math.max(6, s.size.w * 0.3), alpha: 0.4 };
-      this.shadow = scene.add.ellipse(s.x, s.y, sh.w, sh.h, 0x000000, sh.alpha).setDepth(4.9);
-      this.ring = scene.add.ellipse(s.x, s.y, sh.w + 6, sh.h + 4).setStrokeStyle(2, 0xffffff, 1).setFillStyle(0, 0).setDepth(4.95).setVisible(false);
-      this.root = scene.add.container(s.x, s.y, imgs).setDepth(5);
+      this.shadow = scene.add.ellipse(s.x, s.y, sh.w, sh.h, 0x000000, sh.alpha).setDepth(4.9).setData('vp', 'shadow');
+      this.ring = scene.add.ellipse(s.x, s.y, sh.w + 6, sh.h + 4).setStrokeStyle(2, 0xffffff, 1).setFillStyle(0, 0).setDepth(4.95).setVisible(false).setData('vp', 'shadow');
+      this.root = scene.add.container(s.x, s.y, imgs).setDepth(5).setData('vp', 'feet');
       this.rect.setFillStyle(0, 0).setVisible(false);
       this.lastInfo.art = true;
       this.lastInfo.w = m.texture[0] * k; this.lastInfo.h = m.texture[1] * k;
@@ -94,7 +94,7 @@ export class EnemyView2D implements EntityView {
     if (!this.root) {
       this.rect.setScale(1 / esy, esy).setPosition(s.x, s.y + (s.size.h / 2) * (1 - esy));
       this.rect.setAlpha(f.spawning ? 0.35 : 1);
-      this.rect.setFillStyle(f.flash ? hex(ph.flash, 0xffffff) : f.winding ? hex(ph.winding, 0xffd0a0) : f.recovering && s.type === 'enemy:charger' ? hex(ph.recover, 0x806040) : hex(ph.fill));
+      this.rect.setFillStyle(f.flash ? (ctx.softHitFlash ? 0xf1e3c4 : hex(ph.flash, 0xffffff)) : f.winding ? hex(ph.winding, 0xffd0a0) : f.recovering && s.type === 'enemy:charger' ? hex(ph.recover, 0x806040) : hex(ph.fill));
       this.rect.setStrokeStyle(s.statuses.length ? 3 : this.boss ? 4 : 2, sc >= 0 ? sc : f.phase2 ? 0xff3a5a : hex(ph.stroke, this.boss ? 0xf4d35e : 0x2a0d0a));
       return;
     }
@@ -151,7 +151,8 @@ export class EnemyView2D implements EntityView {
     // telegraph / state tints (multiply keeps the ink lines; flashes fill)
     const img = this.poses.get(this.pose)!;
     let tint = -1;
-    if (f.flash) { img.setTint(hex(ph.flash, 0xffffff)).setTintMode(Phaser.TintModes.FILL); tint = hex(ph.flash, 0xffffff); }
+    if (f.flash && ctx.softHitFlash) { img.setTint(0xf1e3c4).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xf1e3c4; }
+    else if (f.flash) { img.setTint(hex(ph.flash, 0xffffff)).setTintMode(Phaser.TintModes.FILL); tint = hex(ph.flash, 0xffffff); }
     else if (this.hurtMs > 50) { img.setTint(0xffd8c8).setTintMode(Phaser.TintModes.FILL); tint = 0xffd8c8; }
     else if (tell) { const k = 0.55 + 0.45 * Math.abs(Math.sin(ctx.nowMs / 70)); img.setTint(lerp(0xffffff, 0xff7a4a, k * (0.4 + 0.6 * f.crouch))); img.setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xff7a4a; }
     else if (f.recovering && s.type === 'enemy:charger') { img.setTint(0x9a8a7a).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0x9a8a7a; }
@@ -176,7 +177,7 @@ export class EnemyView2D implements EntityView {
     const feetY = last.y + last.size.h / 2 + (this.m.feetDropPx ?? 2);
     this.deathFiles = files; this.deathFps = st.fps ?? 10; this.deathT0 = ctx.nowMs; this.deathFrame = -1; this.dead = true;
     this.ghost = this.scene.add.image(last.x, feetY, artKey(files[0])).setOrigin(this.m.anchor[0] / this.m.texture[0], this.m.anchor[1] / this.m.texture[1])
-      .setScale(this.flipX * k, k).setDepth(5);
+      .setScale(this.flipX * k, k).setDepth(5).setData('vp', 'feet');
     this.root.setVisible(false); this.ring?.setVisible(false); this.rect.setVisible(false);
     this.shadow?.setPosition(last.x, feetY);
     return true;

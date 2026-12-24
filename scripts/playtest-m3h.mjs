@@ -52,7 +52,9 @@ try {
   for (const p of s.cards.pedestals) {
     // go down to row of pedestals then sideways: teleport near, then walk with keys onto it
     await H((g, x, y) => g.teleportPlayer(x, y), p.x, p.y - 60);
-    await page.keyboard.down('KeyS'); await sleep(520); await page.keyboard.up('KeyS'); await sleep(150);
+    await page.keyboard.down('KeyS');
+    for (let k = 0; k < 30 && (await S()).player.y < p.y - 6; k++) await sleep(50);   // walk down until on the pedestal row
+    await page.keyboard.up('KeyS'); await sleep(150);
     const st = await S();
     const ok = st.weapon.id === p.weapon;
     walkOk &&= ok; walkDetail.push(`${p.weapon}:${st.weapon.id}@${st.player.x.toFixed(0)},${st.player.y.toFixed(0)}`);

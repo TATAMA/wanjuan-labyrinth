@@ -168,3 +168,18 @@ export function drawNight(g: G, w: number, h: number): void {
     g.fillRect(o, o, t, h - 2 * o); g.fillRect(w - o - t, o, t, h - 2 * o);
   }
 }
+
+/** 2026-12-25: warm parchment summon rings where a defeated exit-room add is about to return (never red: red = attack warning). */
+export function drawBossSummons(g: G, sim: GameSim): void {
+  for (const q of sim.bossAddPending) {
+    const k = 1 - Math.max(0, q.left) / Math.max(1, q.total);
+    g.fillStyle(0xf1e3c4, 0.16 + 0.16 * k).fillCircle(q.x, q.y, 26);
+    g.lineStyle(3, 0xf4ecd0, 0.95).strokeCircle(q.x, q.y, 26);
+    g.lineStyle(2, 0xb08a4a, 0.85).strokeCircle(q.x, q.y, 26 * (0.25 + 0.75 * k));
+    // small ink strokes curling inward
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + k * 1.2, rr = 26 + 8 * (1 - k);
+      g.lineStyle(2, 0x3a2e4a, 0.55).lineBetween(q.x + Math.cos(a) * rr, q.y + Math.sin(a) * rr, q.x + Math.cos(a + 0.35) * rr, q.y + Math.sin(a + 0.35) * rr);
+    }
+  }
+}

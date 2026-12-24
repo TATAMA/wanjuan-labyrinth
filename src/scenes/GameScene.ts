@@ -35,7 +35,7 @@ import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../
 import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, inkOf, activeEdictNames, PAPER_REWARDS, CONTENT_MILESTONES } from '../sim/expansion';
-import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
+import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawBossSummons, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
 
 import { HUD_STRIP, RES } from '../view/res';
 import { ProjGfx, proj, projX, projY, unproj, scaleAt, TOP, BOTTOM, KY, S_BACK, S_FRONT, ROOM_W, ROOM_H } from '../view/viewProj';
@@ -2604,7 +2604,7 @@ export class GameScene extends Phaser.Scene {
       enemies: this.sim.enemies.map((e) => ({
         id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
         state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k, total: e.tele.total, flash: this.teleFlash(e.tele) } : null, phase2: e.phase2,
-        intent: this.intentOf(e), ...this.enemySpring(e), size: e.def.size, view: this.enemyViewInfo(e),
+        intent: this.intentOf(e), ...this.enemySpring(e), size: e.def.size, view: this.enemyViewInfo(e), bossAdd: !!e.bossAdd,
       })),
       hero: {
         loaded: !!pv?.hero, active: this.heroActive, configured: this.sim.tuning.hero.sprite, override: this.heroOverride, flip: pv?.flip ?? 1,
@@ -2858,6 +2858,7 @@ export class GameScene extends Phaser.Scene {
       eventHere: ev ? { ...ev, cleared: s.cleared.has(s.roomId) } : null, nearEvent: !!s.nearEvent(), eventOpen: s.eventOpen ? s.eventOpen.kind : null,
       shopOffers: s.eventOpen?.kind === 'shop' ? s.shopOffers(s.eventOpen) : [],
       challenge: s.challenge ? { kind: s.challenge.ev.kind, leftMs: Math.max(0, Math.round(s.challenge.left)), wave: s.challenge.ev.wave } : null,
+      bossAdds: { pending: s.bossAddPending.map((q) => ({ x: q.x, y: q.y, leftMs: Math.max(0, Math.round(q.left)), totalMs: q.total })), timers: s.bossAddTimers.map((t) => Math.max(0, Math.round(t))), fight: s.bossFight },
       inkPools: s.inkPools.map((p) => ({ x: p.x, y: p.y, r: p.r, warning: p.warn > 0, warnLeftMs: Math.max(0, Math.round(p.warn)), src: p.src })),
       floorMs: Math.round(s.floorMs), tide: { ...s.tide },
       variant: s.mode === 'dungeon' ? s.floorVariant() : 0, rosterB: s.mode === 'dungeon' && s.layout ? s.rosterB() : false, bossOpener2: s.bossOpener2(),
@@ -2889,6 +2890,7 @@ export class GameScene extends Phaser.Scene {
     // pools, tide, rain circles
     const isNight = s.ev(15) > 0;
     drawInkPools(back, s, isNight);
+    drawBossSummons(back, s);
     drawTide(back, s, TILE, COLS, ROWS);
     drawRain(front, s, isNight);
     // 借閱櫃台

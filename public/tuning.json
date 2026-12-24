@@ -907,6 +907,12 @@
     "swingFwdDeg": 70,
     "showHitboxInDebug": true
   },
+  "bossAdds": {
+    "count": 2,
+    "respawnMs": 7000,
+    "telegraphMs": 850,
+    "minPlayerDistPx": 170
+  },
   "render": {
     "mode": "2d",
     "art": true

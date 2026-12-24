@@ -357,6 +357,13 @@ export class GameSim {
   flow = new FlowField(COLS, ROWS);
 
   flowTile = { c: -1, r: -1 };
+  // 2026-12-25: exit-room adds (2 小怪, respawn while the guardian / 館長 lives) and boss navigation
+  bossFight = false;
+  bossAddType = 'inkblot';
+  bossAddPending: Array<{ x: number; y: number; left: number; total: number; type: string }> = [];
+  bossAddTimers: number[] = [];
+  bossAddSeq = 0;
+  bossNav = new Map<number, { ax: number; ay: number; t: number; dx: number; dy: number; hold: number; side: number }>();
 
   flowAge = 0;
 
@@ -504,6 +511,7 @@ export class GameSim {
     this.visited.add(id);
     this.clearEnemies();
     this.inkPools = []; this.challenge = null; this.eventOpen = null;
+    this.bossAddPending = []; this.bossAddTimers = []; this.bossFight = false;
     this.roomKills = 0;
     this.shield = this.stats.shieldPerRoom;
     this.buildFloorTraps(id);
@@ -554,12 +562,14 @@ export class GameSim {
     const rng = rewardRng(this.seed, this.floor, id, 'spawns');
     const isBoss = node.type === 'exit' && this.floor >= this.runFloors;
     let n = 0;
+    if (node.type === 'exit') this.bossAddType = this.rosterType(this.pickSpawn('extra', rng));
     for (const m of markers(this.template).filter((k) => 'crh'.includes(k.ch))) {
       const type = m.ch === 'h' && node.type === 'exit' ? (isBoss ? 'boss' : 'guardian') : this.rosterType(this.pickSpawn(m.ch as 'c' | 'r' | 'h', rng));
-      if (isBoss && m.ch !== 'h') continue; // the final guardian fights alone
+      if (node.type === 'exit' && m.ch !== 'h') { this.bossAddType = type; continue; } // 2026-12-25: exit rooms use exactly 2 adds (below)
       this.spawnEnemy(type, (m.c + 0.5) * TILE, (m.r + 0.5) * TILE, delay);
       n++;
     }
+    if (node.type === 'exit') n += this.spawnBossAdds(id, delay);
     if (node.type === 'combat') {
       const sc = this.tuning.scaling;
       let extra = Math.floor(sc.extraEnemiesPerFloor * (this.floor - 1) + rng());
@@ -636,6 +646,7 @@ export class GameSim {
       this.enemies = this.enemies.filter((q) => q !== e);
       this.bus.emit({ type: 'death', id: e.id, x: e.x, y: e.y, kind: e.type });
       this.onEnemyKilled(e);
+      if (this.mode === 'dungeon' && e.def.behavior === 'guardian') this.onBossDefeated();
       if (this.enemies.length === 0 && this.mode === 'dungeon') this.onRoomCleared();
     }
   }
@@ -1266,6 +1277,7 @@ export class GameSim {
     this.updateFloorTraps(dtMs);
     this.updateTraps(dtMs);
     this.updateEnemies(dtMs);
+    if (this.mode === 'dungeon') this.updateBossAdds(dtMs);
     if (this.mode === 'dungeon') this.updateExpansion(dtMs);
     this.bus.emit({ type: 'feelTick', dtMs });   // visual springs advance here (same point in the frame as pre-M2.10)
     this.updateBolts(dt);
@@ -1366,6 +1378,215 @@ export class GameSim {
         }
       }
     }
+  }
+
+
+  // ================================================================ 2026-12-25: exit-room adds
+  /** Tuning for the 2 adds in exit rooms (public/tuning.json -> bossAdds, with defaults). */
+  bossAddCfg(): { count: number; respawnMs: number; telegraphMs: number; minPlayerDistPx: number } {
+    const c = (this.tuning as unknown as { bossAdds?: Partial<{ count: number; respawnMs: number; telegraphMs: number; minPlayerDistPx: number }> }).bossAdds ?? {};
+    return { count: c.count ?? 2, respawnMs: c.respawnMs ?? 7000, telegraphMs: c.telegraphMs ?? 850, minPlayerDistPx: c.minPlayerDistPx ?? 170 };
+  }
+
+  /** Exit rooms start with the guardian / 館長 plus exactly `count` adds on open floor away from the entry and obstacles. */
+  spawnBossAdds(id: number, delay: number): number {
+    const boss = this.enemies.find((e) => e.def.behavior === 'guardian');
+    if (!boss) return 0;
+    this.bossFight = true;
+    const cfg = this.bossAddCfg();
+    const rng = rewardRng(this.seed, this.floor, id, 'bossadds');
+    let n = 0;
+    for (let i = 0; i < cfg.count; i++) {
+      const p = this.bossAddSpot(rng, cfg.minPlayerDistPx, 120);
+      if (!p) continue;
+      this.spawnEnemy(this.bossAddType, p.x, p.y, delay);
+      this.enemies[this.enemies.length - 1].bossAdd = true;
+      n++;
+    }
+    return n;
+  }
+
+  /** Open floor spot for an add: clear of walls for its body, away from the player, the boss, other enemies and pending rings. */
+  bossAddSpot(rng: () => number, minPlayer: number, minBoss: number): { x: number; y: number } | null {
+    const cands: Array<{ x: number; y: number }> = [];
+    for (let r = 2; r < ROWS - 2; r++) for (let c = 2; c < COLS - 2; c++) {
+      if (this.grid[r][c] !== FLOOR) continue;
+      const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
+      if (this.boxHitsWall(x, y, 15)) continue;
+      // keep a tile of space around interior obstacles so the add never appears wedged against one
+      let nearWall = false;
+      for (let dr = -1; dr <= 1 && !nearWall; dr++) for (let dc = -1; dc <= 1; dc++) if (this.grid[r + dr]?.[c + dc] === WALL) { nearWall = true; break; }
+      if (nearWall) continue;
+      if (Math.hypot(x - this.px, y - this.py) < minPlayer) continue;
+      if (this.enemies.some((e) => Math.hypot(e.x - x, e.y - y) < (e.def.behavior === 'guardian' ? minBoss : 48))) continue;
+      if (this.bossAddPending.some((q) => Math.hypot(q.x - x, q.y - y) < 56)) continue;
+      cands.push({ x, y });
+    }
+    if (!cands.length) return null;
+    return cands[Math.floor(rng() * cands.length)];
+  }
+
+  /** While the guardian / 館長 lives: keep alive adds + pending summons at `count`, each missing add respawns after respawnMs
+   *  behind a warm parchment summon ring (telegraphMs) on a fair spot. */
+  updateBossAdds(dtMs: number): void {
+    if (!this.bossFight) return;
+    const boss = this.enemies.find((e) => e.def.behavior === 'guardian');
+    if (!boss) { this.bossAddPending = []; this.bossAddTimers = []; this.bossFight = false; return; }
+    const cfg = this.bossAddCfg();
+    // pending telegraphs
+    for (const q of [...this.bossAddPending]) {
+      q.left -= dtMs;
+      if (q.left > 0) continue;
+      this.bossAddPending = this.bossAddPending.filter((k) => k !== q);
+      // never materialise on top of the player: if the player walked onto the ring, move it to another fair spot
+      if (Math.hypot(q.x - this.px, q.y - this.py) < 70 || this.boxHitsWall(q.x, q.y, 15)) {
+        const alt = this.bossAddSpot(rewardRng(this.seed, this.floor, this.roomId, `bossadd:${++this.bossAddSeq}`), cfg.minPlayerDistPx, 100);
+        if (!alt) { this.bossAddTimers.push(600); continue; }
+        this.bossAddPending.push({ ...alt, left: cfg.telegraphMs, total: cfg.telegraphMs, type: q.type });
+        continue;
+      }
+      this.spawnEnemy(q.type, q.x, q.y, 300);
+      this.enemies[this.enemies.length - 1].bossAdd = true;
+      this.fxRing(q.x, q.y, 6, 34, 260, 0xe8d8b0);
+    }
+    const alive = this.enemies.filter((e) => e.bossAdd).length;
+    const missing = Math.max(0, cfg.count - alive - this.bossAddPending.length);
+    while (this.bossAddTimers.length > missing) this.bossAddTimers.pop();
+    while (this.bossAddTimers.length < missing) this.bossAddTimers.push(cfg.respawnMs);
+    // iterate backwards: a timer that turns into a summon ring is removed, so the other (possibly staggered) timer is kept.
+    // Resetting it to respawnMs instead left it as the newest entry, and the surplus trim above then dropped the other add's timer.
+    for (let i = this.bossAddTimers.length - 1; i >= 0; i--) {
+      this.bossAddTimers[i] -= dtMs;
+      if (this.bossAddTimers[i] > 0) continue;
+      const p = this.bossAddSpot(rewardRng(this.seed, this.floor, this.roomId, `bossadd:${++this.bossAddSeq}`), cfg.minPlayerDistPx, 100);
+      if (!p) { this.bossAddTimers[i] = 500; continue; }
+      this.bossAddPending.push({ ...p, left: cfg.telegraphMs, total: cfg.telegraphMs, type: this.bossAddType });
+      this.bossAddTimers.splice(i, 1);
+    }
+  }
+
+  /** The guardian / 館長 fell: cancel pending respawns and dissolve the remaining adds so the room clears at once. */
+  onBossDefeated(): void {
+    if (!this.bossFight && !this.enemies.some((e) => e.bossAdd)) return;
+    this.bossFight = false;
+    this.bossAddPending = []; this.bossAddTimers = [];
+    for (const a of this.enemies.filter((e) => e.bossAdd)) {
+      this.enemies = this.enemies.filter((q) => q !== a);
+      this.bus.emit({ type: 'death', id: a.id, x: a.x, y: a.y, kind: a.type });
+      this.fxRing(a.x, a.y, 4, 30, 300, 0xe8d8b0);
+    }
+  }
+
+  // ================================================================ 2026-12-25: boss obstacle navigation
+  /** Tiles whose centre fits the boss body (half-size box clear of walls). Cached per call in a flat array. */
+  bossFitGrid(half: number): Uint8Array {
+    const fit = new Uint8Array(COLS * ROWS);
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (this.solidTile(c, r)) continue;
+      if (!this.boxHitsWall((c + 0.5) * TILE, (r + 0.5) * TILE, half)) fit[r * COLS + c] = 1;
+    }
+    return fit;
+  }
+
+  /** Straight move of the boss body from a to b without touching a wall. */
+  bossLine(ax: number, ay: number, bx: number, by: number, half: number): boolean {
+    return this.clearLine(ax, ay, bx, by, half);
+  }
+
+  /**
+   * Body-aware steering for guardians / the 館長. The shared flow field is tile based and ignores body size, so a big boss is
+   * sent to waypoint tiles beside bookshelves that its box cannot occupy and wedges against the shelf end. Here waypoints are
+   * tiles whose centre fits the boss body, linked only when the body can slide straight between them.
+   */
+  bossSteer(e: Enemy, los: boolean, step: number, dtMs: number): void {
+    const half = e.def.size / 2;
+    let tx = this.px, ty = this.py;
+    let nav = this.bossNav.get(e.id);
+    if (!nav) { nav = { ax: e.x, ay: e.y, t: 0, dx: 0, dy: 0, hold: 0, side: 1 }; this.bossNav.set(e.id, nav); }
+    if (nav.hold > 0) {
+      nav.hold -= dtMs;
+      tx = e.x + nav.dx * 40; ty = e.y + nav.dy * 40;
+    } else if (!los) {
+      const wp = this.bossWaypoint(e, half);
+      if (wp) { tx = wp.x; ty = wp.y; }
+    }
+    const dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy);
+    const bx = e.x, by = e.y;
+    if (d > 1) this.moveEnemy(e, (dx / d) * Math.min(step, d), (dy / d) * Math.min(step, d));
+    const moved = Math.hypot(e.x - bx, e.y - by);
+    // stuck detector: while trying to move, watch progress from an anchor over ~0.45 s
+    nav.t += dtMs;
+    if (Math.hypot(e.x - nav.ax, e.y - nav.ay) > 10) { nav.ax = e.x; nav.ay = e.y; nav.t = 0; }
+    else if (nav.t >= 450 && d > 1 && step > 0.5) {
+      nav.t = 0; nav.ax = e.x; nav.ay = e.y;
+      const det = this.bossDetour(e, half, nav.side);
+      if (det) { nav.dx = det.x; nav.dy = det.y; nav.hold = 650; nav.side = -nav.side; }
+    }
+    void moved;
+  }
+
+  /** Next waypoint on a body-fitting BFS path toward the player, or null. */
+  bossWaypoint(e: Enemy, half: number): { x: number; y: number } | null {
+    const fit = this.bossFitGrid(half);
+    const idx = (c: number, r: number) => r * COLS + c;
+    // target: fitting tile nearest the player that the boss body can reach from the player's position is not required;
+    // prefer the player's tile, else the closest fitting tile to the player
+    let tc = Math.floor(this.px / TILE), tr = Math.floor(this.py / TILE);
+    if (!fit[idx(tc, tr)]) {
+      let best = Infinity;
+      for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) {
+        if (!fit[idx(c, r)]) continue;
+        const dd = Math.hypot((c + 0.5) * TILE - this.px, (r + 0.5) * TILE - this.py);
+        if (dd < best) { best = dd; tc = c; tr = r; }
+      }
+      if (best === Infinity) return null;
+    }
+    const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const dist = new Int32Array(COLS * ROWS).fill(-1);
+    const q: number[] = [idx(tc, tr)];
+    dist[idx(tc, tr)] = 0;
+    const link = (c: number, r: number, nc: number, nr: number) => {
+      if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS || !fit[idx(nc, nr)]) return false;
+      return this.bossLine((c + 0.5) * TILE, (r + 0.5) * TILE, (nc + 0.5) * TILE, (nr + 0.5) * TILE, half);
+    };
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], c = i % COLS, r = Math.floor(i / COLS);
+      for (const [dc, dr] of N8) if (link(c, r, c + dc, r + dr) && dist[idx(c + dc, r + dr)] < 0) { dist[idx(c + dc, r + dr)] = dist[i] + 1; q.push(idx(c + dc, r + dr)); }
+    }
+    // starts: fitting tiles the boss can slide to from its current position (its own tile first)
+    const ec = Math.floor(e.x / TILE), er = Math.floor(e.y / TILE);
+    let bestD = Infinity, best: { x: number; y: number } | null = null;
+    for (let r = Math.max(0, er - 2); r <= Math.min(ROWS - 1, er + 2); r++) for (let c = Math.max(0, ec - 2); c <= Math.min(COLS - 1, ec + 2); c++) {
+      const i = idx(c, r);
+      if (!fit[i] || dist[i] < 0) continue;
+      const x = (c + 0.5) * TILE, y = (r + 0.5) * TILE;
+      if (!this.bossLine(e.x, e.y, x, y, half)) continue;
+      // if the boss can already slide straight to the target tile, go straight there
+      const score = dist[i] * 1000 + Math.hypot(x - e.x, y - e.y) * 0.5;
+      if (score < bestD) { bestD = score; best = { x, y }; }
+    }
+    if (best && dist[idx(tc, tr)] === 0 && this.bossLine(e.x, e.y, (tc + 0.5) * TILE, (tr + 0.5) * TILE, half) && Math.hypot(best.x - (tc + 0.5) * TILE, best.y - (tr + 0.5) * TILE) < 1) {
+      return { x: this.px, y: this.py };
+    }
+    return best;
+  }
+
+  /** Pick a clear direction around a blocking obstacle: sample directions, prefer ones that move and get closer on the path. */
+  bossDetour(e: Enemy, half: number, side: number): { x: number; y: number } | null {
+    const base = Math.atan2(this.py - e.y, this.px - e.x);
+    let best: { x: number; y: number } | null = null, bestScore = -Infinity;
+    for (let k = 1; k <= 6; k++) {
+      for (const sgn of [side, -side]) {
+        const a = base + sgn * k * (Math.PI / 6);
+        const ux = Math.cos(a), uy = Math.sin(a);
+        const probe = 36;
+        if (this.boxHitsWall(e.x + ux * probe, e.y + uy * probe, half)) continue;
+        if (!this.bossLine(e.x, e.y, e.x + ux * probe, e.y + uy * probe, half)) continue;
+        const score = -k + (sgn === side ? 0.1 : 0);
+        if (score > bestScore) { bestScore = score; best = { x: ux, y: uy }; }
+      }
+    }
+    return best;
   }
 
   /** Move straight at the player when the line is clear, otherwise follow the flow field around walls. */
@@ -1585,7 +1806,7 @@ export class GameSim {
       return;
     }
     // move: chase until the pause is over, then pick the next pattern (fixed order, so it can be learned)
-    this.stepToward(e, los, sp * dt);
+    this.bossSteer(e, los, sp * dt, dtMs);
     if (e.stT >= (d.pauseMs ?? 1400) * e.cdm * mult && (los || dist < 200)) {
       const pats = this.guardPatterns(e);
       const pat = pats[e.pat % pats.length];

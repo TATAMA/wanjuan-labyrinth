@@ -61,6 +61,7 @@ export interface Enemy {
   gp?: GuardPat;               // guardian / boss: the pattern currently winding up
   rain?: Array<{ x: number; y: number }>;   // 館長的新章: locked landing circles of 墨雨落頁
   summoned?: boolean;          // spawned by a room event / challenge wave
+  bossAdd?: boolean;           // 2026-12-25: one of the 2 adds in an exit (guardian / boss) room
 }
 export type GuardPat = 'slam' | 'ring' | 'charge' | 'rain';
 export type EliteAffix = 'thick' | 'wet';

@@ -73,7 +73,19 @@ export class GameScene extends Phaser.Scene {
 
   private choiceUi: Phaser.GameObjects.Container | null = null;
 
-  private choiceCards: Array<{ bg: Phaser.GameObjects.Rectangle; x: number; y: number; w: number; h: number; color: number; framed?: boolean }> = [];
+  private choiceCards: Array<{ bg: Phaser.GameObjects.Rectangle; x: number; y: number; w: number; h: number; color: number; framed?: boolean; sel?: Phaser.GameObjects.Rectangle; badge?: Phaser.GameObjects.Text }> = [];
+  /**
+   * Card choice confirmation (2026-12-25, user: BOSS 勝利選卡新增確認按鈕 避免誤選). Every card-choice panel (guardian / floor boss,
+   * treasure, event, and the 通關選指定卡 clear reward) now needs select-then-confirm: clicking a card (or 1 / 2 / 3) only highlights it,
+   * [確認選擇] (or Enter) commits. Input is ignored for CHOICE_GRACE_MS after the panel opens so the click that killed the boss
+   * cannot select or confirm anything.
+   */
+  private choiceSel = -1;
+  private choiceOpenedAt = 0;
+  private choiceConfirmRect = { x: 0, y: 0, w: 0, h: 0 };
+  private choiceConfirmBtn: { bg: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text } | null = null;
+  private choiceIgnoredInputs = 0;
+  private static readonly CHOICE_GRACE_MS = 300;
 
   private panelUi: Phaser.GameObjects.Container | null = null;
 
@@ -492,7 +504,9 @@ export class GameScene extends Phaser.Scene {
         if (p.button === 0 && this.sim.choice.open) {
           const w = this.sim.cursorWorld!;
           const i = this.choiceCards.findIndex((c) => w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h);
-          if (i >= 0) this.sim.pickChoice(i);
+          if (this.choiceInGrace()) { this.choiceIgnoredInputs++; return; }
+          if (i >= 0) { this.selectChoice(i); return; }
+          if (this.inRect(w, this.choiceConfirmRect)) this.confirmChoice();
         }
         return;
       }
@@ -514,7 +528,7 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-F3', toggleDebug);
     kb.on('keydown-BACKTICK', toggleDebug);
     kb.on('keydown-F2', (e: KeyboardEvent) => { if (!e.repeat) this.reloadTuning(); });
-    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (!e.repeat && (this.sim.dead || this.sim.won)) this.sim.restart(); });
+    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (e.repeat) return; if (this.sim.choice.open) { this.confirmChoice(); return; } if (this.sim.dead || this.sim.won) this.sim.restart(); });
     kb.addCapture('ENTER');
 
     window.__GAME_TEST__ = {
@@ -747,7 +761,7 @@ export class GameScene extends Phaser.Scene {
   private hotX(i: number): number { return 530 + (i - 1.5) * 34; }
 
   private numberKey(i: number): void {
-    if (this.sim.choice.open) { if (i < 3) this.sim.pickChoice(i); return; }
+    if (this.sim.choice.open) { if (this.choiceInGrace()) this.choiceIgnoredInputs++; else if (i < this.sim.choice.offers.length) this.selectChoice(i); return; }
     if (this.sim.bagOpen) { this.bagKeyAssign(i); return; }
     if (this.sim.tabOpen || this.sim.codexOpen || this.sim.dead || this.sim.won) return;
     this.sim.useHotkey(i);
@@ -901,6 +915,8 @@ export class GameScene extends Phaser.Scene {
   private closeChoiceUi(): void {
     this.choiceUi?.destroy();
     this.choiceUi = null;
+    this.choiceSel = -1;
+    this.choiceConfirmBtn = null;
     this.choiceCards = [];
   }
 
@@ -910,9 +926,36 @@ export class GameScene extends Phaser.Scene {
     return this.textures.exists(k) ? k : null;
   }
 
+  private choiceInGrace(): boolean { return this.time.now - this.choiceOpenedAt < GameScene.CHOICE_GRACE_MS; }
+
+  private selectChoice(i: number): void {
+    if (!this.sim.choice.open || i < 0 || i >= this.sim.choice.offers.length) return;
+    this.choiceSel = i;
+    this.refreshChoiceSelection();
+  }
+
+  private confirmChoice(): void {
+    if (!this.sim.choice.open) return;
+    if (this.choiceInGrace()) { this.choiceIgnoredInputs++; return; }
+    if (this.choiceSel < 0) return;   // nothing selected: the muted button does nothing
+    this.sim.pickChoice(this.choiceSel);
+  }
+
+  private refreshChoiceSelection(): void {
+    this.choiceCards.forEach((c, k) => { const on = k === this.choiceSel; c.sel?.setVisible(on); c.badge?.setVisible(on); (c.badge?.getData('bg') as Phaser.GameObjects.Rectangle | undefined)?.setVisible(on); });
+    const on = this.choiceSel >= 0, b = this.choiceConfirmBtn;
+    if (b) {
+      b.bg.setFillStyle(on ? 0xd9a441 : 0x3a3248, on ? 1 : 0.8).setStrokeStyle(on ? 3 : 2, on ? 0xffe28a : 0x5a5070);
+      b.label.setText(on ? '確認選擇（Enter）' : '請先點選一張卡片').setColor(on ? '#2a1a08' : '#8a7a9a');
+    }
+  }
+
   private buildChoiceUi(): void {
     this.choiceUi?.destroy();
     this.choiceCards = [];
+    this.choiceSel = -1;
+    this.choiceOpenedAt = this.time.now;
+    this.choiceIgnoredInputs = 0;
     const items: Phaser.GameObjects.GameObject[] = [];
     items.push(this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.8));
     const title = this.sim.choice.source === 'clear' ? '通關獎勵：選 1 張指定卡放進指定口袋（永久保留）' : this.sim.choice.source === 'guardian' ? '守門者倒下了：選一張書頁卡' : this.sim.choice.source === 'treasure' ? '寶物房的書頁：選一張書頁卡' : '選一張書頁卡';
@@ -937,10 +980,24 @@ export class GameScene extends Phaser.Scene {
       const have = this.sim.owned.get(id) ?? 0;
       items.push(this.add.text(cx, cy + h / 2 - 34, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（滾輪切換後左鍵使用）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
       items.push(this.add.text(cx, cy + h / 2 - 14, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '15px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5));
-      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: !!fr });
+      // selection highlight: gold frame just outside the card + 已選擇 badge (hidden until selected)
+      const selR = this.add.rectangle(cx, cy, w + (fr ? 22 : 12), h + (fr ? 22 : 12), 0x000000, 0).setStrokeStyle(5, 0xffd86a, 1).setVisible(false);
+      items.push(selR);
+      const badgeBg = this.add.rectangle(cx, cy - h / 2 - 14, 74, 22, 0xd9a441, 1).setStrokeStyle(2, 0xffe28a).setVisible(false);
+      const badge = this.add.text(cx, cy - h / 2 - 14, '已選擇', { fontFamily: FONT, fontSize: '13px', color: '#2a1a08', fontStyle: 'bold' }).setOrigin(0.5).setVisible(false);
+      items.push(badgeBg, badge);
+      badge.setData('bg', badgeBg);
+      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: !!fr, sel: selR, badge });
     });
-    items.push(this.add.text(400, 410, '點擊卡片，或按 1 / 2 / 3 選擇（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '15px', color: '#cfc3a0' }).setOrigin(0.5));
+    const bw = 230, bh = 40, bx = 400, by = 420;
+    const cbg = this.add.rectangle(bx, by, bw, bh, 0x3a3248, 0.8).setStrokeStyle(2, 0x5a5070);
+    const clabel = this.add.text(bx, by, '請先點選一張卡片', { fontFamily: FONT, fontSize: '17px', color: '#8a7a9a', fontStyle: 'bold' }).setOrigin(0.5);
+    items.push(cbg, clabel);
+    this.choiceConfirmBtn = { bg: cbg, label: clabel };
+    this.choiceConfirmRect = { x: bx - bw / 2, y: by - bh / 2, w: bw, h: bh };
+    items.push(this.add.text(400, 456, '先點擊卡片，或按 1 / 2 / 3 選取，再按「確認選擇」或 Enter 確定（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '14px', color: '#cfc3a0' }).setOrigin(0.5));
     this.choiceUi = this.add.container(0, 0, items).setDepth(60);
+    this.refreshChoiceSelection();
   }
 
   /** TAB = this run's cards + synergies; C = codex (圖鑑). Both pause the game. null closes. */
@@ -1211,10 +1268,35 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: c, scaleX: sc, scaleY: KY, alpha: 0, duration: tomeBurst ? 320 : 240, onComplete: () => c.destroy() });
   }
 
+  /**
+   * Hit feedback (2026-12-25, 攻擊特效方案一): 3-4 small rotating paper scraps in warm parchment / tan / muted gold that drift
+   * outward and fade gently, instead of the old bright yellow-white hex star that grew 2.2x.
+   */
+  private paperScrapFx = { bursts: 0, scraps: 0, stars: 0, colors: [] as number[] };
   private spawnHitSpark(x: number, y: number): void {
     const sp = proj(x, y);
-    const spark = this.add.star(sp.x, sp.y, 6, 4, 12, 0xfff3b0, 1).setDepth(9);
-    this.tweens.add({ targets: spark, scale: 2.2, alpha: 0, angle: 40, duration: 180, onComplete: () => spark.destroy() });
+    const cols = [0xf4ecd0, 0xdcc9a2, 0xd8b878, 0xe6d6b4];
+    const n = 3 + (Math.floor(this.time.now / 7) % 2);
+    this.paperScrapFx.bursts++;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + (i % 2) * 0.7 + (this.paperScrapFx.bursts % 3) * 0.4;
+      const col = cols[(i + this.paperScrapFx.bursts) % cols.length];
+      const w = 7 + (i % 2) * 3, h = 5 + ((i + 1) % 2) * 2;
+      const sc = this.add.rectangle(sp.x, sp.y, w, h, col, 0.85).setDepth(9).setAngle((a * 180) / Math.PI);
+      this.paperScrapFx.scraps++;
+      if (!this.paperScrapFx.colors.includes(col)) this.paperScrapFx.colors.push(col);
+      const d = 15 + (i % 3) * 5;
+      this.tweens.add({ targets: sc, x: sp.x + Math.cos(a) * d, y: sp.y + Math.sin(a) * d * 0.8 + 3, angle: sc.angle + (i % 2 ? 140 : -140), alpha: 0, duration: 380, ease: 'Sine.easeOut', onComplete: () => sc.destroy() });
+    }
+  }
+
+  /** Player weapon attack colours drawn this frame / since reset (test readout: no pure white, whip not red/pink). */
+  private weaponFx = { white: 0, colors: {} as Record<string, number[]>, peakSlashFill: 0, enemyHitTints: [] as number[] };
+  private noteWeaponColor(kind: string, col: number): void {
+    const arr = (this.weaponFx.colors[kind] ??= []);
+    if (!arr.includes(col)) arr.push(col);
+    const r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255;
+    if (r >= 0xf0 && g >= 0xf0 && b >= 0xf0) this.weaponFx.white++;
   }
 
   /**
@@ -1267,9 +1349,12 @@ export class GameScene extends Phaser.Scene {
     if (this.sim.weaponId === 'pen' || this.sim.weaponId === 'staff' || this.sim.weaponId === 'boomerang') {
       // muzzle splash at the nib / staff head / throwing hand
       const mx = this.sim.px + Math.cos(sa) * 16, my = this.sim.py + Math.sin(sa) * 16;
-      const c1 = this.sim.weaponId === 'pen' ? 0x9fe8ff : wcol, c2 = this.sim.weaponId === 'pen' ? 0x5b3fa0 : 0xffffff;
-      sg.fillStyle(c1, 0.7 * alpha).fillCircle(mx, my, 4 + 6 * prog);
-      sg.lineStyle(2, c2, alpha).strokeCircle(mx, my, 6 + 8 * prog);
+      // 方案一: soft ink splash + warm parchment ring (was a bright white ring for staff / boomerang), fading in and out
+      const menv = Math.min(1, prog / 0.2) * (prog < 0.55 ? 1 : Math.max(0, 1 - (prog - 0.55) / 0.45));
+      const c1 = this.sim.weaponId === 'pen' ? 0x8f86c8 : wcol, c2 = 0xf4ecd0;
+      this.noteWeaponColor(this.sim.weaponId, c1); this.noteWeaponColor(this.sim.weaponId, c2);
+      sg.fillStyle(c1, 0.45 * menv).fillCircle(mx, my, 4 + 6 * prog);
+      sg.lineStyle(2, c2, 0.55 * menv).strokeCircle(mx, my, 6 + 8 * prog);
       return;
     }
     if (this.sim.weaponId === 'whip') {
@@ -1277,15 +1362,20 @@ export class GameScene extends Phaser.Scene {
       const w = this.sim.tuning.weapons.whip, len = w.rangePx * this.sim.stats.rangeMult, ext = Math.min(1, prog * 2.4), n = 16;
       const ux = Math.cos(sa), uy = Math.sin(sa);
       const pt = (i: number) => { const t = (i / n) * ext, wob = Math.sin(t * 9 - prog * 14) * 9 * t * (1 - 0.5 * ext); return { x: this.sim.px + ux * len * t - uy * wob, y: this.sim.py + uy * len * t + ux * wob, t }; };
+      // 方案一: warm book-cord twine / ochre body and a pale-gold tip (sweet spot), never red / pink like enemy telegraphs
+      const wenv = Math.min(1, prog / 0.15) * (prog < 0.6 ? 1 : Math.max(0, 1 - (prog - 0.6) / 0.4));
       for (let pass = 0; pass < 2; pass++) {
-        sg.lineStyle(pass ? 5 : 3, pass ? 0xfff0f4 : 0xe86a8a, alpha);
+        const wc = pass ? 0xe8d08c : 0xb8864b;
+        this.noteWeaponColor('whip', wc);
+        sg.lineStyle(pass ? 5 : 3, wc, (pass ? 0.85 : 0.9) * wenv);
         sg.beginPath();
         let started = false;
         for (let i = 0; i <= n; i++) { const p = pt(i); if (pass && p.t < (w.tipFrac ?? 0.7)) continue; if (!started) { sg.moveTo(p.x, p.y); started = true; } else sg.lineTo(p.x, p.y); }
         sg.strokePath();
       }
       const tp = pt(n);
-      sg.fillStyle(0xffffff, alpha).fillCircle(tp.x, tp.y, 4);
+      this.noteWeaponColor('whip', 0xf4ecd0);
+      sg.fillStyle(0xf4ecd0, 0.8 * wenv).fillCircle(tp.x, tp.y, 3.5);
       return;
     }
     const sw = this.sim.curSwing;
@@ -1295,21 +1385,29 @@ export class GameScene extends Phaser.Scene {
     const tail = Math.max(sa - half, lead - Phaser.Math.DegToRad(trail));
     const outer = sw.rangePx * this.sim.stats.rangeMult;
     const finisher = this.sim.weaponId === 'quill' && this.sim.comboStep === 2;
-    let inner = this.sim.tuning.player.size / 2 + 4, fill = 0xfff6d8, edge = 0xffffff, lw = 3;
-    if (this.sim.weaponId === 'scissors') { inner = outer - 12; fill = 0xe8f2ff; edge = 0xffffff; lw = 2; }
-    if (this.sim.weaponId === 'quill') { inner = outer - (finisher ? 22 : 12); fill = finisher ? 0xffe9a8 : 0xbfe8ff; edge = finisher ? 0xfff2c0 : 0xe8f8ff; lw = finisher ? 4 : 2; }
-    sg.fillStyle(fill, 0.75 * alpha);
+    // 方案一: soft warm paper slash (peak fill 0.40, warm parchment edge, smooth fade in / out) instead of 0.75 alpha + white stroke
+    let inner = this.sim.tuning.player.size / 2 + 4, fill = 0xf1e3c4, edge = 0xf4ecd0, lw = 3;
+    if (this.sim.weaponId === 'scissors') { inner = outer - 12; fill = 0xe9dcc0; edge = 0xf4ecd0; lw = 2; }
+    if (this.sim.weaponId === 'quill') { inner = outer - (finisher ? 22 : 12); fill = finisher ? 0xe8d08c : 0xf1e3c4; edge = finisher ? 0xf0dc9c : 0xf4ecd0; lw = finisher ? 3 : 2; }
+    const senv = Math.min(1, prog / 0.2) * (prog < 0.6 ? 1 : Math.max(0, 1 - (prog - 0.6) / 0.4));
+    const se = senv * senv * (3 - 2 * senv);
+    const wk = this.sim.weaponId === 'practice' ? 'quill' : this.sim.weaponId;
+    this.noteWeaponColor(wk, fill); this.noteWeaponColor(wk, edge);
+    this.weaponFx.peakSlashFill = Math.max(this.weaponFx.peakSlashFill, 0.40 * se);
+    sg.fillStyle(fill, 0.40 * se);
     sg.beginPath();
     sg.arc(this.sim.px, this.sim.py, outer, tail, lead, false);
     sg.arc(this.sim.px, this.sim.py, inner, lead, tail, true);
     sg.closePath();
     sg.fillPath();
-    sg.lineStyle(lw, edge, alpha);
+    sg.lineStyle(lw, edge, 0.7 * se);
     sg.beginPath();
     sg.arc(this.sim.px, this.sim.py, outer, tail, lead, false);
     sg.strokePath();
     if (finisher) {
-      sg.lineStyle(2, 0xffffff, alpha);
+      // soft warm-gold ink arc outside the finisher (was a pure-white outer arc)
+      this.noteWeaponColor(wk, 0xd8b878);
+      sg.lineStyle(2, 0xd8b878, 0.55 * se);
       sg.beginPath();
       sg.arc(this.sim.px, this.sim.py, outer + 6, tail, lead, false);
       sg.strokePath();
@@ -1366,6 +1464,7 @@ export class GameScene extends Phaser.Scene {
     if (id === 'tome') return 0xf0c060;
     if (id === 'pen') return 0xb89cff;
     if (id === 'quill' || id === 'practice') return 0x7fffd4;
+    if (id === 'whip') return 0xc4955a;   // 方案一: warm ochre aim arc, not the old pink
     return cssToInt(this.sim.tuning.weapons[id].color);
   }
 
@@ -1389,8 +1488,8 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0xf4ecd0, 1).fillRect(x + 6, y - 10, 3, 20);
     } else if (id === 'whip') {
       g.fillStyle(0x6a3a1a, 1).fillRect(x - 12, y + 4, 6, 7);
-      g.lineStyle(3, 0xe86a8a, 1).lineBetween(x - 9, y + 5, x - 3, y + 1).lineBetween(x - 3, y + 1, x + 3, y - 4).lineBetween(x + 3, y - 4, x + 9, y - 10);
-      g.fillStyle(0xffffff, 1).fillCircle(x + 9, y - 10, 2.5);
+      g.lineStyle(3, 0xb8864b, 1).lineBetween(x - 9, y + 5, x - 3, y + 1).lineBetween(x - 3, y + 1, x + 3, y - 4).lineBetween(x + 3, y - 4, x + 9, y - 10);
+      g.fillStyle(0xe8d08c, 1).fillCircle(x + 9, y - 10, 2.5);
     } else if (id === 'scissors') {
       g.lineStyle(3, 0xe8f2ff, 1).lineBetween(x - 7, y - 11, x + 5, y + 3).lineBetween(x + 7, y - 11, x - 5, y + 3);
       g.lineStyle(2, 0xc8d4e0, 1).strokeCircle(x - 6, y + 8, 3.5).strokeCircle(x + 6, y + 8, 3.5);
@@ -1402,7 +1501,7 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0xb8782a, 1).fillRect(x - 9, y - 10, 18, 20);
       g.lineStyle(2, 0xe8b04a, 1).strokeRect(x - 9, y - 10, 18, 20);
       g.fillStyle(0xf4ecd0, 1).fillRect(x + 5, y - 8, 3, 16);
-      g.lineStyle(2, 0xffffff, 0.9).beginPath().arc(x, y, 14, -0.4, 1.6, false).strokePath();
+      g.lineStyle(2, 0xf4ecd0, 0.8).beginPath().arc(x, y, 14, -0.4, 1.6, false).strokePath();
     } else {
       g.fillStyle(0x2b1b55, 1).fillRect(x - 3, y - 11, 6, 18);
       g.fillStyle(0x9fe8ff, 1).fillTriangle(x - 3, y + 7, x + 3, y + 7, x, y + 13);
@@ -1439,15 +1538,19 @@ export class GameScene extends Phaser.Scene {
     for (const bk of this.sim.whirlBooks()) this.drawBook(g, bk.x, bk.y, this.time.now / 60);
     if (this.sim.whirl) g.lineStyle(1, 0xe8b04a, 0.25).strokeCircle(this.sim.px, this.sim.py, this.sim.whirl.orbit);
     this.slashFx = this.slashFx.filter((s) => now - s.born < s.ms);
-    for (const s of this.slashFx) {
-      const k = (now - s.born) / s.ms, al = 1 - k;
+    for (const s0 of this.slashFx) {
+      const k = (now - s0.born) / s0.ms, al = 1 - k;
+      // 方案一: map the old bright / pink secondary colours to soft paper tones
+      const s = { ...s0, color: s0.color === 0xe8f2ff ? 0xf1e3c4 : s0.color === 0xe86a8a ? 0xc4955a : s0.color };
+      this.noteWeaponColor('secondary', s.color);
       if (s.arc > 0) {
-        g.fillStyle(s.color, 0.3 * al).beginPath().arc(this.sim.px, this.sim.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).arc(this.sim.px, this.sim.py, s.r0, s.a + s.arc / 2, s.a - s.arc / 2, true).closePath().fillPath();
+        g.fillStyle(s.color, 0.26 * al).beginPath().arc(this.sim.px, this.sim.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).arc(this.sim.px, this.sim.py, s.r0, s.a + s.arc / 2, s.a - s.arc / 2, true).closePath().fillPath();
         g.lineStyle(s.w, s.color, al).beginPath().arc(this.sim.px, this.sim.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).strokePath();
       } else {
         const ux = Math.cos(s.a), uy = Math.sin(s.a), len = s.r1 * Math.min(1, k * 3);
         g.lineStyle(s.w, s.color, al).lineBetween(this.sim.px + ux * s.r0, this.sim.py + uy * s.r0, this.sim.px + ux * len, this.sim.py + uy * len);
-        g.fillStyle(0xffffff, al).fillCircle(this.sim.px + ux * len, this.sim.py + uy * len, s.w);
+        this.noteWeaponColor('secondary', 0xf4ecd0);
+        g.fillStyle(0xf4ecd0, 0.75 * al).fillCircle(this.sim.px + ux * len, this.sim.py + uy * len, s.w * 0.8);
       }
     }
     for (const b of this.sim.playerBolts) {
@@ -1499,8 +1602,9 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.sim.sec.state === 'thrust') {
       const ux = this.sim.sec.dx, uy = this.sim.sec.dy;
-      g.lineStyle(7, 0xe8f8ff, 0.85).lineBetween(this.sim.sec.sx, this.sim.sec.sy, this.sim.px + ux * 16, this.sim.py + uy * 16);
-      g.fillStyle(0xffffff, 1).fillTriangle(this.sim.px + ux * 26, this.sim.py + uy * 26, this.sim.px + ux * 8 - uy * 7, this.sim.py + uy * 8 + ux * 7, this.sim.px + ux * 8 + uy * 7, this.sim.py + uy * 8 - ux * 7);
+      this.noteWeaponColor('quill', 0xe9dcc0); this.noteWeaponColor('quill', 0xf4ecd0);
+      g.lineStyle(7, 0xe9dcc0, 0.6).lineBetween(this.sim.sec.sx, this.sim.sec.sy, this.sim.px + ux * 16, this.sim.py + uy * 16);
+      g.fillStyle(0xf4ecd0, 0.9).fillTriangle(this.sim.px + ux * 26, this.sim.py + uy * 26, this.sim.px + ux * 8 - uy * 7, this.sim.py + uy * 8 + ux * 7, this.sim.px + ux * 8 + uy * 7, this.sim.py + uy * 8 - ux * 7);
     }
     if (this.fanFx) {
       const k = (now - this.fanFx.born) / 160;
@@ -1892,7 +1996,7 @@ export class GameScene extends Phaser.Scene {
     this.hintBox.setVisible(this.startHintVisible());
     this.hintChip.setVisible(this.startHintChipVisible());
     if (this.sim.pickupOffer !== this.pickupUiFor) { this.pickupUiFor = this.sim.pickupOffer; if (this.sim.pickupOffer) this.buildPickupPanel(); else { this.pickupUi?.destroy(); this.pickupUi = null; this.pickupRects = []; } }
-    this.views.sync(this.entityStates(), 0, { nowMs: this.time.now, debug: this.debugOn, softHitFlash: this.sim.weaponId === 'tome' });
+    this.views.sync(this.entityStates(), 0, { nowMs: this.time.now, debug: this.debugOn, softHitFlash: true });   // 方案一: every weapon uses the soft warm parchment hit tint
     this.deathOverlay.setVisible(this.sim.dead);
     this.victoryUi.setVisible(this.sim.won);
     this.debugText.setVisible(this.debugOn && !this.sim.dead);
@@ -2523,7 +2627,11 @@ export class GameScene extends Phaser.Scene {
       },
       bolts: this.sim.bolts.length,
       room: { width: COLS * TILE, height: ROWS * TILE, tile: TILE },
-      view: { top: TOP, bottom: BOTTOM, ky: KY, sBack: S_BACK, sFront: S_FRONT, playerScreen: proj(this.sim.px, this.sim.py), tome: { ...this.tomeFx } },
+      view: { top: TOP, bottom: BOTTOM, ky: KY, sBack: S_BACK, sFront: S_FRONT, playerScreen: proj(this.sim.px, this.sim.py), tome: { ...this.tomeFx },
+        vfx: { weaponWhite: this.weaponFx.white, weaponColors: JSON.parse(JSON.stringify(this.weaponFx.colors)) as Record<string, number[]>, peakSlashFill: this.weaponFx.peakSlashFill,
+          paperScraps: { ...this.paperScrapFx, colors: [...this.paperScrapFx.colors] },
+          choiceUi: { open: this.sim.choice.open, selected: this.sim.choice.open ? this.choiceSel : -1, confirmEnabled: this.sim.choice.open && this.choiceSel >= 0, confirmLabel: this.choiceConfirmBtn?.label.text ?? '', confirmRect: { ...this.choiceConfirmRect }, grace: this.sim.choice.open && this.choiceInGrace(), ignoredInputs: this.choiceIgnoredInputs, cardRects: this.choiceCards.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })), badges: this.choiceCards.map((c) => !!c.badge?.visible) },
+          enemyHitTints: this.sim.enemies.map((e) => (this.enemyViewInfo(e)?.tint as number | undefined) ?? -1) } },
       floorTheme: floorTheme(this.sim.mode, this.sim.floor).key,
       decor: { lights: this.decorLights.length, ambient: this.ambient?.count ?? 0, pieces: this.pieceImgs.map((im) => ({ ...(im.getData('simBounds') as { x: number; y: number; w: number; h: number }) })), floorTex: !!this.floorTex, tall: this.fadePieces.length, tallFade: this.fadePieces.map((im) => +im.alpha.toFixed(2)), tallDepth: this.fadePieces.every((im) => im.depth > 5 && im.depth < 6), piecesOnWallsOnly: this.pieceImgs.every((im) => { const sb = im.getData('simBounds') as { x: number; y: number; w: number; h: number }; const b = { x: sb.x, y: sb.y, right: sb.x + sb.w, bottom: sb.y + sb.h }; const fy = Math.floor((b.bottom - 4) / TILE); for (let y = fy; y <= fy; y++) for (let x = Math.floor((b.x + 4) / TILE); x <= Math.floor((b.right - 4) / TILE); x++) if (this.sim.grid[y]?.[x] !== WALL) return false; return true; }) },
       dungeon: {

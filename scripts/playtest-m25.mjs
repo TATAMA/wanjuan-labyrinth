@@ -118,7 +118,7 @@ try {
   await sleep(150);
   sx = await S();
   check('clearing a guardian heals (+2) and still offers pick-1-of-3 (not the last floor)', sx.player.hp === 4 && sx.cards.choice.open && sx.cards.choice.source === 'guardian' && !sx.run.won, `hp ${sx.player.hp}, choice ${sx.cards.choice.open}`);
-  await page.keyboard.press('Digit1'); await sleep(100);
+  await sleep(350); await page.keyboard.press('Digit1'); await sleep(100); await page.keyboard.press('Enter'); await sleep(100);   // 2026-12-25: select, then confirm
   await H((g) => g.setFloor(2));
   s = await S();
   const exit2 = s.dungeon.rooms.find((r) => r.type === 'exit');
@@ -134,9 +134,11 @@ try {
   await page.screenshot({ path: `${OUT}/m25-victory.png` });
   const frozen = await S(); await sleep(300);
   check('victory freezes the world; Enter starts a fresh run on floor 1', (await S()).run.timeMs === frozen.run.timeMs, '');
+  // 2026-12-25: the clear 指定卡 panel needs select + confirm first; Enter alone must not restart while it is open
+  if ((await S()).cards.choice.open) { await sleep(350); await page.keyboard.press('Digit1'); await sleep(100); await page.keyboard.press('Enter'); await sleep(150); }
   await page.keyboard.press('Enter'); await sleep(150);
   sx = await S();
-  check('restart after victory: floor 1, no cards, not won', !sx.run.won && sx.run.floor === 1 && sx.cards.owned.length === 0 && !sx.ui.victoryVisible);
+  check('restart after victory: floor 1, no cards, not won', !sx.run.won && sx.run.floor === 1 && sx.cards.owned.every((o) => sx.cards.pocket.carriedThisRun.includes(o.id)) && !sx.ui.victoryVisible, JSON.stringify({won: sx.run.won, floor: sx.run.floor, owned: sx.cards.owned.map(o=>o.id), choice: sx.cards.choice.open, pocket: sx.cards.pocket.owned}));
 
   // treasure tonic
   await load('seed=4242');

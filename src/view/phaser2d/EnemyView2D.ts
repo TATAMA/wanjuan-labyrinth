@@ -94,7 +94,7 @@ export class EnemyView2D implements EntityView {
     if (!this.root) {
       this.rect.setScale(1 / esy, esy).setPosition(s.x, s.y + (s.size.h / 2) * (1 - esy));
       this.rect.setAlpha(f.spawning ? 0.35 : 1);
-      this.rect.setFillStyle(f.flash ? (ctx.softHitFlash ? 0xf1e3c4 : hex(ph.flash, 0xffffff)) : f.winding ? hex(ph.winding, 0xffd0a0) : f.recovering && s.type === 'enemy:charger' ? hex(ph.recover, 0x806040) : hex(ph.fill));
+      this.rect.setFillStyle(f.flash ? (ctx.softHitFlash ? 0xf1e3c4 : hex(ph.flash, 0xf1e3c4)) : f.winding ? hex(ph.winding, 0xffd0a0) : f.recovering && s.type === 'enemy:charger' ? hex(ph.recover, 0x806040) : hex(ph.fill));
       this.rect.setStrokeStyle(s.statuses.length ? 3 : this.boss ? 4 : 2, sc >= 0 ? sc : f.phase2 ? 0xff3a5a : hex(ph.stroke, this.boss ? 0xf4d35e : 0x2a0d0a));
       return;
     }
@@ -152,8 +152,8 @@ export class EnemyView2D implements EntityView {
     const img = this.poses.get(this.pose)!;
     let tint = -1;
     if (f.flash && ctx.softHitFlash) { img.setTint(0xf1e3c4).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xf1e3c4; }
-    else if (f.flash) { img.setTint(hex(ph.flash, 0xffffff)).setTintMode(Phaser.TintModes.FILL); tint = hex(ph.flash, 0xffffff); }
-    else if (this.hurtMs > 50) { img.setTint(0xffd8c8).setTintMode(Phaser.TintModes.FILL); tint = 0xffd8c8; }
+    else if (f.flash) { img.setTint(0xf1e3c4).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xf1e3c4; }   // 2026-12-25 方案一: warm parchment, never a solid white fill
+    else if (this.hurtMs > 50) { img.setTint(0xf1e3c4).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xf1e3c4; }   // 方案一: soft warm hurt tint instead of a bright fill
     else if (tell) { const k = 0.55 + 0.45 * Math.abs(Math.sin(ctx.nowMs / 70)); img.setTint(lerp(0xffffff, 0xff7a4a, k * (0.4 + 0.6 * f.crouch))); img.setTintMode(Phaser.TintModes.MULTIPLY); tint = 0xff7a4a; }
     else if (f.recovering && s.type === 'enemy:charger') { img.setTint(0x9a8a7a).setTintMode(Phaser.TintModes.MULTIPLY); tint = 0x9a8a7a; }
     else img.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);

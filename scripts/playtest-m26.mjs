@@ -283,9 +283,9 @@ try {
   await page.keyboard.press('Digit4'); await sleep(80);
   u = await S();
   check('while the card panel is open, key 4 does nothing (no item used, panel stays)', u.cards.choice.open && u.items.uses === 0 && u.items.quick.hp === 2);
-  await page.keyboard.press('Digit1'); await sleep(120);
+  await sleep(350); await page.keyboard.press('Digit1'); await sleep(100); await page.keyboard.press('Enter'); await sleep(120);   // 2026-12-25: select, then confirm
   u = await S();
-  check('key 1 picks the first card (and does NOT drink the item)', !u.cards.choice.open && u.cards.owned.length === 1 && u.items.uses === 0 && u.player.hp === 2 && u.items.quick.hp === 2, `owned ${u.cards.owned.length}, hp ${u.player.hp}`);
+  check('key 1 + Enter picks the first card (and does NOT drink the item)', !u.cards.choice.open && u.cards.owned.length === 1 && u.items.uses === 0 && u.player.hp === 2 && u.items.quick.hp === 2, `owned ${u.cards.owned.length}, hp ${u.player.hp}`);
   await sleep(100);
   await page.keyboard.press('KeyQ'); await sleep(80);
   u = await S();

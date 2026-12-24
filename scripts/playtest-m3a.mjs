@@ -96,7 +96,7 @@ try {
   const off = s.cards.choice.offers;
   check('clear opens a pick-1 of 3 指定卡 choice', s.cards.choice.open && s.cards.choice.source === 'clear' && off.length === 3 && off.every((id) => dIds.has(id)), off.join(','));
   await full('m3a-clear-reward.png');
-  await page.keyboard.press('Digit2'); await sleep(150);
+  await sleep(350); await page.keyboard.press('Digit2'); await sleep(100); await page.keyboard.press('Enter'); await sleep(150);   // 2026-12-25: select, then confirm
   s = await S();
   const got = off[1];
   const stored = await page.evaluate(() => JSON.parse(window.localStorage.getItem('wanjuan.pocket.v1') ?? 'null'));

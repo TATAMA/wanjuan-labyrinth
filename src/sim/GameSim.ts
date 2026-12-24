@@ -1247,7 +1247,7 @@ export class GameSim {
         const tip = !!wd?.tipFrac && d > range * wd.tipFrac;     // 書籤鞭: the last stretch of the lash hits harder
         if (tip) { this.popNext = 'big'; this.popTag = '鞭梢'; }
         this.hitEnemy(e, sw.damage * (tip ? (wd?.tipMult ?? 1.5) : 1), this.attackDir.x, this.attackDir.y, sw); // knockback along the aim
-        if (tip && !this.tuning.feel.damageNumbers.enabled) this.floatText(sx, sy - 24, '鞭梢', '#ff9ab8');
+        if (tip && !this.tuning.feel.damageNumbers.enabled) this.floatText(sx, sy - 24, '鞭梢', '#e8d08c');
         if (wd?.pullSpeed) this.pullEnemy(e, wd.pullSpeed, 34);
         this.hitStopLeft = Math.max(this.hitStopLeft, sw.hitStopMs);
         this.spawnHitSpark(sx, sy);
@@ -1872,11 +1872,11 @@ export class GameSim {
       // whiffed: the stamina comes back and the cooldown is short, so a miss never costs much
       this.refund(this.secPaid); this.secCd = 450; this.secUses--;
       this.floatText(this.px, this.py - 26, '落空', '#cfc3a0');
-      this.addSlash(a0, 0, 10, range * 0.55, 160, 0x9a8aa8, 2);
+      this.addSlash(a0, 0, 10, range * 0.55, 160, 0xb8a88a, 2);   // muted grey-tan on a miss
       return;
     }
     const sw = this.secSwing();
-    this.addSlash(a0, 0, 10, Math.min(range, Math.max(...cand.map((e) => Math.hypot(e.x - this.px, e.y - this.py)))), 200, 0xe86a8a, 4);
+    this.addSlash(a0, 0, 10, Math.min(range, Math.max(...cand.map((e) => Math.hypot(e.x - this.px, e.y - this.py)))), 200, 0xc4955a, 4);   // warm ochre twine (was pink)
     for (const e of cand) {
       const d = Math.hypot(e.x - this.px, e.y - this.py) || 1, sx = e.x, sy = e.y;
       this.attackHits++;
@@ -1894,7 +1894,7 @@ export class GameSim {
     const cut = (flip: number) => {
       if (this.dead) return;
       this.sectorHit(sw, dir, range, arc, new Set());
-      this.addSlash(a0 + flip * 0.55, degToRad(arc * 0.55), range - 18, range, 150, 0xe8f2ff, 4);
+      this.addSlash(a0 + flip * 0.55, degToRad(arc * 0.55), range - 18, range, 150, 0xf1e3c4, 4);   // warm paper (was pale blue-white)
     };
     cut(-1);
     this.delayed.push({ t: sd.gapMs ?? 130, fn: () => cut(1) });

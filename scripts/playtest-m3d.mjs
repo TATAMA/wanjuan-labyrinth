@@ -57,7 +57,7 @@ try {
   check('clear-reward pick opens with framed cards', s.cards.choice.open && s.cards.choice.source === 'clear');
   await page.mouse.move(683, 380); await sleep(150);
   await full('cards-after-clear-reward.png');
-  await page.keyboard.press('Digit1'); await sleep(250);
+  await sleep(350); await page.keyboard.press('Digit1'); await sleep(100); await page.keyboard.press('Enter'); await sleep(250);   // 2026-12-25: select, then confirm
   // pocket panel
   await H((g) => { g.setPocket(['d_lucky_tail', 'd_paper_claw', 'd_w_scissors', 'd_lantern', 'd_cat_nap']); g.reset(); }); await sleep(250);
   await page.keyboard.press('KeyP'); await sleep(300);

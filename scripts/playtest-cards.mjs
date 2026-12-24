@@ -311,18 +311,18 @@ try {
   await sleep(400);
   const paused = await S();
   check('choice pauses the game (no sim steps, paused=true)', paused.paused && paused.simSteps === steps0, `simSteps ${steps0} -> ${paused.simSteps}`);
-  await page.keyboard.press('Digit2');
+  await sleep(350); await page.keyboard.press('Digit2'); await sleep(100); await page.keyboard.press('Enter');   // 2026-12-25: select, then confirm
   await sleep(150);
   const picked = await S();
   const want = o1.st.cards.choice.offers[1];
-  check('key 2 picks the 2nd card, applies it and resumes', !picked.cards.choice.open && picked.cards.owned.some((c) => c.id === want) && picked.simSteps > steps0 && picked.cards.choice.history[0]?.picked === want, `picked ${want}`);
+  check('key 2 selects the 2nd card and Enter confirms it, applies it and resumes', !picked.cards.choice.open && picked.cards.owned.some((c) => c.id === want) && picked.simSteps > steps0 && picked.cards.choice.history[0]?.picked === want, `picked ${want}`);
   const o2 = await treasureOffer(SEED);
   const expect = await H((g, seed, id) => g.rollOffer(seed, 1, id, 'treasure'), SEED, o2.roomId);
   check('same ?seed= -> same offer after reload (and matches the seeded roll)', o2.st.cards.choice.offers.join() === o1.st.cards.choice.offers.join() && expect.join() === o1.st.cards.choice.offers.join(), o2.st.cards.choice.offers.join(','));
   const sets = new Set();
   for (const sd of [1, 2, 3, 5, 8]) sets.add((await H((g, seed) => g.rollOffer(seed, 1, 3, 'treasure'), sd)).join());
   check('different seeds give different offers', sets.size >= 3, `${sets.size} distinct of 5`);
-  await page.keyboard.press('Digit1');
+  await sleep(350); await page.keyboard.press('Digit1'); await sleep(100); await page.keyboard.press('Enter');
   await sleep(100);
 
   // guardian offer, picked with a mouse click at the scaled canvas position
@@ -341,10 +341,11 @@ try {
   await page.mouse.move(cp.x, cp.y);
   await sleep(80);
   await page.screenshot({ path: `${OUT}/m2-card-choice-guardian-hover.png` });
-  await page.mouse.click(cp.x, cp.y);
+  await sleep(350); await page.mouse.click(cp.x, cp.y); await sleep(120);
+  const cf = await toScreen(400, 420); await page.mouse.click(cf.x, cf.y);   // 2026-12-25: click selects, [確認選擇] confirms
   await sleep(150);
   s = await S();
-  check('mouse click on the 3rd card picks it (Scale.FIT coords) without swinging', !s.cards.choice.open && s.cards.owned.some((c) => c.id === third) && s.cards.owned.length >= ownedBefore, `picked ${third}, swings ${s.attack.swings}`);
+  check('mouse click on the 3rd card selects it and [確認選擇] picks it (Scale.FIT coords) without swinging', !s.cards.choice.open && s.cards.owned.some((c) => c.id === third) && s.cards.owned.length >= ownedBefore, `picked ${third}, swings ${s.attack.swings}`);
 
   // TAB panel
   await page.keyboard.press('Tab');

@@ -28,7 +28,7 @@ try {
     for (const id of rooms) {
       await page.evaluate((id) => { window.__GAME_TEST__.gotoRoom(id); window.__GAME_TEST__.clearEnemies?.(); }, id);
       await sleep(350);
-      if ((await page.evaluate(() => window.__GAME_STATE__.cards?.choice?.open))) { await page.keyboard.press('Digit1'); await sleep(100); }
+      if ((await page.evaluate(() => window.__GAME_STATE__.cards?.choice?.open))) { await sleep(350); await page.keyboard.press('Digit1'); await sleep(80); await page.keyboard.press('Enter'); await sleep(100); }
       const h = await page.evaluate(() => window.__GAME_STATE__.hud);
       if (!h.doors.some((d) => d.dir === 's')) continue;
       southRooms++;

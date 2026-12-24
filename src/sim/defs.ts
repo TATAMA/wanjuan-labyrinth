@@ -107,9 +107,12 @@ export const TRAP_INFO: Array<{ kind: TrapKind; name: string; from: number; desc
 export type ChoiceSource = 'treasure' | 'guardian' | 'test' | 'clear' | 'event';
 export interface ItemDrop { roomId: number; x: number; y: number; itemId: string }
 /** Start room, floor 1 (2026-12-24, user: 開場武器改只有3樣隨機): 3 distinct weapons picked per run from the run seed,
- *  evenly spaced on row 11 (columns 11 / 15.5 / 20). A ?weapon=X start always has X among the three. */
-export const START_PEDESTAL_COLS = [11, 15.5, 20];
+ *  evenly spaced on row 11 (columns 8 / 12 / 16; moved left from 11 / 15.5 / 20 so the 3rd one is
+ *  clear of the chair/cabinet obstacle at columns 19-20, and the 1st keeps clear of the left obstacle at columns 4-5). A ?weapon=X start always has X among the three. */
+export const START_PEDESTAL_COLS = [8, 12, 16];
 export const START_PEDESTAL_ROW = 11;
+/** Card ground drops: pickup radius (px) that opens the pickup confirmation. */
+export const CARD_PICKUP_R = 20;
 
 export const lerpColor = (a: number, b: number, t: number): number => {
   const r = ((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t, g = ((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t, bl = (a & 255) * (1 - t) + (b & 255) * t;
@@ -170,7 +173,7 @@ export interface GameState {
     ground: Array<{ x: number; y: number; itemId: string }>; hud: { slotsVisible: number; staminaBarVisible: boolean; staminaFrac: number };
   };
   secondary: { name: string; kind: SecKind; state: 'none' | 'charge' | 'thrust'; cooldownLeftMs: number; chargeFrac: number; uses: number };
-  ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; statusChips: string[]; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
+  ui: { heartsFilled: number; deathOverlayVisible: boolean; victoryVisible: boolean; minimapRooms: number; startHintVisible: boolean; startHintClosed?: boolean; startHintChipVisible?: boolean; startHintCloseRect?: { x: number; y: number; w: number; h: number }; startHintChipRect?: { x: number; y: number; w: number; h: number }; statusChips: string[]; openDoors: Dir[]; lockedDoors: Dir[]; doorHintArrow: boolean };
   paused: boolean;
   /** M2.10 presentation layer readout. */
   render: { mode: string; views: number; viewsCreated: number; viewsDestroyed: number; projectiles: number; manifestVersion: number; manifestEntities: string[]; simRng: string; art: boolean; artTextures: number; trapSprites: number; pickupSprites: number; hotbarArt: boolean[]; ghosts: number; ghostInfo: unknown[]; heroProps: string[] };
@@ -178,7 +181,8 @@ export interface GameState {
   cards: {
     owned: Array<{ id: string; count: number }>; synergies: string[]; stats: CardStats;
     choice: { open: boolean; source: ChoiceSource | null; offers: string[]; history: Array<{ source: ChoiceSource; floor: number; roomId: number; offers: string[]; picked: string }> };
-    drops: Array<{ x: number; y: number; cardId: string }>; groundWeapons: Array<{ x: number; y: number; weapon: WeaponId }>;
+    drops: Array<{ x: number; y: number; cardId: string }>;
+    pickup?: { cardId: string; full: boolean; duplicate: boolean; binder: string[]; rects: Array<{ act: string; i: number; x: number; y: number; w: number; h: number }> } | null; ignoredDrops?: number; groundWeapons: Array<{ x: number; y: number; weapon: WeaponId }>;
     pedestals: Array<{ x: number; y: number; weapon: WeaponId }>;
     binder: { count: number; max: number; refused: number; hot: Array<{ id: string; uses: number } | null>; used: number };
     pocket: { owned: string[]; carry: string[]; carriedThisRun: string[]; open: boolean };

@@ -208,6 +208,15 @@ export class GameScene extends Phaser.Scene {
   private minimapRooms = 0;
 
   private hintBox!: Phaser.GameObjects.Container;
+  /** 2026-12-24 (user): the start-room intro box can be closed; remembered for the whole session (scene lives across restarts). */
+  private startHintClosed = false;
+  private hintCloseBtn!: Phaser.GameObjects.Container;
+  private hintChip!: Phaser.GameObjects.Container;
+  private readonly hintCloseRect = { x: 400 + 260 - 78, y: 150 - 92 + 6, w: 72, h: 24 };
+  private readonly hintChipRect = { x: 10, y: 446, w: 124, h: 24 };
+  private pickupUi: Phaser.GameObjects.Container | null = null;
+  private pickupUiFor: CardDrop | null = null;
+  private pickupRects: Array<{ act: 'take' | 'leave' | 'convert' | 'replace'; i: number; x: number; y: number; w: number; h: number }> = [];
 
   private signLabels: Phaser.GameObjects.Text[] = [];
   // M3 4.5 expansion visuals
@@ -388,7 +397,13 @@ export class GameScene extends Phaser.Scene {
     const hintTitle = this.add.text(0, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
     const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#f4ecd0', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#7fffd4', fontStyle: 'bold' }).setOrigin(0.5);
-    this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal]).setDepth(34).setVisible(false);
+    const hintCloseBg = this.add.rectangle(222, -74, 72, 24, 0x3a2a1a, 1).setStrokeStyle(2, 0xc9a24a);
+    const hintCloseTx = this.add.text(222, -74, '× 關閉', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', fontStyle: 'bold' }).setOrigin(0.5);
+    this.hintCloseBtn = this.add.container(0, 0, [hintCloseBg, hintCloseTx]);
+    this.hintBox = this.add.container(400, 150, [hintBg, hintTitle, hintKeys, hintGoal, this.hintCloseBtn]).setDepth(34).setVisible(false);
+    const chipBg = this.add.rectangle(0, 0, this.hintChipRect.w, this.hintChipRect.h, 0x120c1c, 0.82).setStrokeStyle(1.5, 0xc9a24a).setOrigin(0, 0);
+    const chipTx = this.add.text(this.hintChipRect.w / 2, this.hintChipRect.h / 2, '？ 操作說明 (H)', { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0' }).setOrigin(0.5);
+    this.hintChip = this.add.container(this.hintChipRect.x, this.hintChipRect.y, [chipBg, chipTx]).setDepth(34).setVisible(false);
     this.inkBadgeText = this.add.text(24, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#e8e0ff', fontStyle: 'bold' }).setOrigin(0, 0.5);
     const inkG = this.add.graphics();
     this.inkBadge = this.add.container(8, 56, [inkG, this.inkBadgeText]).setDepth(20).setVisible(false);
@@ -444,7 +459,8 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-C', (e: KeyboardEvent) => { if (!e.repeat) this.togglePanel('codex'); });
     const codexNav = (d: number) => (e: KeyboardEvent) => { if (!e.repeat && this.sim.codexOpen) this.setCodexPage(this.codexPage + d); };
     kb.on('keydown-LEFT', codexNav(-1)); kb.on('keydown-RIGHT', codexNav(1)); kb.on('keydown-A', codexNav(-1)); kb.on('keydown-D', codexNav(1));
-    kb.on('keydown-ESC', () => { if (this.sim.edictOpen || this.sim.eventOpen) { this.closeExpansionPanels(); return; } if (this.sim.tabOpen || this.sim.codexOpen || this.sim.bagOpen || this.sim.pocketOpen) this.togglePanel(null); });
+    kb.on('keydown-ESC', () => { if (this.sim.pickupOffer) { this.sim.leavePickup(); return; } if (this.startHintVisible() && !this.sim.isPaused()) { this.startHintClosed = true; return; } if (this.sim.edictOpen || this.sim.eventOpen) { this.closeExpansionPanels(); return; } if (this.sim.tabOpen || this.sim.codexOpen || this.sim.bagOpen || this.sim.pocketOpen) this.togglePanel(null); });
+    kb.on('keydown-H', (e: KeyboardEvent) => { if (!e.repeat && this.startHintAvailable()) this.startHintClosed = !this.startHintClosed; });
     kb.on('keydown-K', (e: KeyboardEvent) => { if (!e.repeat && !this.sim.dead && !this.sim.isPaused()) { this.sim.keyK = true; this.sim.secBuffer = buf(); } });
     kb.on('keyup-K', () => { this.sim.keyK = false; });
     kb.on('keydown-J', queueAttack);
@@ -460,7 +476,14 @@ export class GameScene extends Phaser.Scene {
     this.input.on('pointermove', readCursor);
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       readCursor(p);
+      {
+        // HUD buttons are flat 2D: test the un-projected screen point (game units)
+        const w = this.cameras.main.getWorldPoint(p.x, p.y);
+        if (p.button === 0 && this.startHintVisible() && this.inRect(w, this.hintCloseRect)) { this.startHintClosed = true; return; }
+        if (p.button === 0 && this.startHintChipVisible() && this.inRect(w, this.hintChipRect)) { this.startHintClosed = false; return; }
+      }
       if (this.sim.isPaused()) {
+        if (this.sim.pickupOffer) { if (p.button === 0) this.pickupClick(); return; }
         if (this.sim.bagOpen) { this.bagPointer(p.button); return; }
         if (this.sim.codexOpen) { this.codexClick(); return; }
         if (this.sim.edictOpen) { this.edictClick(); return; }
@@ -518,6 +541,9 @@ export class GameScene extends Phaser.Scene {
       setStamina: (v) => { this.sim.stamina = Math.max(0, Math.min(this.sim.tuning.stamina.max, v)); this.sim.staminaIdle = 0; this.sim.updateExhausted(); },
       giveItem: (id, n = 1) => this.sim.addItem(id, n),
       dropItem: (id, x, y) => { this.sim.itemDrops.push({ roomId: this.sim.roomId, x, y, itemId: id }); },
+      dropCard: (id: string, x: number, y: number) => { this.sim.drops.push({ roomId: this.sim.roomId, x, y, cardId: id }); },
+      roomGrid: () => this.sim.grid.map((r) => r.join('')),
+      decorPieces: () => this.pieceImgs.map((im) => ({ key: im.texture.key, px: im.x, dw: im.displayWidth, ox: im.originX, ...(im.getData('simBounds') as { x: number; y: number; w: number; h: number }) })),
       useSlot: (i) => this.sim.useHotkey(i),
       assignSlot: (i, id) => { this.sim.hotbar[i] = id; },
       openBag: () => this.togglePanel('bag'),
@@ -1736,8 +1762,92 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private startHintVisible(): boolean {
+  private startHintAvailable(): boolean {
     return this.sim.mode === 'dungeon' && !this.sim.leftStartOnce && !!this.sim.layout && this.sim.roomId === this.sim.layout.startId && !this.sim.dead;
+  }
+  private startHintVisible(): boolean { return this.startHintAvailable() && !this.startHintClosed; }
+  private startHintChipVisible(): boolean { return this.startHintAvailable() && this.startHintClosed && !this.sim.isPaused(); }
+  private inRect(p: { x: number; y: number }, r: { x: number; y: number; w: number; h: number }): boolean { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+
+  private pickupClick(): void {
+    const w = this.sim.cursorWorld; if (!w || !this.sim.pickupOffer) return;
+    const hit = this.pickupRects.find((r) => this.inRect(w, r));
+    if (!hit) return;
+    if (hit.act === 'take') this.sim.takePickup();
+    else if (hit.act === 'leave') this.sim.leavePickup();
+    else if (hit.act === 'convert') this.sim.convertPickup();
+    else this.sim.replacePickup(hit.i);
+  }
+
+  /** Card drop pickup confirmation (2026-12-24, user): flat 2D parchment panel, pauses the sim while open. */
+  private buildPickupPanel(): void {
+    this.pickupUi?.destroy(); this.pickupRects = [];
+    const d = this.sim.pickupOffer;
+    if (!d) { this.pickupUi = null; return; }
+    const c = cardById(d.cardId)!;
+    const s = this.sim, full = s.binderFull(), dup = s.pickupBlockedDuplicate(), gold = s.tuning.cards.binderFullGold ?? 5;
+    const items: Phaser.GameObjects.GameObject[] = [];
+    const catLabel = cardCat(c) === 'event' ? '地圖／事件' : CAT_LABEL[cardCat(c)];
+    const designated = c.kind === 'designated';
+    const btn = (x: number, y: number, w: number, h: number, label: string, act: 'take' | 'leave' | 'convert', fill: number, color = '#f8f2e2') => {
+      items.push(this.add.rectangle(x + w / 2, y + h / 2, w, h, fill, 1).setStrokeStyle(2, 0xc9b58a));
+      items.push(this.add.text(x + w / 2, y + h / 2, label, { fontFamily: FONT, fontSize: '16px', color, fontStyle: 'bold' }).setOrigin(0.5));
+      this.pickupRects.push({ act, i: -1, x, y, w, h });
+    };
+    items.push(this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.55));
+    if (!full && !dup) {
+      const px = 170, py = 70, pw = 460, ph = 330;
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
+      items.push(this.add.text(400, py + 26, '撿起這張書頁卡？', { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+      const fr = this.cardFrame('face', c);
+      if (fr) items.push(this.add.image(px + 84, py + 150, fr).setDisplaySize(104, 140));
+      else items.push(this.add.rectangle(px + 84, py + 150, 96, 132, 0xf8f2e2, 1).setStrokeStyle(3, RARITY_COLOR[c.rarity]));
+      const art = this.cardArt(c.id);
+      if (art) items.push(this.add.image(px + 84, py + 140, artKey(art)).setDisplaySize(64, 64));
+      else items.push(this.add.text(px + 84, py + 140, c.icon, { fontFamily: FONT, fontSize: '36px', color: RARITY_CSS[c.rarity] }).setOrigin(0.5));
+      items.push(this.add.rectangle(px + 84, py + 196, 62, 18, designated ? 0x8a5a1a : 0x5a6a5a, 1));
+      items.push(this.add.text(px + 84, py + 196, designated ? '指定卡' : '一般卡', { fontFamily: FONT, fontSize: '11px', color: '#fff6dc', fontStyle: 'bold' }).setOrigin(0.5));
+      const tx = px + 156;
+      items.push(this.add.text(tx, py + 62, c.name, { fontFamily: FONT, fontSize: '22px', color: '#2a2018', fontStyle: 'bold' }));
+      items.push(this.add.text(tx, py + 94, `分類：${catLabel}`, { fontFamily: FONT, fontSize: '14px', color: '#3a2a1a' }));
+      items.push(this.add.text(tx, py + 116, `稀有度：${RARITY_LABEL[c.rarity]}${c.active ? `　熱鍵卡・${c.active.uses} 次` : ''}`, { fontFamily: FONT, fontSize: '14px', color: '#3a2a1a' }));
+      items.push(this.add.text(tx, py + 146, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#2a2018', lineSpacing: 4, wordWrap: { width: pw - 176, useAdvancedWrap: true } }));
+      const have = s.owned.get(c.id) ?? 0;
+      items.push(this.add.text(tx, py + 226, `收藏冊 ${s.binderCount()}/${s.binderMax()}${have ? `　已擁有 ×${have}（可疊加）` : ''}`, { fontFamily: FONT, fontSize: '13px', color: '#5a4a3a' }));
+      btn(px + 60, py + 262, 150, 42, '撿起', 'take', 0x3a6a4a);
+      btn(px + 250, py + 262, 150, 42, '放著不撿', 'leave', 0x6a5a48);
+      items.push(this.add.text(400, py + ph - 12, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(0.5));
+    } else {
+      const px = 70, py = 22, pw = 660, ph = 440;
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
+      items.push(this.add.text(400, py + 24, dup ? '已經擁有這張指定卡' : `收藏冊已滿 (${s.binderCount()}/${s.binderMax()})`, { fontFamily: FONT, fontSize: '22px', color: '#7a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+      const meta = `${designated ? '指定卡' : '一般卡'} · ${catLabel} · ${RARITY_LABEL[c.rarity]}${c.active ? ` · 熱鍵卡 ${c.active.uses} 次` : ''}`;
+      items.push(this.add.text(400, py + 52, `地上的卡片：${c.icon} ${c.name}　（${meta}）`, { fontFamily: FONT, fontSize: '15px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(400, py + 68, c.desc, { fontFamily: FONT, fontSize: '13px', color: '#3a2a1a', align: 'center', wordWrap: { width: pw - 40, useAdvancedWrap: true } }).setOrigin(0.5, 0));
+      if (!dup) {
+        items.push(this.add.text(400, py + 344, `點選上面一張卡片來替換（替換掉的卡片會化為 ${gold} 墨錠）　［熱鍵N］= 放在熱鍵 N`, { fontFamily: FONT, fontSize: '13px', color: '#5a4a3a' }).setOrigin(0.5));
+        const entries = s.binderEntries(), cw = 150, ch = 62, gx = 8, gy = 8;
+        const x0 = 400 - (4 * cw + 3 * gx) / 2;
+        entries.slice(0, 12).forEach((id, i) => {
+          const e = cardById(id)!;
+          const x = x0 + (i % 4) * (cw + gx), y = py + 116 + Math.floor(i / 4) * (ch + gy);
+          items.push(this.add.rectangle(x + cw / 2, y + ch / 2, cw, ch, 0xf8f2e2, 1).setStrokeStyle(2, RARITY_COLOR[e.rarity]));
+          items.push(this.add.text(x + cw / 2, y + 17, `${e.icon} ${e.name}`, { fontFamily: FONT, fontSize: '13px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5));
+          const slot = s.cardHot.indexOf(id);
+          const ec = cardCat(e) === 'event' ? '地圖／事件' : CAT_LABEL[cardCat(e)];
+          const tags = `${e.kind === 'designated' ? '指定卡' : '一般卡'} · ${ec}${slot >= 0 ? `　［熱鍵${slot + 2}］` : ''}`;
+          items.push(this.add.text(x + cw / 2, y + 42, tags, { fontFamily: FONT, fontSize: '11px', color: e.kind === 'designated' ? '#8a5a1a' : '#5a4a3a' }).setOrigin(0.5));
+          this.pickupRects.push({ act: 'replace', i, x, y, w: cw, h: ch });
+        });
+      } else {
+        items.push(this.add.text(400, py + 200, `指定卡每張只能擁有一次，可以把它轉成 ${gold} 墨錠，或放著不撿。`, { fontFamily: FONT, fontSize: '15px', color: '#5a4a3a' }).setOrigin(0.5));
+      }
+      const by = py + ph - 62;
+      btn(dup ? 230 : 170, by, 200, 42, `轉成 ${gold} 墨錠`, 'convert', 0x3a4a7a);
+      btn(dup ? 440 : 430, by, 200, 42, '放著不撿', 'leave', 0x6a5a48);
+      items.push(this.add.text(400, py + ph - 10, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(0.5));
+    }
+    this.pickupUi = this.add.container(0, 0, items).setDepth(64);
   }
 
   private drawMinimap(): void {
@@ -1780,6 +1890,8 @@ export class GameScene extends Phaser.Scene {
     this.doorPulse = this.time.now;
     this.drawDoors();
     this.hintBox.setVisible(this.startHintVisible());
+    this.hintChip.setVisible(this.startHintChipVisible());
+    if (this.sim.pickupOffer !== this.pickupUiFor) { this.pickupUiFor = this.sim.pickupOffer; if (this.sim.pickupOffer) this.buildPickupPanel(); else { this.pickupUi?.destroy(); this.pickupUi = null; this.pickupRects = []; } }
     this.views.sync(this.entityStates(), 0, { nowMs: this.time.now, debug: this.debugOn, softHitFlash: this.sim.weaponId === 'tome' });
     this.deathOverlay.setVisible(this.sim.dead);
     this.victoryUi.setVisible(this.sim.won);
@@ -2425,7 +2537,8 @@ export class GameScene extends Phaser.Scene {
       },
       ui: {
         heartsFilled: Math.max(0, this.sim.hp), deathOverlayVisible: this.sim.dead, victoryVisible: this.sim.won, minimapRooms: this.minimapRooms,
-        startHintVisible: this.startHintVisible(), statusChips: this.statusTexts.filter((t) => t.visible).map((t) => t.text),
+        startHintVisible: this.startHintVisible(), startHintClosed: this.startHintClosed, startHintChipVisible: this.startHintChipVisible(),
+        startHintCloseRect: { ...this.hintCloseRect }, startHintChipRect: { ...this.hintChipRect }, statusChips: this.statusTexts.filter((t) => t.visible).map((t) => t.text),
         openDoors: this.sim.doorsLocked ? [] : this.sim.roomDoors(), lockedDoors: this.sim.doorsLocked ? this.sim.roomDoors() : [],
         doorHintArrow: this.doorHintArrow,
       },
@@ -2458,6 +2571,8 @@ export class GameScene extends Phaser.Scene {
         owned: [...this.sim.owned].map(([id, count]) => ({ id, count })), synergies: [...this.sim.stats.synergies], stats: { ...this.sim.stats, synergies: [...this.sim.stats.synergies] },
         choice: { open: this.sim.choice.open, source: this.sim.choice.source, offers: [...this.sim.choice.offers], history: this.sim.choiceHistory.map((h) => ({ ...h, offers: [...h.offers] })) },
         drops: this.sim.drops.filter((d) => d.roomId === this.sim.roomId).map((d) => ({ x: d.x, y: d.y, cardId: d.cardId })),
+        pickup: this.sim.pickupOffer ? { cardId: this.sim.pickupOffer.cardId, full: this.sim.binderFull(), duplicate: this.sim.pickupBlockedDuplicate(), binder: this.sim.binderEntries(), rects: this.pickupRects.map((r) => ({ ...r })) } : null,
+        ignoredDrops: this.sim.drops.filter((d) => this.sim.ignoredDrops.has(d)).length,
         groundWeapons: this.sim.groundWeapons.filter((w) => w.roomId === this.sim.roomId).map((w) => ({ x: w.x, y: w.y, weapon: w.weapon })),
         pedestals: this.sim.pedestalsHere(),
         tabOpen: this.sim.tabOpen, codexOpen: this.sim.codexOpen,

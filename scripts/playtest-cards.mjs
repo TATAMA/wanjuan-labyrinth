@@ -372,6 +372,10 @@ try {
       const n0 = st.cards.owned.reduce((a, c) => a + c.count, 0);
       await H((g, x, y) => g.teleportPlayer(x, y), d.x, d.y);
       await sleep(120);
+      // 2026-12-24: card drops open a pickup confirmation; confirm with [撿起]
+      const pk = (await S()).cards.pickup;
+      if (pk) { const t = pk.rects.find((q) => q.act === 'take'); const b = await page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().toJSON()); await page.mouse.click(b.left + ((t.x + t.w / 2) * b.width) / 800, b.top + ((t.y + t.h / 2) * b.height) / 568); }
+      await sleep(120);
       const st2 = await S();
       const n1 = st2.cards.owned.reduce((a, c) => a + c.count, 0);
       dropOk = n1 === n0 + 1 && st2.cards.owned.some((c) => c.id === d.cardId) && st2.cards.drops.length === 0;
@@ -380,7 +384,7 @@ try {
     }
    }
   }
-  check('cleared combat room can drop a page card; walking over it takes it', dropOk, dropDetail);
+  check('cleared combat room can drop a page card; walking over it asks, and [撿起] takes it', dropOk, dropDetail);
 
   // treasure ground weapon (rare, seeded): swap on pickup, old one dropped
   let swapOk = false, swapDetail = 'no seed with a treasure weapon in 1..40';

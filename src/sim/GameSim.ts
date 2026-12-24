@@ -26,7 +26,7 @@ export const POTION_IDS = ['hp', 'stamina'];
 import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, rollItemId } from '../items';
 
 import {
-  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, GuardPat, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, START_PEDESTAL_COLS, START_PEDESTAL_ROW, lerpColor, GameState,
+  FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, GuardPat, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, START_PEDESTAL_COLS, START_PEDESTAL_ROW, CARD_PICKUP_R, lerpColor, GameState,
 } from './defs';
 import { EventBus } from './events';
 import { clamp, degToRad, wrapAngle, linear, radToDeg, hexColor } from './math';
@@ -400,7 +400,7 @@ export class GameSim {
     this.cardHotFlash = this.cardHot.map(() => ({ ms: 0, color: 0 }));
     this.stats = computeStats(this.owned);
     this.gold = 0; this.kills = 0; this.killsTowardHeal = 0; this.critReady = false;
-    this.drops = []; this.groundWeapons = []; this.choiceHistory = [];
+    this.drops = []; this.groundWeapons = []; this.choiceHistory = []; this.pickupOffer = null; this.ignoredDrops.clear();
     this.pst.clear(); this.ward = 0; this.stunImmune = 0; this.dotFlash = 0; this.statusDamage = 0; this.statusApplied = 0; this.enemyStatusApplied = 0; this.trapHits = 0;
     this.floorTraps = []; this.arrows = []; this.puddles = []; this.lobs = []; this.booms = []; this.whirl = null; this.delayed = [];
     this.extraPed = [];
@@ -411,7 +411,7 @@ export class GameSim {
     // M3: 指定卡 chosen in the 指定口袋 start in hand (they take binder slots); a carried weapon card sets the starting weapon.
     this.edicts = this.mode === 'dungeon' && this.edictsUnlocked() ? clampEdicts(this.edictSel) : emptyEdicts();
     this.planEvents();
-    this.inkPools = []; this.challenge = null; this.eventOpen = null;
+    this.inkPools = []; this.challenge = null; this.eventOpen = null; this.pickupOffer = null;
     this.carriedThisRun = this.mode === 'dungeon' ? carriedCards(this.pocket, this.carryMax()) : [];
     for (const id of this.carriedThisRun) {
       const w = cardById(id)?.effect.weapon;
@@ -2337,6 +2337,7 @@ export class GameSim {
     const roomId = this.roomId;
     while (t < maxMs) {
       if (this.botOn && this.choice.open) this.pickChoice(0);
+      if (this.botOn && this.pickupOffer) { if (!this.takePickup()) this.convertPickup(); }
       const r = this.step(step);
       onStep?.(r, step);
       t += step;
@@ -2358,7 +2359,7 @@ export class GameSim {
   }
 
   isPaused(): boolean {
-    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen || this.pocketOpen || this.edictOpen || !!this.eventOpen;
+    return this.choice.open || this.tabOpen || this.codexOpen || this.bagOpen || this.pocketOpen || this.edictOpen || !!this.eventOpen || !!this.pickupOffer;
   }
 
   refreshStats(): void {
@@ -2393,6 +2394,77 @@ export class GameSim {
     saveCodex(this.codex);
     this.refreshStats();
     if (announce) this.showBanner(`獲得「${c.name}」${isNew ? '（圖鑑新增）' : ''}`);
+  }
+
+  /** Card drop the player is standing on and has not answered yet (pickup confirmation panel open; pauses the sim). */
+  pickupOffer: CardDrop | null = null;
+  /** Card drops left behind with 放著不撿 / Esc; cleared once the player is > radius + 16 px away. */
+  ignoredDrops = new Set<CardDrop>();
+
+  /** Binder entries in binder order, one per copy (stacks expand). */
+  binderEntries(): string[] {
+    const out: string[] = [];
+    for (const [id, n] of this.owned) for (let k = 0; k < n; k++) out.push(id);
+    return out;
+  }
+  /** A 指定卡 already in the binder cannot be picked up again (no duplicates). */
+  pickupBlockedDuplicate(): boolean { const d = this.pickupOffer; return !!d && isDesignated(d.cardId) && (this.owned.get(d.cardId) ?? 0) > 0; }
+  binderFull(): boolean { return this.binderCount() >= this.binderMax(); }
+
+  private closePickup(ignore: boolean): void {
+    const d = this.pickupOffer;
+    if (d && ignore) this.ignoredDrops.add(d);
+    this.pickupOffer = null;
+  }
+  private removeDrop(d: CardDrop): void { this.drops = this.drops.filter((q) => q !== d); this.ignoredDrops.delete(d); }
+
+  /** [撿起]: binder has room -> add the card, remove the drop. */
+  takePickup(): boolean {
+    const d = this.pickupOffer;
+    if (!d || this.binderFull() || this.pickupBlockedDuplicate()) return false;
+    this.removeDrop(d); this.closePickup(false);
+    this.giveCard(d.cardId);
+    return true;
+  }
+  /** [放著不撿] / Esc: the drop stays on the floor and is ignored until the player walks away and back. */
+  leavePickup(): void { if (this.pickupOffer) this.closePickup(true); }
+  /** [轉成 N 墨錠]: full binder -> the drop is removed and turns into ink sticks. */
+  convertPickup(): boolean {
+    const d = this.pickupOffer;
+    if (!d || (!this.binderFull() && !this.pickupBlockedDuplicate())) return false;
+    this.removeDrop(d); this.closePickup(false);
+    const g = this.tuning.cards.binderFullGold ?? 5;
+    this.gold += g; this.binderRefused++;
+    this.showBanner(`「${cardById(d.cardId)?.name ?? ''}」化為 ${g} 墨錠`);
+    this.beep(880, 80, 'triangle', 0.05, 1200);
+    return true;
+  }
+  /** Full binder: replace binder entry `i` (binderEntries order) with the offered card; the replaced card turns into N 墨錠. */
+  replacePickup(i: number): boolean {
+    const d = this.pickupOffer;
+    if (!d || !this.binderFull() || this.pickupBlockedDuplicate()) return false;
+    const list = this.binderEntries();
+    if (i < 0 || i >= list.length) return false;
+    const old = list[i], oc = cardById(old), nc = cardById(d.cardId);
+    const n = this.owned.get(old) ?? 0;
+    if (n <= 1) this.owned.delete(old); else this.owned.set(old, n - 1);
+    const slot = this.owned.has(old) ? -1 : this.cardHot.indexOf(old);
+    if (slot >= 0) { this.cardHot[slot] = null; this.cardUses.delete(old); }
+    else if (!this.owned.has(old)) this.cardUses.delete(old);
+    this.owned.set(d.cardId, (this.owned.get(d.cardId) ?? 0) + 1);
+    if (nc?.active) {
+      this.cardUses.set(d.cardId, (this.cardUses.get(d.cardId) ?? 0) + nc.active.uses);
+      if (slot >= 0 && !this.cardHot.includes(d.cardId)) this.cardHot[slot] = d.cardId; else this.slotActive(d.cardId);
+    }
+    if (slot >= 0) for (const [oid] of this.owned) { const c = cardById(oid); if (c?.active) this.slotActive(oid); }
+    this.codex.add(d.cardId); saveCodex(this.codex);
+    this.refreshStats();
+    this.removeDrop(d); this.closePickup(false);
+    const g = this.tuning.cards.binderFullGold ?? 5;
+    this.gold += g;
+    this.showBanner(`「${nc?.name ?? ''}」換下「${oc?.name ?? ''}」（化為 ${g} 墨錠）`);
+    this.beep(660, 80, 'triangle', 0.05, 990);
+    return true;
   }
 
   openChoice(source: ChoiceSource, offers: string[]): void {
@@ -2468,11 +2540,17 @@ export class GameSim {
       if (this.addItem(d.itemId, 1, true)) this.itemDrops = this.itemDrops.filter((q) => q !== d);
       else if (this.fullMsgCd <= 0) { this.fullMsgCd = 1500; this.floatText(this.px, this.py - 26, '背包已滿', '#ff8a7a'); this.beep(160, 120, 'sawtooth', 0.05); }
     }
+    // card drops (2026-12-24, user): walking onto one opens a pickup confirmation instead of auto-picking it up.
+    // A drop the player left behind (放著不撿) is ignored until the player walks out of its radius + 16 px and comes back.
     for (const d of [...this.drops]) {
       if (d.roomId !== this.roomId || this.mode !== 'dungeon') continue;
-      if (Math.hypot(d.x - this.px, d.y - this.py) < 20) {
-        this.drops = this.drops.filter((q) => q !== d);
-        this.giveCard(d.cardId);
+      const dist = Math.hypot(d.x - this.px, d.y - this.py);
+      if (this.ignoredDrops.has(d)) { if (dist > CARD_PICKUP_R + 16) this.ignoredDrops.delete(d); continue; }
+      if (dist < CARD_PICKUP_R && !this.pickupOffer) {
+        if (this.botOn) { this.drops = this.drops.filter((q) => q !== d); this.giveCard(d.cardId); continue; }   // balance bot keeps the old auto pickup
+        this.pickupOffer = d;
+        this.mouseDown = false; this.rightDown = false; this.attackBuffer = 0; this.secBuffer = 0; this.dodgeBuffer = 0;
+        this.closePanels();
       }
     }
     for (const g of this.groundWeapons) {

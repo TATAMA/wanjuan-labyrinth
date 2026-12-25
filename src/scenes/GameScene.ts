@@ -32,6 +32,7 @@ import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
+import { drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
 import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, inkOf, activeEdictNames, PAPER_REWARDS, CONTENT_MILESTONES } from '../sim/expansion';
@@ -185,6 +186,11 @@ export class GameScene extends Phaser.Scene {
   private floorTex: Phaser.GameObjects.TileSprite | null = null;
   private floorMesh: Phaser.GameObjects.Mesh2D | null = null;
   private backdropGfx!: Phaser.GameObjects.Graphics;
+  private dioramaFloorGfx!: Phaser.GameObjects.Graphics;
+  private dioramaWallGfx!: Phaser.GameObjects.Graphics;
+  private dioramaFrontGfx!: Phaser.GameObjects.Graphics;
+  private dioramaShadowGfx!: Phaser.GameObjects.Graphics;
+  private dioramaInnerSlots: ReturnType<typeof setPieceSlots> = [];
   private moveKeys!: MoveKeys;
   private spaceByPhaser = 0;
   private wheelSel = 0; private wheelAcc = 0; private wheelLock = false; private wheelLast = -1e9; private wheelSteps = 0;
@@ -1756,11 +1762,13 @@ export class GameScene extends Phaser.Scene {
       this.floorTex.setTexture(texKey).setTileScale(0.5, 0.5).setVisible(false);
     } else this.floorTex?.setVisible(false);
     for (const im of this.pieceImgs) im.destroy();
-    this.pieceImgs = []; this.fadePieces = [];
+    this.pieceImgs = []; this.fadePieces = []; this.dioramaInnerSlots = [];
     if (fent && fl) {
       const names = Object.keys(fent.poses ?? {}).filter((n) => !n.startsWith('tex-') && this.textures.exists(artKey(fent.poses![n])));
       const tint = fl === 1 ? 0xc8beb4 : 0xffffff;   // floor 1 stays the darkest version
-      setPieceSlots(this.sim.grid, TILE, WALL, this.sim.roomId * 13 + fl).forEach((sl, i) => {
+      const allSlots = setPieceSlots(this.sim.grid, TILE, WALL, this.sim.roomId * 13 + fl);
+      this.dioramaInnerSlots = allSlots.filter((s) => s.inner);
+      allSlots.forEach((sl, i) => {
         if (!names.length) return;
         const key = artKey(fent.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]);
         // 3/4 view: the object's footprint is its wall cells (bottom edge = the rectangle's bottom); interior obstacles rise up to
@@ -2053,6 +2061,10 @@ export class GameScene extends Phaser.Scene {
    *  swings render on the tilted ground plane without touching the simulation or any HUD/panel layer. */
   private setupViewProjection(): void {
     this.backdropGfx = this.add.graphics().setDepth(-2);
+    this.dioramaFloorGfx = this.add.graphics().setDepth(0.45);
+    this.dioramaWallGfx = this.add.graphics().setDepth(0.85);
+    this.dioramaShadowGfx = this.add.graphics().setDepth(4.85);
+    this.dioramaFrontGfx = this.add.graphics().setDepth(5.6);
     for (const g of [this.roomGfx, this.propGfx, this.doorGfx, this.trapGfx, this.trapSkinGfx, this.fxGfx, this.pickupGfx, this.aimGfx, this.slashGfx, this.xBack, this.xFront, this.nightGfx, this.statusGfx]) {
       new ProjGfx(g, 'ground').wrap();
     }
@@ -2061,8 +2073,27 @@ export class GameScene extends Phaser.Scene {
 
   /** Draw the room's 3/4 shell: tall back bookshelf wall above the tilted floor (y 0..TOP), sloped side wall returns,
    *  dark surround, front wall lip, and a subdivided Mesh2D carrying the floor texture with perspective foreshortening. */
+  private isFloor1Diorama(): boolean {
+    return this.sim.mode === 'dungeon' && this.sim.floor === 1;
+  }
+
   private drawTiltedBackdrop(th: ReturnType<typeof floorTheme>, texKey: string | null): void {
     const g = this.backdropGfx.clear();
+    if (this.isFloor1Diorama()) {
+      const doors = this.sim.roomDoors();
+      const doorRects: DioramaRoomInfo['doorRects'] = {};
+      for (const d of doors) doorRects[d] = this.sim.doorRect(d);
+      const info: DioramaRoomInfo = { floor: this.sim.floor, roomId: this.sim.roomId, tile: TILE, doors, doorRects, innerSlots: this.dioramaInnerSlots };
+      drawDioramaBackdrop(g);
+      drawDioramaFloorLayer(this.dioramaFloorGfx, info);
+      drawDioramaWallLayer(this.dioramaWallGfx, info);
+      drawDioramaFrontLip(this.dioramaFrontGfx, info);
+    } else {
+      this.dioramaFloorGfx.clear();
+      this.dioramaWallGfx.clear();
+      this.dioramaFrontGfx.clear();
+      this.dioramaShadowGfx.clear();
+
     // dark paper-theatre surround behind the tilted room
     g.fillStyle(0x0b0812, 1).fillRect(0, 0, ROOM_W, ROOM_H);
     const tl = proj(0, 0), tr = proj(ROOM_W, 0), bl = proj(0, ROOM_H), br = proj(ROOM_W, ROOM_H);
@@ -2103,6 +2134,7 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(th.wallShadow, 1).fillRect(bl.x, bl.y, br.x - bl.x, ROOM_H - bl.y);
     g.fillStyle(th.rim, 0.5).fillRect(bl.x, bl.y, br.x - bl.x, 2);
 
+    }
     // perspective floor texture via Mesh2D (subdivided so trapezoidal perspective is smooth across every tile)
     if (texKey && this.textures.exists(texKey)) {
       const nx = 16, ny = 10, verts: number[] = [], idx: number[] = [];
@@ -2177,6 +2209,12 @@ export class GameScene extends Phaser.Scene {
     for (const b of this.projectiles?.objects() ?? []) {
       const sp = proj(b.x, b.y), sc = scaleAt(b.y);
       b.setPosition(sp.x, sp.y).setScale(sc);
+    }
+    if (this.isFloor1Diorama()) {
+      const sh: ShadowEntity[] = [];
+      if (!this.sim.dead) sh.push({ x: this.sim.px, y: this.sim.py, w: this.sim.tuning.player.size, h: this.sim.tuning.player.size, dodging: this.sim.state === 'dodge', alpha: 1 });
+      for (const e of this.sim.enemies) sh.push({ x: e.x, y: e.y, w: e.def.size, h: e.def.size, boss: e.def.behavior === 'guardian', alpha: e.spawnLeft > 0 ? 0.4 : 1 });
+      drawDioramaEntityShadows(this.dioramaShadowGfx, sh);
     }
   }
 

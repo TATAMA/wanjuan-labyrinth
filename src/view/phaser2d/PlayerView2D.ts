@@ -39,7 +39,7 @@ export class PlayerView2D implements EntityView {
       const hasHand = m.layers.some((l) => l.name === 'hand');
       const meta: HeroMeta = { texture: m.texture, feet: m.anchor, weaponPivot: pv('weapon'), headPivot: pv('head'), hand: hasHand ? 'hero-hand' : undefined, props: hasHand ? props : undefined };
       const sh = m.shadow ?? { w: 26, h: 8, alpha: 0.42 };
-      this.shadow = scene.add.ellipse(0, 0, sh.w, sh.h, 0x000000, sh.alpha).setDepth(5.9).setVisible(false).setData('vp', 'shadow');
+      this.shadow = scene.add.ellipse(0, 0, sh.w, sh.h, 0x000000, sh.alpha).setDepth(4.9).setVisible(false).setData('vp', 'shadow');
       this.hero = new HeroSprite(scene, { ...t.hero, displayH: t.hero.displayH ?? m.displayH ?? 42 }, meta);
     }
   }

@@ -5,6 +5,13 @@ import Phaser from 'phaser';
 export function drawTrapSkin(g: Phaser.GameObjects.Graphics, skin: string, x: number, y: number, phase: string, now: number): void {
   const x0 = x - 16, y0 = y - 16;
   const idle = phase === 'idle' || phase === 'rest';
+  // layered papercraft tile mount under every themed skin: soft lower-right shadow + off-white cut-paper rim.
+  // Idle only for warn-capable traps? No: drawn always but faint, telegraphs (red) are drawn above this layer.
+  if (skin && skin !== 'shallow-ink') {
+    g.fillStyle(0x07040a, 0.26).fillRoundedRect(x0 + 1 + 2.5, y0 + 1 + 2, 30, 30, 4);
+    g.lineStyle(2.2, 0xf4efe2, 0.95).strokeRoundedRect(x0 + 0.6, y0 + 0.6, 30.8, 30.8, 4);   // rim only: the trap art stays visible
+    g.lineStyle(1, 0xdcc9a2, 0.9).lineBetween(x0 + 5, y0 + 31.4, x0 + 27, y0 + 31.4);
+  }
   switch (skin) {
     case 'shallow-ink':   // floor 1: a thin, harmless puddle with a paper-boat ripple
       g.lineStyle(1, 0xc8d8ff, 0.35).strokeEllipse(x, y, 22, 16);
@@ -53,7 +60,9 @@ export function drawTrapSkin(g: Phaser.GameObjects.Graphics, skin: string, x: nu
  *  pool's colour is its own tell; no red is used). Drawn on the trap layer, below characters. */
 export function drawBigShallowPool(g: Phaser.GameObjects.Graphics, x0: number, y0: number, side: number, now: number): void {
   const cx = x0 + side / 2, cy = y0 + side / 2, w = side - 4, h = side - 6;
-  g.fillStyle(0xe9dfc8, 0.55).fillEllipse(cx, cy + 1, w + 4, h + 4);            // cut-paper rim
+  g.fillStyle(0x07040a, 0.22).fillEllipse(cx + 3, cy + 3, w + 10, h + 10);       // soft lower-right shadow of the paper rim
+  g.fillStyle(0xf4efe2, 0.9).fillEllipse(cx, cy + 0.5, w + 9, h + 9);            // outer off-white cut-paper rim
+  g.fillStyle(0xe9dfc8, 0.85).fillEllipse(cx, cy + 1, w + 4, h + 4);            // inner cut-paper rim
   g.fillStyle(0x16286a, 0.62).fillEllipse(cx, cy, w, h);                         // shallow ink (lighter than deep pools)
   g.fillStyle(0x2a4498, 0.35).fillEllipse(cx - w * 0.08, cy - h * 0.1, w * 0.62, h * 0.5);
   g.lineStyle(2, 0x3a8cff, 0.8).strokeEllipse(cx, cy, w, h);

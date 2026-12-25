@@ -26,13 +26,14 @@ export class Renderer2D implements Renderer {
 export class ProjectileLayer2D {
   private objs = new Map<object, Phaser.GameObjects.Arc>();
   constructor(private scene: Phaser.Scene) {}
-  sync(list: Array<{ x: number; y: number; r: number; fill: number; stroke: number }>): void {
+  /** hidden: projectiles drawn elsewhere as papercraft props (player ink darts); their pooled circle stays allocated but invisible. */
+  sync(list: Array<{ x: number; y: number; r: number; fill: number; stroke: number }>, hidden?: ReadonlySet<object>): void {
     const live = new Set<object>();
     for (const b of list) {
       live.add(b);
       let o = this.objs.get(b);
       if (!o) { o = this.scene.add.circle(b.x, b.y, b.r, b.fill).setStrokeStyle(2, b.stroke).setDepth(8); this.objs.set(b, o); }
-      o.setPosition(b.x, b.y);
+      o.setPosition(b.x, b.y).setVisible(!hidden?.has(b));
     }
     for (const [k, o] of this.objs) if (!live.has(k)) { o.destroy(); this.objs.delete(k); }
   }

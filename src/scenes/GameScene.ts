@@ -32,6 +32,7 @@ import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
+import { PC, drawTreasurePage, drawCardDrop, drawFlyingBook, drawInkBall, drawInkDart, drawInkPool, drawLandingMark, drawPaperRing, drawPedestal, drawShieldJacket, drawWeaponProp, groundShadow, paperShape, paperStroke } from '../view/papercraftProps';
 import { drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
 import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
@@ -137,7 +138,7 @@ export class GameScene extends Phaser.Scene {
 
   private codexTabs: Array<{ page: number; x: number; y: number; w: number; h: number }> = [];
 
-  private rings: Ring[] = [];
+  private rings: Array<Ring & { paper?: 'push' | 'blast' | 'soft' }> = [];
 
 
   private heroLoadFailed = false;
@@ -881,7 +882,8 @@ export class GameScene extends Phaser.Scene {
   private drawItemGlyph(g: Phaser.GameObjects.Graphics, id: string, x: number, y: number, bob: number): void {
     const def = itemById(id);
     if (!def) return;
-    const col = cssToInt(def.color), big = id.endsWith('_large'), s = big ? 1.3 : 1, yy = y + bob;
+    const col0 = cssToInt(def.color), col = col0 === 0xe0504a ? 0xd89a3c : col0, big = id.endsWith('_large'), s = big ? 1.3 : 1, yy = y + bob;
+    groundShadow(g, x, y + 11, 22 * s, 6.5, 0.32);
     g.fillStyle(col, 0.16 + 0.08 * Math.sin(this.time.now / 200)).fillCircle(x, y, 17 * s);
     if (def.kind === 'hp') {
       g.fillStyle(0x2a1a30, 1).fillRect(x - 7 * s, yy - 4 * s, 14 * s, 13 * s);
@@ -1269,6 +1271,23 @@ export class GameScene extends Phaser.Scene {
     const c = this.add.circle(sp.x, sp.y, r, color, 0.35).setStrokeStyle(2, color, 0.9).setDepth(9);
     // 巨型書 重壓 burst (radius = slam radius, gold): soft paper dust instead of a big opaque gold disc
     const tomeBurst = color === 0xd9a441 && r >= 50;
+    // 2026-12-26 player item / shield / chain bursts: soft folded paper scraps instead of a flat coloured disc (HP ink = warm amber, never red)
+    const paperBurst: Record<number, number[]> = { 0xe0504a: [PC.gold, PC.goldLt, PC.parchment], 0x7fd36b: [0x8fbf6a, PC.parchment, PC.tealLt], 0x9be86a: [0x9cbf7a, PC.parchment2, PC.paper], 0xbfe8ff: [PC.tealLt, PC.paper, PC.parchment], 0x7fe8ff: [PC.tealLt, PC.parchment, PC.paper], 0x6b4ad8: [PC.indigoLt, PC.parchment2, PC.paper] };
+    const pb = paperBurst[color];
+    if (pb) {
+      c.destroy();
+      const n = 7;
+      for (let i = 0; i < n; i++) {
+        const an = (i / n) * Math.PI * 2 + 0.3, d = r * 0.75 * sc;
+        const pc = pb[i % pb.length];
+        // depth 16: above the characters and the front expansion layer, so the scraps stay readable around the cat
+        const q = this.add.rectangle(sp.x + Math.cos(an) * 4, sp.y + Math.sin(an) * 3, 9, 6.5, PC.paper, 0.95).setStrokeStyle(1, pc, 1).setDepth(16).setAngle((an * 180) / Math.PI);
+        const inner = this.add.rectangle(q.x, q.y, 6, 4, pc, 0.9).setDepth(16.1).setAngle(q.angle);
+        const fold = this.add.rectangle(q.x, q.y, 6, 0.8, PC.pageShade, 0.8).setDepth(16.2).setAngle(q.angle + 35);
+        this.tweens.add({ targets: [q, inner, fold], x: sp.x + Math.cos(an) * d * 1.25, y: sp.y + Math.sin(an) * d * 1.25 * KY + 5, angle: `+=${i % 2 ? 120 : -120}`, alpha: 0, duration: 620, ease: 'Sine.easeOut', onComplete: () => { q.destroy(); inner.destroy(); fold.destroy(); } });
+      }
+      return;
+    }
     if (tomeBurst) c.setFillStyle(0xdcc9a2, 0.14).setStrokeStyle(2, 0xe6d6b4, 0.35);
     c.setScale(0.4 * sc, 0.4 * KY);
     this.tweens.add({ targets: c, scaleX: sc, scaleY: KY, alpha: 0, duration: tomeBurst ? 320 : 240, onComplete: () => c.destroy() });
@@ -1359,8 +1378,28 @@ export class GameScene extends Phaser.Scene {
       const menv = Math.min(1, prog / 0.2) * (prog < 0.55 ? 1 : Math.max(0, 1 - (prog - 0.55) / 0.45));
       const c1 = this.sim.weaponId === 'pen' ? 0x8f86c8 : wcol, c2 = 0xf4ecd0;
       this.noteWeaponColor(this.sim.weaponId, c1); this.noteWeaponColor(this.sim.weaponId, c2);
-      sg.fillStyle(c1, 0.45 * menv).fillCircle(mx, my, 4 + 6 * prog);
-      sg.lineStyle(2, c2, 0.55 * menv).strokeCircle(mx, my, 6 + 8 * prog);
+      if (this.sim.weaponId === 'pen') {
+        sg.fillStyle(PC.indigoLt, 0.35 * menv).fillCircle(mx, my, 3 + 4 * prog);
+        for (let i = 0; i < 4; i++) {
+          const aa = sa + (i - 1.5) * 0.42, d = 6 + 12 * prog;
+          const cx = mx + Math.cos(aa) * d, cy = my + Math.sin(aa) * d;
+          paperShape(sg, [{ x: cx + Math.cos(aa) * 3.2, y: cy + Math.sin(aa) * 3.2 }, { x: cx - Math.sin(aa) * 1.8, y: cy + Math.cos(aa) * 1.8 }, { x: cx - Math.cos(aa) * 2.4, y: cy - Math.sin(aa) * 2.4 }, { x: cx + Math.sin(aa) * 1.8, y: cy - Math.cos(aa) * 1.8 }], PC.indigo, { alpha: 0.8 * menv, border: 1, shadow: false });
+        }
+      } else if (this.sim.weaponId === 'staff') {
+        for (let i = 0; i < 3; i++) {
+          const aa = sa + (i - 1) * 0.7 - 0.3 * prog, d = 8 + 9 * prog;
+          const cx = mx + Math.cos(aa) * d, cy = my + Math.sin(aa) * d - 3 * prog;
+          paperShape(sg, [{ x: cx - 3, y: cy - 2 }, { x: cx + 3.5, y: cy - 3 }, { x: cx + 3, y: cy + 2.5 }, { x: cx - 3.5, y: cy + 2 }], i === 1 ? PC.tealLt : PC.parchment2, { alpha: 0.8 * menv, border: 1, shadow: false });
+        }
+      } else {
+        sg.lineStyle(3, PC.paper, 0.5 * menv).beginPath().arc(mx, my, 7 + 8 * prog, sa - 1.2, sa + 1.2, false).strokePath();
+        sg.lineStyle(1.4, PC.tealLt, 0.6 * menv).beginPath().arc(mx, my, 7 + 8 * prog, sa - 1.2, sa + 1.2, false).strokePath();
+        for (let i = 0; i < 2; i++) {
+          const aa = sa + (i ? 0.9 : -0.9), d = 9 + 8 * prog;
+          const cx = mx + Math.cos(aa) * d, cy = my + Math.sin(aa) * d;
+          paperShape(sg, [{ x: cx - 3, y: cy - 2.2 }, { x: cx + 3, y: cy - 2.2 }, { x: cx + 2.4, y: cy + 2.2 }, { x: cx - 2.6, y: cy + 2 }], PC.parchment, { alpha: 0.8 * menv, border: 1, shadow: false });
+        }
+      }
       return;
     }
     if (this.sim.weaponId === 'whip') {
@@ -1381,7 +1420,27 @@ export class GameScene extends Phaser.Scene {
       }
       const tp = pt(n);
       this.noteWeaponColor('whip', 0xf4ecd0);
-      sg.fillStyle(0xf4ecd0, 0.8 * wenv).fillCircle(tp.x, tp.y, 3.5);
+      {
+        const rib: Array<{ x: number; y: number; t: number }> = [];
+        for (let i = 0; i <= n; i++) rib.push(pt(i));
+        sg.lineStyle(8, PC.paper, 0.55 * wenv).beginPath();
+        rib.forEach((q, i) => (i ? sg.lineTo(q.x, q.y) : sg.moveTo(q.x, q.y)));
+        sg.strokePath();
+        for (let pass = 0; pass < 2; pass++) {
+          const wc = pass ? 0xe8d08c : 0xb8864b;
+          sg.lineStyle(pass ? 5 : 3, wc, (pass ? 0.85 : 0.9) * wenv);
+          sg.beginPath();
+          let started = false;
+          for (let i = 0; i <= n; i++) { const q = rib[i]; if (pass && q.t < (w.tipFrac ?? 0.7)) continue; if (!started) { sg.moveTo(q.x, q.y); started = true; } else sg.lineTo(q.x, q.y); }
+          sg.strokePath();
+        }
+        for (let i = 2; i < n - 1; i += 2) {
+          const q = rib[i], q2 = rib[i + 1];
+          sg.lineStyle(0.8, PC.walnutDk, 0.45 * wenv).lineBetween(q.x - 2, q.y - 1.6, q2.x + 2, q2.y + 1.6);
+        }
+        const pv = pt(n - 1), dx = tp.x - pv.x, dy = tp.y - pv.y, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+        paperShape(sg, [{ x: tp.x + ux * 7, y: tp.y + uy * 7 }, { x: tp.x - uy * 3.2, y: tp.y + ux * 3.2 }, { x: tp.x - ux * 3, y: tp.y - uy * 3 }, { x: tp.x + uy * 3.2, y: tp.y - ux * 3.2 }], 0xf4ecd0, { alpha: 0.9 * wenv, border: 1.2, shadow: false });
+      }
       return;
     }
     const sw = this.sim.curSwing;
@@ -1400,16 +1459,44 @@ export class GameScene extends Phaser.Scene {
     const wk = this.sim.weaponId === 'practice' ? 'quill' : this.sim.weaponId;
     this.noteWeaponColor(wk, fill); this.noteWeaponColor(wk, edge);
     this.weaponFx.peakSlashFill = Math.max(this.weaponFx.peakSlashFill, 0.40 * se);
-    sg.fillStyle(fill, 0.40 * se);
+    sg.fillStyle(fill, (this.sim.weaponId === 'scissors' ? 0.40 : 0.62) * se);   // quill: layered parchment page crescent, a touch more present (recorded peak unchanged)
     sg.beginPath();
     sg.arc(this.sim.px, this.sim.py, outer, tail, lead, false);
     sg.arc(this.sim.px, this.sim.py, inner, lead, tail, true);
     sg.closePath();
     sg.fillPath();
+    sg.lineStyle(lw + 2.5, PC.paper, 0.8 * se);
+    sg.beginPath();
+    sg.arc(this.sim.px, this.sim.py, outer + 1.5, tail, lead, false);
+    sg.strokePath();
     sg.lineStyle(lw, edge, 0.7 * se);
     sg.beginPath();
     sg.arc(this.sim.px, this.sim.py, outer, tail, lead, false);
     sg.strokePath();
+    sg.lineStyle(0.9, PC.pageShade, 0.45 * se);
+    sg.beginPath();
+    sg.arc(this.sim.px, this.sim.py, (inner + outer) / 2, tail + 0.05, lead - 0.02, false);
+    sg.strokePath();
+    {
+      const px = this.sim.px, py = this.sim.py;
+      if (this.sim.weaponId === 'scissors') {
+        for (const off of [-0.16, 0.16]) {
+          const aa = lead + off, rr = outer - 4;
+          const bx = px + Math.cos(aa) * rr, by = py + Math.sin(aa) * rr;
+          const tx = -Math.sin(aa), ty = Math.cos(aa);
+          paperShape(sg, [{ x: bx + Math.cos(aa) * 11, y: by + Math.sin(aa) * 11 }, { x: bx + tx * 2.6 - Math.cos(aa) * 7, y: by + ty * 2.6 - Math.sin(aa) * 7 }, { x: bx - tx * 2.6 - Math.cos(aa) * 7, y: by - ty * 2.6 - Math.sin(aa) * 7 }], off < 0 ? PC.parchment : PC.paper2, { alpha: 0.9 * se, border: 1.3, shadow: false });
+        }
+      } else {
+        const bx = px + Math.cos(lead) * (outer - 6), by = py + Math.sin(lead) * (outer - 6);
+        const tx = -Math.sin(lead), ty = Math.cos(lead);
+        paperShape(sg, [{ x: bx + Math.cos(lead) * (finisher ? 16 : 12), y: by + Math.sin(lead) * (finisher ? 16 : 12) }, { x: bx + tx * 4 - Math.cos(lead) * 8, y: by + ty * 4 - Math.sin(lead) * 8 }, { x: bx - Math.cos(lead) * 10, y: by - Math.sin(lead) * 10 }, { x: bx - tx * 4 - Math.cos(lead) * 8, y: by - ty * 4 - Math.sin(lead) * 8 }], finisher ? PC.goldLt : PC.parchment, { alpha: 0.92 * se, border: 1.4, shadow: false });
+        sg.lineStyle(0.9, PC.indigoLt, 0.7 * se).lineBetween(bx - Math.cos(lead) * 7, by - Math.sin(lead) * 7, bx + Math.cos(lead) * 9, by + Math.sin(lead) * 9);
+        for (let i = 0; i < 3; i++) {
+          const aa = tail + (lead - tail) * (0.2 + i * 0.25), d = outer + 5 + i * 2;
+          sg.fillStyle(PC.indigo, 0.55 * se).fillCircle(px + Math.cos(aa) * d, py + Math.sin(aa) * d, 1.6 - i * 0.3);
+        }
+      }
+    }
     if (finisher) {
       // soft warm-gold ink arc outside the finisher (was a pure-white outer arc)
       this.noteWeaponColor(wk, 0xd8b878);
@@ -1455,9 +1542,16 @@ export class GameScene extends Phaser.Scene {
     band(outer - 9, outer, tail, lead, 0xf1e3c4, 0.26 * e);
     // the book at the leading edge, muted leather and soft gold
     const bx = px + Math.cos(lead) * (outer - 12), by = py + Math.sin(lead) * (outer - 12);
-    sg.fillStyle(0x7a4a26, 0.85 * e).fillRect(bx - 9, by - 11, 18, 22);
-    sg.lineStyle(1.5, 0xd8b878, 0.7 * e).strokeRect(bx - 9, by - 11, 18, 22);
-    sg.fillStyle(0xefe3c6, 0.7 * e).fillRect(bx + 5, by - 9, 3, 18);
+    paperShape(sg, [{ x: bx - 9, y: by - 11 }, { x: bx + 8, y: by - 11 }, { x: bx + 8, y: by + 11 }, { x: bx - 9, y: by + 11 }], PC.leather, { alpha: 0.9 * e, border: 1.6, shadow: false });
+    sg.fillStyle(PC.parchment2, 0.85 * e).fillRect(bx + 8, by - 9.5, 3, 20);
+    sg.fillStyle(PC.leatherDk, 0.9 * e).fillRect(bx - 9, by - 11, 3, 22);
+    sg.lineStyle(1, PC.gold, 0.7 * e).strokeRect(bx - 4.5, by - 8, 10, 16);
+    for (let i = 1; i <= 3; i++) {
+      const pa = lead - Phaser.Math.DegToRad(14 * i + 6), pr = outer - 10 - i * 3;
+      const cx = px + Math.cos(pa) * pr, cy = py + Math.sin(pa) * pr;
+      const tx = -Math.sin(pa), ty = Math.cos(pa), fl = 1 + 0.15 * Math.sin(prog * 9 + i);
+      paperShape(sg, [{ x: cx + Math.cos(pa) * 7, y: cy + Math.sin(pa) * 7 }, { x: cx + tx * 5 * fl - Math.cos(pa) * 5, y: cy + ty * 5 * fl - Math.sin(pa) * 5 }, { x: cx - Math.cos(pa) * 7, y: cy - Math.sin(pa) * 7 }, { x: cx - tx * 5 * fl - Math.cos(pa) * 5, y: cy - ty * 5 * fl - Math.sin(pa) * 5 }], i % 2 ? PC.parchment : PC.paper, { alpha: (0.7 - i * 0.15) * e, border: 1.1, shadow: false });
+    }
     // soft landing dust ring near the end of the swing
     if (prog > 0.55) {
       const k = (prog - 0.55) / 0.45, lx = px + Math.cos(sa + half) * (outer - 6), ly = py + Math.sin(sa + half) * (outer - 6);
@@ -1474,45 +1568,14 @@ export class GameScene extends Phaser.Scene {
     return cssToInt(this.sim.tuning.weapons[id].color);
   }
 
-  /** A little spinning book (boomerang / page whirl). */
+  /** A little spinning folded book (boomerang / page whirl), papercraft with paper edge + soft shadow. */
   private drawBook(g: Phaser.GameObjects.Graphics, x: number, y: number, ang: number): void {
-    const c = Math.cos(ang), s = Math.sin(ang);
-    const pts = (hw: number, hh: number) => [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => ({ x: x + px * c - py * s, y: y + px * s + py * c })) as Phaser.Math.Vector2[];
-    g.fillStyle(0xb8782a, 1).fillPoints(pts(7, 9), true);
-    g.lineStyle(2, 0xffe08a, 1).strokePoints(pts(7, 9), true);
-    g.fillStyle(0xf4ecd0, 1).fillPoints(pts(2, 7).map((p) => ({ x: p.x + c * 3, y: p.y + s * 3 })) as Phaser.Math.Vector2[], true);
+    drawFlyingBook(g, x, y, ang);
   }
 
-  /** Small weapon glyphs for pedestals / ground drops. */
+  /** Weapon props for pedestals / ground drops / wheel icons: unified layered papercraft (src/view/papercraftProps.ts). */
   private drawWeaponGlyph(g: Phaser.GameObjects.Graphics, id: WeaponId, x: number, y: number): void {
-    if (id === 'quill') {
-      g.lineStyle(3, 0xe8f4ff, 1).lineBetween(x - 9, y + 9, x + 8, y - 8);
-      g.fillStyle(0xbfe8ff, 1).fillTriangle(x + 9, y - 10, x + 1, y - 4, x + 5, y - 1);
-    } else if (id === 'tome') {
-      g.fillStyle(0x7a3e1a, 1).fillRect(x - 10, y - 12, 20, 24);
-      g.lineStyle(2, 0xf0c060, 1).strokeRect(x - 10, y - 12, 20, 24);
-      g.fillStyle(0xf4ecd0, 1).fillRect(x + 6, y - 10, 3, 20);
-    } else if (id === 'whip') {
-      g.fillStyle(0x6a3a1a, 1).fillRect(x - 12, y + 4, 6, 7);
-      g.lineStyle(3, 0xb8864b, 1).lineBetween(x - 9, y + 5, x - 3, y + 1).lineBetween(x - 3, y + 1, x + 3, y - 4).lineBetween(x + 3, y - 4, x + 9, y - 10);
-      g.fillStyle(0xe8d08c, 1).fillCircle(x + 9, y - 10, 2.5);
-    } else if (id === 'scissors') {
-      g.lineStyle(3, 0xe8f2ff, 1).lineBetween(x - 7, y - 11, x + 5, y + 3).lineBetween(x + 7, y - 11, x - 5, y + 3);
-      g.lineStyle(2, 0xc8d4e0, 1).strokeCircle(x - 6, y + 8, 3.5).strokeCircle(x + 6, y + 8, 3.5);
-    } else if (id === 'staff') {
-      g.lineStyle(3, 0x8a5a2a, 1).lineBetween(x - 7, y + 12, x + 4, y - 7);
-      g.fillStyle(0xf4ecd0, 1).fillRect(x - 1, y - 14, 14, 8);
-      g.fillStyle(0x58c4a8, 1).fillCircle(x - 1, y - 10, 3).fillCircle(x + 13, y - 10, 3);
-    } else if (id === 'boomerang') {
-      g.fillStyle(0xb8782a, 1).fillRect(x - 9, y - 10, 18, 20);
-      g.lineStyle(2, 0xe8b04a, 1).strokeRect(x - 9, y - 10, 18, 20);
-      g.fillStyle(0xf4ecd0, 1).fillRect(x + 5, y - 8, 3, 16);
-      g.lineStyle(2, 0xf4ecd0, 0.8).beginPath().arc(x, y, 14, -0.4, 1.6, false).strokePath();
-    } else {
-      g.fillStyle(0x2b1b55, 1).fillRect(x - 3, y - 11, 6, 18);
-      g.fillStyle(0x9fe8ff, 1).fillTriangle(x - 3, y + 7, x + 3, y + 7, x, y + 13);
-      g.fillStyle(0xb89cff, 1).fillRect(x - 3, y - 11, 6, 3);
-    }
+    drawWeaponProp(g, id, x, y);
   }
 
   /** Per-frame world FX: ink traps, enemy statuses, player-bolt trails, shield ring, pickups. */
@@ -1528,21 +1591,21 @@ export class GameScene extends Phaser.Scene {
     // scroll-staff puddles (under everything), landing markers and the ink ball in flight
     for (const p of this.sim.puddles) {
       const k = Math.max(0, p.left / p.total), poison = p.def.status === 'poison';
-      g.fillStyle(poison ? 0x1f5a1c : 0x1a5a50, 0.4 + 0.25 * k).fillEllipse(p.x, p.y, p.r * 2, p.r * 1.6);
-      g.lineStyle(2, poison ? 0x7ad33a : 0x58c4a8, 0.4 + 0.6 * k).strokeEllipse(p.x, p.y, p.r * 2, p.r * 1.6);
-      for (let i = 0; i < 4; i++) { const ph = (now / 800 + i * 0.25) % 1; g.fillStyle(poison ? 0xc8ff9a : 0xbfffe8, 0.55 * (1 - ph)).fillCircle(p.x + Math.cos(i * 1.9) * p.r * 0.55, p.y + Math.sin(i * 2.3) * p.r * 0.35 - ph * 9, 2); }
+      drawInkPool(g, p.x, p.y, p.r, k, poison, now);   // 2026-12-26: layered paper-cut ink wash
     }
     for (const l of this.sim.lobs) {
       const k = Math.min(1, l.t / l.total), col = l.big ? 0x7ad33a : 0x58c4a8;
-      g.lineStyle(2, col, 0.8).strokeCircle(l.x1, l.y1, l.rad);
-      g.fillStyle(col, 0.1 + 0.22 * k).fillCircle(l.x1, l.y1, l.rad * (0.35 + 0.65 * k));
+      drawLandingMark(g, l.x1, l.y1, l.rad, k, l.big ? 0x6f9a55 : PC.tealLt);
       const bx = l.x0 + (l.x1 - l.x0) * k, by = l.y0 + (l.y1 - l.y0) * k, hgt = Math.sin(k * Math.PI) * 54;
-      g.fillStyle(0x000000, 0.3).fillEllipse(bx, by, 10, 5);
-      g.fillStyle(l.big ? 0x2a5a20 : 0x1a4a40, 1).fillCircle(bx, by - hgt, l.big ? 8 : 6).lineStyle(2, col, 1).strokeCircle(bx, by - hgt, l.big ? 8 : 6);
+      g.fillStyle(PC.shadow, 0.26).fillEllipse(bx + 3, by + 2, 14, 5);
+      drawInkBall(g, bx, by - hgt, l.big, k * 5);
     }
-    for (const b of this.sim.booms) { g.lineStyle(2, 0xe8b04a, 0.35).strokeCircle(b.x, b.y, 12); this.drawBook(g, b.x, b.y, b.spin); }
+    for (const b of this.sim.booms) { g.lineStyle(1.5, PC.goldLt, 0.28).strokeCircle(b.x, b.y, 12); this.drawBook(g, b.x, b.y, b.spin); }
     for (const bk of this.sim.whirlBooks()) this.drawBook(g, bk.x, bk.y, this.time.now / 60);
-    if (this.sim.whirl) g.lineStyle(1, 0xe8b04a, 0.25).strokeCircle(this.sim.px, this.sim.py, this.sim.whirl.orbit);
+    if (this.sim.whirl) {
+      const orb = this.sim.whirl.orbit;
+      for (let i = 0; i < 16; i++) { const an = (i / 16) * Math.PI * 2 + now / 900; g.fillStyle(PC.parchment2, 0.35).fillEllipse(this.sim.px + Math.cos(an) * orb, this.sim.py + Math.sin(an) * orb, 4, 2.2); }
+    }
     this.slashFx = this.slashFx.filter((s) => now - s.born < s.ms);
     for (const s0 of this.slashFx) {
       const k = (now - s0.born) / s0.ms, al = 1 - k;
@@ -1550,21 +1613,33 @@ export class GameScene extends Phaser.Scene {
       const s = { ...s0, color: s0.color === 0xe8f2ff ? 0xf1e3c4 : s0.color === 0xe86a8a ? 0xc4955a : s0.color };
       this.noteWeaponColor('secondary', s.color);
       if (s.arc > 0) {
-        g.fillStyle(s.color, 0.26 * al).beginPath().arc(this.sim.px, this.sim.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).arc(this.sim.px, this.sim.py, s.r0, s.a + s.arc / 2, s.a - s.arc / 2, true).closePath().fillPath();
-        g.lineStyle(s.w, s.color, al).beginPath().arc(this.sim.px, this.sim.py, s.r1, s.a - s.arc / 2, s.a + s.arc / 2, false).strokePath();
+        const a0 = s.a - s.arc / 2, a1 = s.a + s.arc / 2, px = this.sim.px, py = this.sim.py;
+        g.lineStyle(s.w + 3, PC.paper, 0.55 * al).beginPath().arc(px, py, s.r1 + 1, a0, a1, false).strokePath();
+        g.fillStyle(s.color, 0.26 * al).beginPath().arc(px, py, s.r1, a0, a1, false).arc(px, py, s.r0, a1, a0, true).closePath().fillPath();
+        g.lineStyle(s.w, s.color, al).beginPath().arc(px, py, s.r1, a0, a1, false).strokePath();
+        g.lineStyle(1, PC.pageShade, 0.6 * al).beginPath().arc(px, py, (s.r0 + s.r1) / 2, a0 + 0.08, a1 - 0.08, false).strokePath();
+        for (const aa of [a0, a1]) {
+          const tx = px + Math.cos(aa) * s.r1, ty = py + Math.sin(aa) * s.r1;
+          paperShape(g, [{ x: tx + Math.cos(aa) * 5, y: ty + Math.sin(aa) * 5 }, { x: tx - Math.sin(aa) * 2.5 - Math.cos(aa) * 6, y: ty + Math.cos(aa) * 2.5 - Math.sin(aa) * 6 }, { x: tx + Math.sin(aa) * 2.5 - Math.cos(aa) * 6, y: ty - Math.cos(aa) * 2.5 - Math.sin(aa) * 6 }], PC.parchment2, { alpha: 0.85 * al, border: 1.2, shadow: false });
+        }
       } else {
-        const ux = Math.cos(s.a), uy = Math.sin(s.a), len = s.r1 * Math.min(1, k * 3);
-        g.lineStyle(s.w, s.color, al).lineBetween(this.sim.px + ux * s.r0, this.sim.py + uy * s.r0, this.sim.px + ux * len, this.sim.py + uy * len);
+        const ux = Math.cos(s.a), uy = Math.sin(s.a), len = s.r1 * Math.min(1, k * 3), px = this.sim.px, py = this.sim.py;
+        const rib: Array<{ x: number; y: number }> = [];
+        for (let i = 0; i <= 10; i++) { const t = i / 10, d = s.r0 + (len - s.r0) * t, wob = Math.sin(t * 7 - k * 5) * 3 * t; rib.push({ x: px + ux * d - uy * wob, y: py + uy * d + ux * wob }); }
+        paperStroke(g, rib, s.w, s.color, 0.9 * al, 1.5);
+        for (let i = 2; i < 9; i += 2) g.lineStyle(0.8, PC.goldLt, 0.6 * al).lineBetween(rib[i].x - uy * 2, rib[i].y + ux * 2, rib[i + 1].x + uy * 2, rib[i + 1].y - ux * 2);
         this.noteWeaponColor('secondary', 0xf4ecd0);
-        g.fillStyle(0xf4ecd0, 0.75 * al).fillCircle(this.sim.px + ux * len, this.sim.py + uy * len, s.w * 0.8);
+        const ex = px + ux * len, ey = py + uy * len;
+        paperShape(g, [{ x: ex + ux * 6, y: ey + uy * 6 }, { x: ex - uy * 3.5, y: ey + ux * 3.5 }, { x: ex - ux * 4, y: ey - uy * 4 }, { x: ex + uy * 3.5, y: ey - ux * 3.5 }], PC.goldLt, { alpha: 0.9 * al, border: 1.3, shadow: false });
       }
     }
     for (const b of this.sim.playerBolts) {
-      const sp = Math.hypot(b.vx, b.vy) || 1;
-      g.lineStyle(3, 0x6b4ad8, 0.55).lineBetween(b.x, b.y, b.x - (b.vx / sp) * 16, b.y - (b.vy / sp) * 16);
+      const sp = Math.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
+      for (let i = 1; i <= 3; i++) g.fillStyle(i === 1 ? PC.indigoLt : PC.parchment2, 0.42 - i * 0.1).fillCircle(b.x - ux * (7 + i * 5), b.y - uy * (7 + i * 5), 2.2 - i * 0.45);
+      drawInkDart(g, b.x, b.y, b.vx, b.vy, b.r);
     }
     if (this.sim.shield > 0 && !this.sim.dead) {
-      g.lineStyle(2, 0x7fe8ff, 0.5 + 0.3 * Math.sin(now / 160)).strokeCircle(this.sim.px, this.sim.py, 17);
+      drawShieldJacket(g, this.sim.px, this.sim.py, now);
     }
     // enemy telegraphs: red, fill grows until the attack lands
     for (const e of this.sim.enemies) {
@@ -1595,29 +1670,47 @@ export class GameScene extends Phaser.Scene {
     this.rings = this.rings.filter((r) => now - r.born < r.ms);
     for (const r of this.rings) {
       const k = (now - r.born) / r.ms, rad = r.r0 + (r.r1 - r.r0) * k;
-      g.lineStyle(4, r.color, 1 - k).strokeCircle(r.x, r.y, rad);
-      g.fillStyle(r.color, 0.18 * (1 - k)).fillCircle(r.x, r.y, rad);
+      if (r.paper) {
+        drawPaperRing(g, r.x, r.y, rad, k, r.paper, r.color);
+      } else {
+        g.lineStyle(4, r.color, 1 - k).strokeCircle(r.x, r.y, rad);
+        g.fillStyle(r.color, 0.18 * (1 - k)).fillCircle(r.x, r.y, rad);
+      }
     }
     // player secondary FX
     if (this.sim.sec.state === 'charge' && !this.sim.dead) {
       const sd = this.sim.secDef(), f = Math.min(1, this.sim.sec.t / (sd.chargeMs ?? 700));
       const rad = Phaser.Math.Linear(sd.minRadiusPx ?? 56, sd.radiusPx ?? 104, Math.max(sd.minPower ?? 0.35, f));
       const full = f >= 1;
-      g.lineStyle(full ? 4 : 2, full ? 0xffe28a : 0xd9a441, 0.9).strokeCircle(this.sim.px, this.sim.py, rad);
-      g.fillStyle(0xd9a441, 0.1 + 0.2 * f).fillCircle(this.sim.px, this.sim.py, rad * f);
+      g.fillStyle(0xd9a441, 0.08 + 0.14 * f).fillCircle(this.sim.px, this.sim.py, rad * f);
+      const tn = 18;
+      for (let i = 0; i < tn; i++) {
+        const an = (i / tn) * Math.PI * 2, c = Math.cos(an), sn = Math.sin(an);
+        g.lineStyle(full ? 5 : 3.4, PC.paper, 0.75).lineBetween(this.sim.px + c * (rad - 3), this.sim.py + sn * (rad - 3), this.sim.px + c * (rad + 3), this.sim.py + sn * (rad + 3));
+        g.lineStyle(full ? 2.6 : 1.6, full ? PC.goldLt : 0xd9a441, 0.9).lineBetween(this.sim.px + c * (rad - 3), this.sim.py + sn * (rad - 3), this.sim.px + c * (rad + 3), this.sim.py + sn * (rad + 3));
+      }
     }
     if (this.sim.sec.state === 'thrust') {
       const ux = this.sim.sec.dx, uy = this.sim.sec.dy;
       this.noteWeaponColor('quill', 0xe9dcc0); this.noteWeaponColor('quill', 0xf4ecd0);
-      g.lineStyle(7, 0xe9dcc0, 0.6).lineBetween(this.sim.sec.sx, this.sim.sec.sy, this.sim.px + ux * 16, this.sim.py + uy * 16);
-      g.fillStyle(0xf4ecd0, 0.9).fillTriangle(this.sim.px + ux * 26, this.sim.py + uy * 26, this.sim.px + ux * 8 - uy * 7, this.sim.py + uy * 8 + ux * 7, this.sim.px + ux * 8 + uy * 7, this.sim.py + uy * 8 - ux * 7);
+      const tx0 = this.sim.sec.sx, ty0 = this.sim.sec.sy, hx = this.sim.px + ux * 10, hy = this.sim.py + uy * 10;
+      paperStroke(g, [{ x: tx0, y: ty0 }, { x: hx, y: hy }], 6, 0xe9dcc0, 0.6, 1.6);
+      const tipx = this.sim.px + ux * 28, tipy = this.sim.py + uy * 28;
+      paperShape(g, [{ x: tipx, y: tipy }, { x: hx - uy * 5, y: hy + ux * 5 }, { x: this.sim.px + ux * 6 - uy * 3, y: this.sim.py + uy * 6 + ux * 3 }, { x: this.sim.px + ux * 6 + uy * 3, y: this.sim.py + uy * 6 - ux * 3 }, { x: hx + uy * 5, y: hy - ux * 5 }], PC.parchment, { border: 1.6, shadow: false });
+      g.lineStyle(1, PC.indigoLt, 0.8).lineBetween(this.sim.px + ux * 8, this.sim.py + uy * 8, tipx - ux * 3, tipy - uy * 3);
     }
     if (this.fanFx) {
       const k = (now - this.fanFx.born) / 160;
       if (k >= 1) this.fanFx = null;
       else {
         const f = this.fanFx;
-        g.fillStyle(0x9fe8ff, 0.35 * (1 - k)).beginPath().moveTo(this.sim.px, this.sim.py).arc(this.sim.px, this.sim.py, f.len * (0.35 + 0.4 * k), f.a - f.spread / 2, f.a + f.spread / 2, false).closePath().fillPath();
+        const px = this.sim.px, py = this.sim.py, R = f.len * (0.35 + 0.4 * k), n = 6;
+        for (let i = 0; i < n; i++) {
+          const a0 = f.a - f.spread / 2 + (f.spread * i) / n, a1 = a0 + f.spread / n;
+          g.fillStyle(i % 2 ? PC.indigoLt : PC.parchment2, 0.34 * (1 - k)).beginPath().moveTo(px, py).arc(px, py, R, a0, a1, false).closePath().fillPath();
+          g.lineStyle(1, PC.paper, 0.45 * (1 - k)).lineBetween(px + Math.cos(a0) * 14, py + Math.sin(a0) * 14, px + Math.cos(a0) * R, py + Math.sin(a0) * R);
+        }
+        g.lineStyle(2.4, PC.paper, 0.5 * (1 - k)).beginPath().arc(px, py, R, f.a - f.spread / 2, f.a + f.spread / 2, false).strokePath();
       }
     }
     const p = this.pickupGfx.clear();
@@ -1628,38 +1721,35 @@ export class GameScene extends Phaser.Scene {
       if (d.roomId !== this.sim.roomId || this.sim.mode !== 'dungeon') continue;
       const c = cardById(d.cardId);
       const col = c ? RARITY_COLOR[c.rarity] : 0xffffff;
-      p.fillStyle(col, 0.18).fillCircle(d.x, d.y + bob, 16);
+      p.fillStyle(PC.goldLt, 0.12).fillCircle(d.x, d.y + bob, 16);
       if (ps && c && this.cardArt(c.id)) {
-        // M2.11: a small page in the rarity colour with the card's ink illustration
-        p.fillStyle(0x000000, 0.35).fillEllipse(d.x, d.y + 12, 20, 6);
-        p.fillStyle(0xf4ecd0, 1).fillRect(d.x - 10, d.y - 12 + bob, 20, 24);
-        p.lineStyle(2, col, 1).strokeRect(d.x - 10, d.y - 12 + bob, 20, 24);
+        drawCardDrop(p, d.x, d.y + bob, 20, 24, col);
         ps.put(this.cardArt(c.id)!, d.x, d.y + bob, 20);
         continue;
       }
-      p.fillStyle(0xf4ecd0, 1).fillRect(d.x - 7, d.y - 9 + bob, 14, 18);
-      p.lineStyle(2, col, 1).strokeRect(d.x - 7, d.y - 9 + bob, 14, 18);
+      drawCardDrop(p, d.x, d.y + bob, 14, 18, col);
     }
     for (const d of this.sim.itemDrops) {
       if (d.roomId !== this.sim.roomId || this.sim.mode !== 'dungeon') continue;
       const file = ps ? this.manifest.entities[`item:${d.itemId}`]?.layers?.[0]?.file : undefined;
       if (ps && file) {
         const def = itemById(d.itemId), big = d.itemId.endsWith('_large');
-        p.fillStyle(def ? cssToInt(def.color) : 0xffffff, 0.16 + 0.08 * Math.sin(this.time.now / 200)).fillCircle(d.x, d.y, 17 * (big ? 1.3 : 1));
-        p.fillStyle(0x000000, 0.35).fillEllipse(d.x, d.y + 11, 18, 5);
+        const ic = def ? cssToInt(def.color) : 0xffffff;
+        p.fillStyle(ic === 0xe0504a ? PC.goldLt : ic, 0.14 + 0.06 * Math.sin(this.time.now / 200)).fillCircle(d.x, d.y, 17 * (big ? 1.3 : 1));
+        groundShadow(p, d.x, d.y + 11, 22 * (big ? 1.25 : 1), 6.5, 0.32);
         ps.put(file, d.x, d.y + bob, big ? 30 : 24);
       } else this.drawItemGlyph(p, d.itemId, d.x, d.y, bob);
     }
     for (const w of this.sim.groundWeapons) {
       if (w.roomId !== this.sim.roomId) continue;
-      p.fillStyle(0xf4d35e, 0.16 + 0.08 * Math.sin(now / 200)).fillCircle(w.x, w.y, 18);
+      p.fillStyle(PC.goldLt, 0.14 + 0.06 * Math.sin(now / 200)).fillCircle(w.x, w.y, 18);
+      groundShadow(p, w.x, w.y + 12, 24, 7, 0.3);
       this.drawWeaponGlyph(p, w.weapon, w.x, w.y + bob);
     }
     for (const ped of this.sim.pedestalsHere()) {
       const on = ped.weapon === this.sim.weaponId;
-      p.fillStyle(0x6f6b7e, 1).fillRect(ped.x - 14, ped.y + 4, 28, 10);
-      p.fillStyle(on ? 0x2ef2c0 : 0xf4d35e, on ? 0.3 : 0.14).fillCircle(ped.x, ped.y - 4, 16);
-      this.drawWeaponGlyph(p, ped.weapon, ped.x, ped.y - 4 + (on ? 0 : bob));
+      drawPedestal(p, ped.x, ped.y, on);
+      this.drawWeaponGlyph(p, ped.weapon, ped.x, ped.y - 6 + (on ? 0 : bob));
     }
     ps?.end();
   }
@@ -1798,10 +1888,7 @@ export class GameScene extends Phaser.Scene {
       const node = this.sim.layout.rooms[this.sim.roomId];
       const tp = this.sim.findMarker('T');
       if (tp && node.type === 'treasure' && !this.sim.collected.has(this.sim.roomId)) {
-        p.fillStyle(0xf4ecd0, 1).fillRect(tp.x - 9, tp.y - 12, 18, 24);
-        p.lineStyle(1, 0x8a7a5a, 1);
-        for (let i = 0; i < 4; i++) p.lineBetween(tp.x - 6, tp.y - 7 + i * 5, tp.x + 6, tp.y - 7 + i * 5);
-        p.lineStyle(2, 0xf4d35e, 1).strokeRect(tp.x - 12, tp.y - 15, 24, 30);
+        drawTreasurePage(p, tp.x, tp.y, this.time.now);   // 2026-12-26: layered papercraft page on a folded cardstock mat
       }
       const xp = this.sim.findMarker('X');
       if (xp && node.type === 'exit') {
@@ -2016,7 +2103,7 @@ export class GameScene extends Phaser.Scene {
     this.drawExpansion();
     this.renderStatusHud();
 
-    this.projectiles?.sync([...this.sim.bolts, ...this.sim.playerBolts]);
+    this.projectiles?.sync([...this.sim.bolts, ...this.sim.playerBolts], new Set<object>(this.sim.playerBolts));   // player bolts: papercraft ink darts in drawFx
     this.drawIntents();
     this.drawBossBar();
     this.renderPops();
@@ -2287,7 +2374,11 @@ export class GameScene extends Phaser.Scene {
       case 'sound': if (vis) this.beep(e.freq, e.ms, e.wave, e.vol, e.slideTo); break;
       case 'spark': if (vis) this.spawnHitSpark(e.x, e.y); break;
       case 'burst': if (vis) this.fxBurst(e.x, e.y, e.r, e.color); break;
-      case 'ring': this.rings.push({ x: e.x, y: e.y, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color === 0xf0c060 && e.r1 >= 50 ? 0xe6d6b4 : e.color }); break;   // 巨型書 重壓 ring: soft parchment
+      case 'ring': {
+        const paper = e.color === 0xbfe8ff ? 'push' : e.color === 0xffd27a ? 'blast' : (e.color === 0xf0c060 || e.color === 0xe8b04a) ? 'soft' : undefined;
+        this.rings.push({ x: e.x, y: e.y, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color === 0xf0c060 && e.r1 >= 50 ? 0xe6d6b4 : e.color, paper });
+        break;
+      }   // 巨型書 重壓 ring: soft parchment
       case 'slash': this.slashFx.push({ a: e.a, arc: e.arc, r0: e.r0, r1: e.r1, born: this.time.now, ms: e.ms, color: e.color, w: e.w }); break;
       case 'fan': this.fanFx = { a: e.a, spread: e.spread, len: e.len, born: this.time.now }; break;
       case 'shake': if (vis) this.cameras.main.shake(e.ms, e.intensity); break;

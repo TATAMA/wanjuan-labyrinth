@@ -34,7 +34,7 @@ import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
 import { PC, drawTreasurePage, drawCardDrop, drawFlyingBook, drawInkBall, drawInkDart, drawInkPool, drawLandingMark, drawPaperRing, drawPedestal, drawShieldJacket, drawWeaponProp, groundShadow, paperShape, paperStroke } from '../view/papercraftProps';
 import { drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
-import { drawTrapSkin, drawBigShallowPool } from '../view/trapSkins';
+import { drawTrapSkin, drawBigShallowPool, drawBigTrap } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, inkOf, activeEdictNames, PAPER_REWARDS, CONTENT_MILESTONES } from '../sim/expansion';
 import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawBossSummons, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
@@ -430,7 +430,7 @@ export class GameScene extends Phaser.Scene {
     hintPaper.lineStyle(1, PC.pageShade, 0.9).lineBetween(-236, -56, 244, -56);
     foldedCorner(hintPaper, 263, 95, 22, UI.page);
     const hintTitle = this.add.text(0, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#4a3220', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -10, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#3a2a1a', align: 'center', lineSpacing: 4 }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -3, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#3a2a1a', align: 'center', lineSpacing: 1 }).setOrigin(0.5);
     const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#1f6f66', fontStyle: 'bold' }).setOrigin(0.5);
     const hintCloseBg = this.add.rectangle(222, -74, 72, 24, 0x4a3424, 1).setStrokeStyle(2, UI.edge2);
     const hintCloseTx = this.add.text(222, -74, '× 關閉', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', fontStyle: 'bold' }).setOrigin(0.5);
@@ -2679,7 +2679,7 @@ export class GameScene extends Phaser.Scene {
     const sg = this.trapSkinGfx.clear();
     for (const tr of this.sim.floorTraps) {
       const x0 = tr.x - 16, y0 = tr.y - 16;
-      if ((tr.size ?? 1) > 1) { drawBigShallowPool(g, tr.c * TILE, tr.r * TILE, tr.size * TILE, now); continue; }
+      if ((tr.size ?? 1) > 1) { this.drawBigTrapBlock(g, sg, ts, tf, tr, now); continue; }   // every floor trap is 2x2 (2026-12-26)
       drawTrapSkin(sg, tr.skin, tr.x, tr.y, tr.phase, now);
       if (tr.kind === 'blade') {
         const k = tr.phase === 'warn' ? Math.min(1, tr.t / T.blade.warnMs) : 0, act = tr.phase === 'active';
@@ -2759,6 +2759,59 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(0xf4efe2, 1).fillTriangle(a.x, a.y - 5, a.x, a.y + 5, a.x + dir * 9, a.y);
       g.lineStyle(1, PC.pageShade, 0.9).lineBetween(a.x - dir * 1, a.y, a.x + dir * 7, a.y);
       g.fillStyle(0xff5a3a, 1).fillTriangle(a.x - dir * 22, a.y - 4, a.x - dir * 22, a.y + 4, a.x - dir * 17, a.y);
+    }
+  }
+
+  /** 2x2 (4-tile) floor trap: papercraft mount + details over the whole block (skin layer, below the telegraphs), then the
+   *  red warn / active telegraph covering exactly the 2x2 footprint. The wall shooter of a plate stays a small wall prop. */
+  private drawBigTrapBlock(g: Phaser.GameObjects.Graphics, sg: Phaser.GameObjects.Graphics, ts: SpritePool | null, tf: (k: string) => string, tr: { kind: string; skin: string; toxic: boolean; size: number; c: number; r: number; x: number; y: number; phase: string; t: number; lane: { x0: number; y0: number; x1: number; y1: number } | null }, now: number): void {
+    const T = this.sim.tuning.traps, side = TILE * (tr.size ?? 1), bx = tr.c * TILE, by = tr.r * TILE;
+    // ink-art tile under each of the 4 tiles (sprite pool, below the papercraft mount and telegraphs), as for 1-tile traps before
+    if (ts && tr.kind !== 'plate') { const f = tf(tr.kind === 'blade' && tr.phase === 'active' ? 'blade_up' : tr.kind); for (let dr = 0; dr < tr.size; dr++) for (let dc = 0; dc < tr.size; dc++) ts.put(f, (tr.c + dc + 0.5) * TILE, (tr.r + dr + 0.5) * TILE, 30); }
+    else if (ts) for (let dr = 0; dr < tr.size; dr++) for (let dc = 0; dc < tr.size; dc++) ts.put(tf('plate'), (tr.c + dc + 0.5) * TILE, (tr.r + dr + 0.5) * TILE, 26, tr.phase === 'rest' ? 0.6 : 1, (tr.lane && tr.lane.x1 < tr.lane.x0 ? -1 : 1) > 0 ? 90 : -90);
+    if (tr.kind === 'pool' && tr.skin === 'shallow-ink' && !tr.toxic) drawBigShallowPool(g, bx, by, side, now);
+    else drawBigTrap(sg, tr.kind, tr.skin, tr.toxic, bx, by, side, tr.phase, now, tr.lane && tr.lane.x1 < tr.lane.x0 ? -1 : 1);
+    const warn = tr.phase === 'warn', act = tr.phase === 'active';
+    if (tr.kind === 'blade') {
+      const k = warn ? Math.min(1, tr.t / T.blade.warnMs) : 0;
+      if (warn) g.fillStyle(0xff3a2a, (0.2 + 0.35 * k) * (Math.floor(tr.t / (130 - 70 * k)) % 2 ? 0.7 : 1)).fillRect(bx + 3, by + 3, side - 6, side - 6);
+      if (act) g.fillStyle(0xff3a2a, 0.26).fillRect(bx + 3, by + 3, side - 6, side - 6);
+      if (act || warn) g.lineStyle(2.5, 0xff5a4a, 1).strokeRect(bx + 3, by + 3, side - 6, side - 6);
+      const hh = act ? 13 : warn ? 4 + 6 * k : 0;
+      if (hh > 0) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+        const cx = bx + 12 + (i * (side - 24)) / 3, cy = by + 13 + (j * (side - 26)) / 3;
+        g.fillStyle(0x07040a, 0.25).fillTriangle(cx - 3, cy + 5, cx + 6, cy + 6.5, cx + 2, cy + 5 - hh);   // small lower-right paper shadow
+        g.fillStyle(act ? 0xe8f2ff : 0xd8ccb4, 1).fillTriangle(cx - 5, cy + 5, cx + 5, cy + 5, cx, cy + 5 - hh);
+        g.fillStyle(0xf4efe2, 0.9).fillTriangle(cx - 5, cy + 5, cx - 1.5, cy + 5, cx, cy + 5 - hh);
+      }
+    } else if (tr.kind === 'vent') {
+      const k = warn ? Math.min(1, tr.t / T.vent.warnMs) : 0;
+      if (warn) {
+        g.fillStyle(0xff6a2a, 0.12 + 0.28 * k).fillRect(bx + 3, by + 3, (side - 6) * k, side - 6);
+        g.lineStyle(2.5, 0xff5a3a, 0.6 + 0.4 * k).strokeRect(bx + 3, by + 3, side - 6, side - 6);
+        g.fillStyle(0xffb04a, 0.5 + 0.5 * k).fillCircle(tr.x, tr.y, 6 + 5 * k);
+      } else if (act) {
+        g.fillStyle(0xff6a1a, 0.5).fillRect(bx + 3, by + 3, side - 6, side - 6);
+        g.lineStyle(2.5, 0xffd34a, 0.95).strokeRect(bx + 3, by + 3, side - 6, side - 6);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+          const fx = bx + 14 + i * ((side - 28) / 3), fy = by + 24 + j * 22, fl = 14 + 10 * Math.abs(Math.sin(now / 60 + i + j * 1.7));
+          g.fillStyle((i + j) % 2 ? 0xffd34a : 0xff8a1a, 0.95).fillTriangle(fx - 6, fy, fx + 6, fy, fx, fy - fl);
+        }
+      }
+    } else if (tr.kind === 'plate') {
+      const k = warn ? Math.min(1, tr.t / T.plate.warnMs) : 0, lit = warn || act;
+      if (tr.lane) {
+        const ln = tr.lane;
+        g.fillStyle(0xff3a2a, lit ? (0.3 + 0.35 * k) * (warn && Math.floor(tr.t / 90) % 2 ? 0.7 : 1) : 0.09).fillRect(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.abs(ln.x1 - ln.x0), 14);
+        if (lit) g.lineStyle(1, 0xff7a5a, 0.9).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 - 7, Math.max(ln.x0, ln.x1), ln.y0 - 7).lineBetween(Math.min(ln.x0, ln.x1), ln.y0 + 7, Math.max(ln.x0, ln.x1), ln.y0 + 7);
+        const lim = ts?.put(tf('launcher'), ln.x0, ln.y0, 16, 1, ln.x1 >= ln.x0 ? -90 : 90);
+        if (lim) { if (lit) lim.setTint(0xff8a6a); }
+        else {
+          g.fillStyle(lit ? 0xff5a3a : 0x6a3a3a, 1).fillRect(ln.x0 - 4, ln.y0 - 6, 8, 12);
+          g.fillStyle(0x14101c, 1).fillCircle(ln.x0 + (ln.x1 >= ln.x0 ? -1 : 3), ln.y0, 3);
+        }
+      }
+      if (lit) g.lineStyle(2.5, 0xff5a4a, 1).strokeRect(bx + 4, by + 4, side - 8, side - 8);
     }
   }
 

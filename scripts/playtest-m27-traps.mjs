@@ -62,12 +62,13 @@ try {
   const cheb = (a, b) => Math.max(Math.abs(a.c - b.c), Math.abs(a.r - b.r));
   let nearDoor = 0, onSolid = 0, disconnected = 0, dupe = 0, tooClose = 0, total = 0;
   for (const fl of [2, 3, 4, 5]) for (const r of combat(fl)) {
-    const blocked = new Set(r.traps.map((t) => `${t.c},${t.r}`));
-    if (blocked.size !== r.traps.length) dupe++;
+    const tilesOf = (t) => { const n = t.size ?? 1, o = []; for (let dr = 0; dr < n; dr++) for (let dc = 0; dc < n; dc++) o.push({ c: t.c + dc, r: t.r + dr }); return o; };
+    const blocked = new Set(r.traps.flatMap((t) => tilesOf(t).map((q) => `${q.c},${q.r}`)));   // every tile of each 2x2 trap
+    if (blocked.size !== r.traps.reduce((n, t) => n + tilesOf(t).length, 0)) dupe++;
     for (const t of r.traps) {
       total++;
-      if (r.entries.some((e) => cheb(e, t) < 3) || cheb({ c: 12, r: 7 }, t) < 3) nearDoor++;
-      if (r.rows[t.r][t.c] !== '.') onSolid++;
+      if (tilesOf(t).some((q) => r.entries.some((e) => cheb(e, q) < 3) || cheb({ c: 12, r: 7 }, q) < 3)) nearDoor++;
+      if (tilesOf(t).some((q) => r.rows[q.r]?.[q.c] !== '.')) onSolid++;
     }
     for (let i = 0; i < r.traps.length; i++) for (let j = i + 1; j < r.traps.length; j++) if (cheb(r.traps[i], r.traps[j]) < 2) tooClose++;
     // flood fill from the west entry with every trap tile blocked: every floor tile + every door entry stays reachable
@@ -82,6 +83,8 @@ try {
   check(`door safety: none of ${total} traps within 2 tiles of a door entry / the room centre (spawn fallback)`, nearDoor === 0, `${nearDoor} violations`);
   check('traps only on plain floor tiles, no stacking, spaced >= 2 tiles', onSolid === 0 && dupe === 0 && tooClose === 0, `solid ${onSolid}, dupes ${dupe}, close ${tooClose}`);
   check('walkability: with every trap tile blocked, all doors + floor tiles stay connected (independent flood fill)', disconnected === 0, `${disconnected} rooms broken`);
+  const sized = [1, 2, 3, 4, 5].flatMap((fl) => combat(fl).flatMap((r) => r.traps));
+  check(`every floor trap on floors 1-5 is 2x2 = 4 tiles (2026-12-26)`, sized.length > 100 && sized.every((t) => t.size === 2), `${sized.length} traps, sizes ${[...new Set(sized.map((t) => t.size))].join(',')}`);
   const plateOk = combat(5).flatMap((r) => r.traps.filter((t) => t.kind === 'plate')).every((t) => t.shooter && (t.shooter.c === 0 || t.shooter.c === 24) && t.shooter.r === t.r && ((t.shooter.c === 0) === (t.shooter.dir === 'e')));
   check('pressure plates fire along their own row from a border wall shooter', plateOk && combat(5).some((r) => r.traps.some((t) => t.kind === 'plate')));
   const again = await H((g, s, n) => g.trapPlan(s, n), SEEDS[3], 4), a0 = plans[4][3].rooms;

@@ -14,12 +14,15 @@ export interface TrapSpec {
   toxic?: boolean;                                       // pool: poison instead of slow
   shooter?: { c: number; r: number; dir: 'e' | 'w' };    // plate: the wall tile that fires, and the direction it fires in
   offset: number;                                        // ms added to the first idle phase so traps in one room don't tick in sync
-  size?: number;                                         // pool side in tiles (default 1); floor 1 shallow pool = 2 (2x2 = 4 tiles), (c, r) = its top-left tile
+  size?: number;                                         // trap side in tiles; every floor trap is 2 (2x2 = 4 tiles, user 2026-12-26), (c, r) = its top-left tile
 }
 
 const key = (c: number, r: number) => `${c},${r}`;
 const cheb = (a: { c: number; r: number }, b: { c: number; r: number }) => Math.max(Math.abs(a.c - b.c), Math.abs(a.r - b.r));
-/** Every tile a trap occupies ((c, r) for normal traps; the size x size block from (c, r) for a bigger pool). */
+/** Side of every floor trap in tiles (2026-12-26: all traps are 2x2 = 4 tiles, like the floor 1 shallow ink pool). */
+export const TRAP_TILES = 2;
+
+/** Every tile a trap occupies (the size x size block from its top-left tile (c, r)). */
 export function trapTiles(s: { c: number; r: number; size?: number }): Array<{ c: number; r: number }> {
   const n = s.size ?? 1, out: Array<{ c: number; r: number }> = [];
   for (let dr = 0; dr < n; dr++) for (let dc = 0; dc < n; dc++) out.push({ c: s.c + dc, r: s.r + dr });
@@ -111,38 +114,28 @@ export function planTraps(seed: number, floor: number, roomId: number, t: Templa
   for (let i = 0; i < n; i++) {
     const kind = weighted(rng, cfg.weights);
     if (!kind) break;
-    if (kind === 'pool' && (cfg.poolTiles ?? 1) > 1) {
-      // big pool (floor 1: 2x2): only where the whole block is plain floor outside every exclusion zone and blocking the block
-      // leaves the room connected; at most one such pool per room
-      const size = cfg.poolTiles!;
-      for (let tries = 0; tries < 80; tries++) {
-        const c = 1 + Math.floor(rng() * (COLS - 1 - size)), r = 1 + Math.floor(rng() * (ROWS - 1 - size));
-        const spec: TrapSpec = { kind, c, r, size, offset: Math.floor(rng() * 1200), toxic: false };
-        const cells = trapTiles(spec);
-        if (cells.some((q) => t.rows[q.r][q.c] !== '.' || banned.has(key(q.c, q.r)))) continue;
-        const nb = new Set(blocked); for (const q of cells) nb.add(key(q.c, q.r));
-        if (!stillConnected(t, nb)) continue;
-        for (const q of cells) blocked.add(key(q.c, q.r));
-        out.push(spec);
-        break;
-      }
-      continue;
-    }
-    for (let tries = 0; tries < 40; tries++) {
-      const c = 1 + Math.floor(rng() * (COLS - 2)), r = 1 + Math.floor(rng() * (ROWS - 2));
-      if (t.rows[r][c] !== '.' || banned.has(key(c, r))) continue;
+    // every trap is a 2x2 block (4 tiles): only where all 4 tiles are plain floor outside every exclusion zone, not overlapping
+    // another trap (and spaced from it), and blocking the block leaves the room connected
+    const size = TRAP_TILES;
+    for (let tries = 0; tries < 80; tries++) {
+      const c = 1 + Math.floor(rng() * (COLS - 1 - size)), r = 1 + Math.floor(rng() * (ROWS - 1 - size));
+      const spec: TrapSpec = { kind, c, r, size, offset: Math.floor(rng() * 1200) };
+      const cells = trapTiles(spec);
+      if (cells.some((q) => t.rows[q.r][q.c] !== '.' || banned.has(key(q.c, q.r)))) continue;
+      if (cells.some((q) => blocked.has(key(q.c, q.r)))) continue;
       if (out.some((o) => cheb(o, { c, r }) < tun.spacing)) continue;
-      let spec: TrapSpec = { kind, c, r, offset: Math.floor(rng() * 1200) };
-      if (kind === 'pool') spec.toxic = rng() < (cfg.toxicPool ?? 0);
+      if (kind === 'pool') spec.toxic = floor === 1 ? false : rng() < (cfg.toxicPool ?? 0);
       if (kind === 'plate') {
+        // the wall shooter sits on the block's top row; its lane must be clear up to the block
         const side: 'e' | 'w' = rng() < 0.5 ? 'w' : 'e';
         const sh = plateShooter(t, c, r, side) ?? plateShooter(t, c, r, side === 'w' ? 'e' : 'w');
         if (!sh) continue;
-        spec = { ...spec, shooter: sh };
+        spec.shooter = sh;
       }
-      const nb = new Set(blocked); nb.add(key(c, r));
+      const nb = new Set(blocked); for (const q of cells) nb.add(key(q.c, q.r));
       if (!stillConnected(t, nb)) continue;
-      blocked.add(key(c, r)); out.push(spec);
+      for (const q of cells) blocked.add(key(q.c, q.r));
+      out.push(spec);
       break;
     }
   }
@@ -156,7 +149,10 @@ export function validateTraps(t: Template, specs: TrapSpec[], tun: TrapTuning): 
   const blocked = new Set<string>();
   specs.forEach((s, i) => {
     const tag = `${s.kind}@${s.c},${s.r}`;
-    if ((s.size ?? 1) > 1 && (s.kind !== 'pool' || s.c + s.size! > COLS - 1 || s.r + s.size! > ROWS - 1)) errs.push(`${tag}: big block must be a pool inside the room`);
+    const size = s.size ?? 1;
+    if (size !== TRAP_TILES) errs.push(`${tag}: every floor trap must be 2x2 (4 tiles), got size ${size}`);
+    if (s.c + size > COLS - 1 || s.r + size > ROWS - 1) errs.push(`${tag}: block sticks out of the room`);
+    for (let j = 0; j < i; j++) if (trapTiles(specs[j]).some((a) => trapTiles(s).some((b) => a.c === b.c && a.r === b.r))) errs.push(`${tag}: overlaps ${specs[j].kind}@${specs[j].c},${specs[j].r}`);
     for (const q of trapTiles(s)) {
       if (t.rows[q.r]?.[q.c] !== '.') errs.push(`${tag}: tile ${q.c},${q.r} is not a plain floor tile`);
       if (banned.has(key(q.c, q.r))) errs.push(`${tag}: tile ${q.c},${q.r} is inside a door / spawn / marker exclusion zone`);

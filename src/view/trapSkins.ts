@@ -72,3 +72,73 @@ export function drawBigShallowPool(g: Phaser.GameObjects.Graphics, x0: number, y
   for (let i = 0; i <= 12; i++) { const x = cx - w * 0.28 + (w * 0.56 * i) / 12, y = cy + h * 0.18 + Math.sin(i * 0.9 + now / 400) * 1.5; if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); }
   g.strokePath();
 }
+
+/** 2026-12-26 (user: 陷阱都做出4格大小): every floor trap is a 2x2 block. One crisp papercraft mount over the whole block
+ *  (soft lower-right shadow, paper-thickness bevel, off-white cut-paper rim) with vector details drawn for the 2x2 size
+ *  (never a stretched 1-tile sprite). Skins use no red; the red telegraphs are drawn above this layer. */
+export function drawBigTrap(g: Phaser.GameObjects.Graphics, kind: string, skin: string, toxic: boolean, x0: number, y0: number, side: number, phase: string, now: number, dir: number): void {
+  const idle = phase === 'idle' || phase === 'rest';
+  const cx = x0 + side / 2, cy = y0 + side / 2;
+  const ix = x0 + 6, iy = y0 + 6, iw = side - 12, ih = side - 13;   // inner face inside the rim
+  // mount: shadow -> thickness (bottom / right edge) -> off-white rim -> inner face
+  g.fillStyle(0x07040a, 0.26).fillRoundedRect(x0 + 3 + 3, y0 + 3 + 3.5, side - 6, side - 6, 7);
+  g.fillStyle(0xcbb890, 1).fillRoundedRect(x0 + 3, y0 + 3, side - 6, side - 6, 7);
+  g.fillStyle(0xf4efe2, 1).fillRoundedRect(x0 + 3, y0 + 2, side - 6, side - 7.5, 7);
+  g.lineStyle(1, 0xffffff, 0.55).strokeRoundedRect(x0 + 3.8, y0 + 2.8, side - 7.6, side - 9, 6);
+  if (kind === 'pool') {
+    const w = side - 14, h = side - 18;
+    const deep = toxic ? 0x1c4a1a : 0x16286a, mid = toxic ? 0x3f8a2a : 0x2a4498, edge = toxic ? 0x7ad33a : 0x3a8cff, ripC = toxic ? 0xc8ff9a : 0x9fc8ff;
+    g.fillStyle(0xe9dfc8, 0.9).fillEllipse(cx, cy + 1, w + 6, h + 6);
+    g.fillStyle(deep, 0.88).fillEllipse(cx, cy, w, h);
+    g.fillStyle(mid, 0.35).fillEllipse(cx - w * 0.08, cy - h * 0.1, w * 0.62, h * 0.5);
+    g.lineStyle(2, edge, 0.85).strokeEllipse(cx, cy, w, h);
+    const rip = (now / 1100) % 1;
+    g.lineStyle(1, ripC, 0.5 * (1 - rip)).strokeEllipse(cx, cy, w * (0.2 + 0.7 * rip), h * (0.2 + 0.7 * rip));
+    if (skin === 'spilled-ink') {   // tipped ink bottle lying at the rim
+      g.fillStyle(0x1a2448, 1).fillRoundedRect(x0 + side - 22, y0 + 7, 15, 10, 3); g.fillStyle(0xe8dcc0, 1).fillRect(x0 + side - 19, y0 + 9, 6, 5);
+      g.fillStyle(0x2a3a78, 1).fillRect(x0 + side - 25, y0 + 10, 4, 4);
+    } else if (skin === 'star-ink') {
+      g.lineStyle(1, 0xe8cc80, 0.7).strokeEllipse(cx, cy, w + 2, h + 2);
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.4; g.fillStyle(0xf0d080, 0.95).fillCircle(cx + Math.cos(a) * (w / 2 + 1), cy + Math.sin(a) * (h / 2 + 1), 1.8); }
+    }
+    return;
+  }
+  if (kind === 'blade') {
+    const press = skin === 'press', wax = skin === 'wax-seal', gilt = skin === 'gilt-blade';
+    g.fillStyle(press ? 0x2a3048 : wax ? 0x5a3a1e : 0x261c30, 1).fillRoundedRect(ix, iy, iw, ih, 4);
+    if (press) { g.lineStyle(2.5, 0x5a6478, 1).strokeRoundedRect(ix, iy, iw, ih, 4); for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) g.fillStyle(0x8a94a8, 1).fillCircle(ix + 4 + a * (iw - 8), iy + 4 + b * (ih - 8), 2.2); }
+    else if (gilt) { g.lineStyle(2.5, 0xe8cc80, 1).strokeRoundedRect(ix, iy, iw, ih, 4); g.lineStyle(1, 0xa88a40, 1).strokeRoundedRect(ix + 3, iy + 3, iw - 6, ih - 6, 3); }
+    else if (wax) { g.lineStyle(2, 0x8a5a2a, 1).strokeRoundedRect(ix, iy, iw, ih, 4); }
+    else g.lineStyle(1.5, 0x6a5a7a, 1).strokeRoundedRect(ix, iy, iw, ih, 4);
+    // 4 x 4 grid of slots, one per tile quadrant group; blades rise through them in warn / active (drawn by the telegraph layer)
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const sx = ix + 6 + (i * (iw - 12)) / 3, sy = iy + 7 + (j * (ih - 14)) / 3;
+      if (wax) { g.fillStyle(0x8a5a2a, 1).fillCircle(sx, sy, 4.2); g.lineStyle(1, 0xe8b860, 0.9).strokeCircle(sx, sy, 3); }
+      else { g.fillStyle(0x0c0814, 1).fillRoundedRect(sx - 4.5, sy - 1.5, 9, 3, 1.2); }
+    }
+    return;
+  }
+  if (kind === 'vent') {
+    if (skin === 'candle-jet') {
+      g.fillStyle(0x3a2a22, 1).fillRoundedRect(ix, iy, iw, ih, 5);
+      g.fillStyle(0x14101c, 1).fillCircle(cx, cy, 11); g.lineStyle(2, 0x8a6a3a, 1).strokeCircle(cx, cy, 11);
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8, px = cx + Math.cos(a) * 20, py = cy + Math.sin(a) * 19; g.fillStyle(0xf0e0c0, 1).fillRoundedRect(px - 2.5, py - 5, 5, 9, 1.5); g.fillStyle(0xffd080, 0.6 + 0.3 * Math.sin(now / 80 + i)).fillCircle(px, py - 6.5, 2); }
+    } else {   // shredder grille: paper strips
+      g.fillStyle(0x3a4a3a, 1).fillRoundedRect(ix, iy, iw, ih, 5);
+      g.lineStyle(1.5, 0x6a7a62, 1).strokeRoundedRect(ix, iy, iw, ih, 5);
+      for (let i = 0; i < 8; i++) g.fillStyle(0x141c14, 1).fillRoundedRect(ix + 5 + i * ((iw - 12) / 7), iy + 7, 3, ih - 14, 1.2);
+      if (idle) for (let i = 0; i < 4; i++) g.fillStyle(0xe8dcc0, 0.85).fillRect(ix + 8 + i * 11, iy + ih - 6 + Math.sin(now / 300 + i) * 1.5, 2.5, 8);
+    }
+    return;
+  }
+  if (kind === 'plate') {
+    const lit = phase === 'warn' || phase === 'active';
+    g.fillStyle(phase === 'rest' ? 0x3a3040 : lit ? 0xa8603a : 0x5a5060, 1).fillRoundedRect(ix + 3, iy + 3, iw - 6, ih - 6, 4);
+    g.fillStyle(0xffffff, 0.12).fillRoundedRect(ix + 3, iy + 3, iw - 6, (ih - 6) / 2, 4);   // raised paper face
+    g.lineStyle(2, lit ? 0xffd0a0 : 0xb89a5a, 1).strokeRoundedRect(ix + 3, iy + 3, iw - 6, ih - 6, 4);
+    const col = lit ? 0xffd0a0 : 0xe8dcc0;
+    g.fillStyle(col, 0.92).fillTriangle(cx + dir * 16, cy, cx - dir * 4, cy - 12, cx - dir * 4, cy + 12);
+    g.fillRect(dir > 0 ? cx - 18 : cx + 4, cy - 3.5, 15, 7);
+    g.lineStyle(1, 0x8a7a5a, 0.8).lineBetween(cx - dir * 16, cy, cx + dir * 12, cy);
+  }
+}

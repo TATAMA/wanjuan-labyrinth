@@ -34,7 +34,7 @@ import {
   clampEdicts, emptyEdicts, emptyMeta, inkOf, activeEdictNames, unlocksFor, metaRng, recordClear, saveMeta, ROSTER_B, EVENT_NAME,
   type EdictLevels, type Meta, type RoomEvent, type EventKind, type EliteAffix,
 } from './expansion';
-import { forbiddenTiles, stillConnected } from '../dungeon/traps';
+import { forbiddenTiles, stillConnected, TRAP_TILES } from '../dungeon/traps';
 
 /** Rare-or-better normal card (書蟲巢 reward), seeded. */
 function weightedRare(rng: () => number): string {
@@ -2842,12 +2842,12 @@ export class GameSim {
     for (let n = 0; n < lv; n++) {
       for (let tries = 0; tries < 60; tries++) {
         const kind: TrapKind = this.floor === 1 ? 'pool' : kinds[Math.floor(rng() * kinds.length)];
-        const size = this.floor === 1 ? 2 : 1;
+        const size = TRAP_TILES;   // 2026-12-26: edict traps are 2x2 (4 tiles) too
         if (this.floor === 1 && this.floorTraps.some((tr) => tr.size > 1)) break;   // floor 1: at most one shallow pool per room
         const c = 1 + Math.floor(rng() * (COLS - 1 - size)), r = 1 + Math.floor(rng() * (ROWS - 1 - size));
         const cells: Array<{ c: number; r: number }> = [];
         for (let dr = 0; dr < size; dr++) for (let dc = 0; dc < size; dc++) cells.push({ c: c + dc, r: r + dr });
-        if (cells.some((q) => t.rows[q.r]?.[q.c] !== '.' || banned.has(`${q.c},${q.r}`))) continue;
+        if (cells.some((q) => t.rows[q.r]?.[q.c] !== '.' || (banned.has(`${q.c},${q.r}`) || blocked.has(`${q.c},${q.r}`)))) continue;
         if (this.floorTraps.some((tr) => Math.max(Math.abs(tr.c - c), Math.abs(tr.r - r)) < tun.spacing)) continue;
         let shooter: TrapSpec['shooter'];
         if (kind === 'plate') {
@@ -2877,13 +2877,13 @@ export class GameSim {
       lane = { x0: dir > 0 ? (s.shooter.c + 1) * TILE : s.shooter.c * TILE, y0: (r + 0.5) * TILE, x1: dir > 0 ? c * TILE : (c + 1) * TILE, y1: (r + 0.5) * TILE, dir };
     }
     const sk = trapSkin(this.floor, s.kind);
-    const size = s.size ?? 1;
+    const size = s.size ?? TRAP_TILES;
     return { id: this.nextTrapId++, kind: s.kind, skin: sk.key, skinName: sk.name, size, c: s.c, r: s.r, x: (s.c + size / 2) * TILE, y: (s.r + size / 2) * TILE, toxic: !!s.toxic, phase: 'idle', t: 0, idleLen, hit: new Set(), cd: 0, lane };
   }
 
   spawnTrapAt(kind: TrapKind, c: number, r: number, o?: { toxic?: boolean; idleMs?: number; shooterDir?: 'e' | 'w' }): void {
     const dir = o?.shooterDir ?? 'e';
-    const spec: TrapSpec = { kind, c, r, offset: 0, toxic: o?.toxic, shooter: kind === 'plate' ? { c: dir === 'e' ? 0 : COLS - 1, r, dir } : undefined };
+    const spec: TrapSpec = { kind, c, r, size: TRAP_TILES, offset: 0, toxic: o?.toxic, shooter: kind === 'plate' ? { c: dir === 'e' ? 0 : COLS - 1, r, dir } : undefined };
     this.floorTraps.push(this.makeTrap(spec, o?.idleMs ?? 0));
   }
 
@@ -2916,16 +2916,21 @@ export class GameSim {
   }
 
   plateStepped(tr: FloorTrap): boolean {
-    if (Math.abs(this.px - tr.x) < 13 && Math.abs(this.py - tr.y) < 13) return true;
-    return this.enemies.some((e) => e.spawnLeft <= 0 && Math.abs(e.x - tr.x) < 13 && Math.abs(e.y - tr.y) < 13);
+    const h = 13 + 16 * (tr.size - 1);   // the whole block triggers (2x2: centre +-29 px)
+    if (Math.abs(this.px - tr.x) < h && Math.abs(this.py - tr.y) < h) return true;
+    return this.enemies.some((e) => e.spawnLeft <= 0 && Math.abs(e.x - tr.x) < h && Math.abs(e.y - tr.y) < h);
   }
 
   /** Blade / vent damage while ACTIVE. Player goes through hurtPlayer (so dodge i-frames and shields work); enemies are hurt once per activation. */
   trapDamage(tr: FloorTrap): void {
     const T = this.tuning.traps, vent = tr.kind === 'vent';
     const R = T.vent.radiusPx;
-    const inside = (x: number, y: number, pad: number) => vent ? Math.hypot(x - tr.x, y - tr.y) < R + pad : Math.abs(x - tr.x) < 16 + pad && Math.abs(y - tr.y) < 16 + pad;
-    if (!this.dead && inside(this.px, this.py, vent ? 4 : 2)) {
+    // 2x2 traps (2026-12-26): the whole block hurts, blade and vent alike (square footprint = the drawn 2x2 telegraph)
+    const hb = 16 * tr.size;
+    const inside = (x: number, y: number, pad: number) => tr.size > 1 ? Math.abs(x - tr.x) < hb + pad && Math.abs(y - tr.y) < hb + pad : vent ? Math.hypot(x - tr.x, y - tr.y) < R + pad : Math.abs(x - tr.x) < 16 + pad && Math.abs(y - tr.y) < 16 + pad;
+    // a 2x2 blade / vent is 64 px wide: a roll (110 px, i-frames for the first ~76 px) still carries the player through it
+    // if the whole roll, not only its i-frame window, is safe from floor traps (enemy hits during roll recovery are unchanged)
+    if (!this.dead && this.dodgeT < 0 && inside(this.px, this.py, vent ? 4 : 2)) {
       if (this.hurtPlayer(tr.x, tr.y, vent ? T.damage.vent : T.damage.blade, null, vent ? { status: 'burn' } : undefined)) this.trapHits++;
     }
     for (const e of [...this.enemies]) {
@@ -2957,7 +2962,7 @@ export class GameSim {
     for (const a of [...this.arrows]) {
       a.x += a.vx * dt; a.y += a.vy * dt;
       let gone = this.solidAt(a.x, a.y);
-      if (!gone && !this.dead && Math.abs(a.x - this.px) < half && Math.abs(a.y - this.py) < half) {
+      if (!gone && !this.dead && this.dodgeT < 0 && Math.abs(a.x - this.px) < half && Math.abs(a.y - this.py) < half) {
         if (this.hurtPlayer(a.x - a.vx * 0.05, a.y - a.vy * 0.05, T.damage.arrow, null)) { this.trapHits++; gone = true; }
       }
       for (const e of [...this.enemies]) {

@@ -40,6 +40,7 @@ export interface DioramaPalette {
   lightAmber: number;
   shadowInk: number;
   books: number[];
+  floorBase: number;      // floor base under the floor texture
 }
 
 export const FLOOR1_DIORAMA: DioramaPalette = {
@@ -63,7 +64,46 @@ export const FLOOR1_DIORAMA: DioramaPalette = {
   shadowInk: 0x07040a,
   // Muted leather bindings (no bright red)
   books: [0x5c362a, 0x294a66, 0x36553b, 0x8d6c32, 0x4e3926, 0x3e324a],
+  floorBase: 0x15100c,
 };
+
+export type DioramaMotif = 'library' | 'workshop' | 'archive' | 'scriptorium' | 'curator';
+export interface DioramaTheme { motif: DioramaMotif; pal: DioramaPalette }
+
+/**
+ * Per-floor diorama themes (2026-12-26). Floor 1 = the approved reading-room prototype, byte-identical drawing.
+ * Floors 2-5 reuse the same stage-box geometry with each floor's existing identity from floorThemes.ts / roomDecor.ts:
+ *  2 墨水工坊 indigo blotting-paper + ink bottles, 3 檔案庫 sage ledger + manila boxes, 4 燭光抄本廳 plum + candle gold,
+ *  5 館長的大圖書館 midnight indigo + ivory/old gold. Decor and lights never use red.
+ */
+export const DIORAMA_THEMES: Record<number, DioramaTheme> = {
+  1: { motif: 'library', pal: FLOOR1_DIORAMA },
+  2: { motif: 'workshop', pal: {
+    surround: 0x060812, wallTop: 0x46547a, wallOuter: 0x0d1120, wallInnerLit: 0x303c5c, wallInnerMid: 0x27324e, wallInnerDark: 0x171e33,
+    recessDeep: 0x0a0e1c, pilasterLit: 0x50608a, pilasterMid: 0x37456a, pilasterDark: 0x161d31, brass: 0xc8a878, brassDim: 0x7d6a48,
+    wainscot: 0x1b2338, floorHighlight: 0x34406a, floorGroove: 0x070a14, lightWarm: 0xdfe6f4, lightAmber: 0xa9b8dc, shadowInk: 0x04060c,
+    books: [0x2e4a8a, 0x4a6a9a, 0xb89a6a, 0x1e2a50, 0x8aa0c0, 0x3a4a70], floorBase: 0x0e1220 } },
+  3: { motif: 'archive', pal: {
+    surround: 0x060a08, wallTop: 0x4c6044, wallOuter: 0x0f150d, wallInnerLit: 0x384a32, wallInnerMid: 0x2e3e2a, wallInnerDark: 0x1c271a,
+    recessDeep: 0x0b110a, pilasterLit: 0x586e4e, pilasterMid: 0x3c4e36, pilasterDark: 0x182214, brass: 0xd8c08a, brassDim: 0x8a7848,
+    wainscot: 0x22301e, floorHighlight: 0x3c5644, floorGroove: 0x080d09, lightWarm: 0xeef0d2, lightAmber: 0xc6cfa0, shadowInk: 0x040805,
+    books: [0x6a8a64, 0xc8b078, 0x4a6458, 0x8a9a7a, 0xa88a5a, 0x3e5648], floorBase: 0x101812 } },
+  4: { motif: 'scriptorium', pal: {
+    surround: 0x0a060c, wallTop: 0x5c3450, wallOuter: 0x180c16, wallInnerLit: 0x46283e, wallInnerMid: 0x3a2034, wallInnerDark: 0x261424,
+    recessDeep: 0x140a12, pilasterLit: 0x68405a, pilasterMid: 0x4a2c42, pilasterDark: 0x22101e, brass: 0xe8b860, brassDim: 0x96703a,
+    wainscot: 0x2c1828, floorHighlight: 0x5a2e46, floorGroove: 0x0c060b, lightWarm: 0xffd890, lightAmber: 0xe8a850, shadowInk: 0x070308,
+    books: [0x5a2a5a, 0xd0a040, 0xe0c890, 0x3e2a5e, 0x6a4a7a, 0x8a6a30], floorBase: 0x180e16 } },
+  5: { motif: 'curator', pal: {
+    surround: 0x05060e, wallTop: 0x3e4678, wallOuter: 0x0a0c1c, wallInnerLit: 0x2c3460, wallInnerMid: 0x22284a, wallInnerDark: 0x141832,
+    recessDeep: 0x080a18, pilasterLit: 0x4c5690, pilasterMid: 0x333c6c, pilasterDark: 0x12152c, brass: 0xe8cc80, brassDim: 0x9a8248,
+    wainscot: 0x1a1f3c, floorHighlight: 0x5a5a3a, floorGroove: 0x06070f, lightWarm: 0xf6e6b0, lightAmber: 0xd8b868, shadowInk: 0x03040a,
+    books: [0x2a3a7a, 0xc9a227, 0xe8dcc0, 0x3a5a8a, 0x4a4a7a, 0xb8a878], floorBase: 0x0c1020 } },
+};
+
+/** Theme for a dungeon floor (floors beyond 5 wrap like floorTheme()). */
+export function dioramaTheme(floor: number): DioramaTheme {
+  return DIORAMA_THEMES[((Math.max(1, floor) - 1) % 5) + 1];
+}
 
 /** Unified directional light vector in sim-space (upper-left -> lower-right). */
 export const LIGHT_DX = 0.68;
@@ -127,14 +167,220 @@ const sideElev = (simY: number): number => {
   return 22 * (1 - t) + 10 * t;
 };
 
+// ===========================================================================
+// Floors 2-5 themed motifs (2026-12-26). Only called when the floor's motif is not 'library',
+// so the approved Floor 1 drawing path is untouched.
+// ===========================================================================
+
+/** Themed clerestory window: workshop grid panes, archive clerestory slits, scriptorium pointed candle arch, curator star arch. */
+function drawThemedWindow(g: Phaser.GameObjects.Graphics, pal: DioramaPalette, motif: DioramaMotif, wx: number, wy: number, ww: number, wh: number): void {
+  if (motif === 'workshop') {
+    // Tall iron-framed workshop window, cool daylight
+    g.fillStyle(pal.pilasterDark, 1).fillRect(wx - 3, wy - 3, ww + 6, wh + 5);
+    g.fillStyle(pal.lightAmber, 0.3).fillRect(wx, wy, ww, wh);
+    g.fillStyle(pal.lightWarm, 0.3).fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+    g.lineStyle(1.3, pal.pilasterDark, 0.85);
+    for (const k of [1, 2]) g.lineBetween(wx + (ww * k) / 3, wy, wx + (ww * k) / 3, wy + wh);
+    g.lineBetween(wx, wy + wh * 0.5, wx + ww, wy + wh * 0.5);
+    g.fillStyle(pal.pilasterLit, 1).fillRect(wx - 5, wy + wh + 1, ww + 10, 3);
+    g.fillStyle(pal.brass, 0.5).fillRect(wx - 5, wy + wh + 1, ww + 10, 1);
+  } else if (motif === 'archive') {
+    // Pair of narrow high clerestory slits with sage-pale light
+    const sw = ww * 0.36;
+    for (const sx of [wx, wx + ww - sw]) {
+      g.fillStyle(pal.pilasterDark, 1).fillRoundedRect(sx - 2, wy + 3, sw + 4, wh - 2, { tl: 6, tr: 6, bl: 1, br: 1 });
+      g.fillStyle(pal.lightAmber, 0.3).fillRoundedRect(sx, wy + 5, sw, wh - 6, { tl: 5, tr: 5, bl: 1, br: 1 });
+      g.fillStyle(pal.lightWarm, 0.32).fillRect(sx + 2, wy + 8, sw - 4, wh - 11);
+      g.lineStyle(1.2, pal.pilasterDark, 0.8).lineBetween(sx + sw / 2, wy + 5, sx + sw / 2, wy + wh - 1);
+    }
+    g.fillStyle(pal.pilasterLit, 1).fillRect(wx - 4, wy + wh + 1, ww + 8, 3);
+  } else if (motif === 'scriptorium') {
+    // Pointed lancet arch, candle-gold glass
+    const cx = wx + ww / 2, peak = wy - 4;
+    g.fillStyle(pal.pilasterDark, 1).fillRoundedRect(wx - 3, wy + 4, ww + 6, wh - 2, 1);
+    g.fillTriangle(wx - 3, wy + 6, wx + ww + 3, wy + 6, cx, peak - 3);
+    g.fillStyle(pal.lightAmber, 0.34).fillRect(wx, wy + 6, ww, wh - 6);
+    g.fillTriangle(wx, wy + 7, wx + ww, wy + 7, cx, peak);
+    g.fillStyle(pal.lightWarm, 0.36).fillRect(wx + 3, wy + 8, ww - 6, wh - 10);
+    g.lineStyle(1.4, pal.pilasterDark, 0.85).lineBetween(cx, peak + 2, cx, wy + wh);
+    g.lineStyle(1.2, pal.brass, 0.55).lineBetween(wx - 3, wy + 6, cx, peak - 3).lineBetween(wx + ww + 3, wy + 6, cx, peak - 3);
+    g.fillStyle(pal.pilasterLit, 1).fillRect(wx - 4, wy + wh + 1, ww + 8, 3);
+  } else {
+    // Curator: grand round arch with ivory/gold star tracery
+    g.fillStyle(pal.brassDim, 1).fillRoundedRect(wx - 4, wy - 3, ww + 8, wh + 6, { tl: 16, tr: 16, bl: 1, br: 1 });
+    g.fillStyle(pal.pilasterDark, 1).fillRoundedRect(wx - 2, wy - 1, ww + 4, wh + 3, { tl: 14, tr: 14, bl: 1, br: 1 });
+    g.fillStyle(pal.lightAmber, 0.3).fillRoundedRect(wx, wy + 1, ww, wh - 1, { tl: 12, tr: 12, bl: 1, br: 1 });
+    g.fillStyle(pal.lightWarm, 0.3).fillRoundedRect(wx + 3, wy + 4, ww - 6, wh - 6, { tl: 9, tr: 9, bl: 1, br: 1 });
+    const cx = wx + ww / 2, cy = wy + wh * 0.42;
+    g.lineStyle(1.2, pal.brass, 0.8).strokeCircle(cx, cy, 6);
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 4;
+      g.lineBetween(cx - Math.cos(a) * 8, cy - Math.sin(a) * 8, cx + Math.cos(a) * 8, cy + Math.sin(a) * 8);
+    }
+    g.lineStyle(1.2, pal.pilasterDark, 0.8).lineBetween(cx, wy + 2, cx, wy + wh).lineBetween(wx, wy + wh * 0.72, wx + ww, wy + wh * 0.72);
+    g.fillStyle(0xe8dcc0, 0.75).fillRect(wx - 5, wy + wh + 1, ww + 10, 3);
+    g.fillStyle(pal.brass, 0.8).fillRect(wx - 5, wy + wh + 1, ww + 10, 1);
+  }
+}
+
+/** Themed recessed bay contents below the window (or full height when the bay has no window). */
+function drawThemedBayContents(g: Phaser.GameObjects.Graphics, pal: DioramaPalette, motif: DioramaMotif, rx: number, rw: number, y0: number, y1: number, bayIdx: number, seed: number): void {
+  const h = y1 - y0;
+  if (h < 12) return;
+  if (motif === 'workshop') {
+    // Printer's type cases: shallow compartment grids of lead type, with an ink bottle on the top shelf
+    const rows = h > 44 ? 3 : 2;
+    const rh = h / rows;
+    for (let r = 0; r < rows; r++) {
+      const ry = y0 + r * rh;
+      g.fillStyle(pal.pilasterMid, 1).fillRect(rx + 2, ry + 1, rw - 4, rh - 3);
+      g.fillStyle(pal.shadowInk, 0.35).fillRect(rx + 2, ry + rh - 3, rw - 4, 1.5);
+      const cols = 6, cw = (rw - 8) / cols;
+      for (let c = 0; c < cols; c++) {
+        const hv = hash(bayIdx * 17 + r * 5 + c, 9, seed);
+        g.fillStyle(pal.recessDeep, 0.85).fillRect(rx + 4 + c * cw + 0.6, ry + 3, cw - 1.2, rh - 7);
+        if (hv > 0.35) g.fillStyle(hv > 0.7 ? pal.books[2] : pal.books[4], 0.55).fillRect(rx + 5 + c * cw, ry + 4 + (rh - 9) * 0.4, cw - 2.4, (rh - 9) * 0.6);
+      }
+      g.lineStyle(1, pal.brassDim, 0.45).strokeRect(rx + 2, ry + 1, rw - 4, rh - 3);
+    }
+    if (rows === 3) {   // ink bottle with paper label on the top case
+      const bx = rx + rw * 0.5;
+      g.fillStyle(0x0c1024, 1).fillRoundedRect(bx - 5, y0 + 3, 10, rh - 6, 2);
+      g.fillStyle(0xe8dcc0, 0.9).fillRect(bx - 3, y0 + 6, 6, 3);
+    }
+  } else if (motif === 'archive') {
+    // Filing cabinets: rows of sage drawers with manila label cards and brass handles
+    const rows = h > 44 ? 4 : 2;
+    const rh = h / rows;
+    for (let r = 0; r < rows; r++) {
+      const ry = y0 + r * rh;
+      for (let c = 0; c < 2; c++) {
+        const dx = rx + 3 + c * ((rw - 6) / 2), dw = (rw - 6) / 2 - 2;
+        const hv = hash(bayIdx * 13 + r * 3 + c, 4, seed);
+        g.fillStyle(hv > 0.5 ? pal.pilasterMid : pal.pilasterLit, 0.95).fillRect(dx, ry + 1.5, dw, rh - 3);
+        g.fillStyle(pal.shadowInk, 0.4).fillRect(dx, ry + rh - 2, dw, 1.2);
+        g.fillStyle(0xd8c08a, 0.7).fillRect(dx + dw * 0.3, ry + rh * 0.28, dw * 0.4, Math.max(2, rh * 0.2));   // manila label
+        g.fillStyle(pal.brass, 0.85).fillRect(dx + dw * 0.4, ry + rh * 0.62, dw * 0.2, 1.4);               // handle
+        g.lineStyle(1, pal.recessDeep, 0.7).strokeRect(dx, ry + 1.5, dw, rh - 3);
+      }
+    }
+  } else if (motif === 'scriptorium') {
+    // Hanging plum tapestries with candle-gold borders and a gold wax-seal medallion, candle shelf beneath when tall
+    const tall = h > 44;
+    const th = tall ? h * 0.66 : h - 2;
+    const tx = rx + rw * 0.14, tw = rw * 0.72;
+    g.fillStyle(pal.shadowInk, 0.4).fillRect(tx + 3, y0 + 3, tw, th);
+    g.fillStyle(pal.books[0], 0.95).fillRect(tx, y0 + 1, tw, th);
+    g.lineStyle(1.4, pal.brass, 0.75).strokeRect(tx + 2, y0 + 3, tw - 4, th - 4);
+    const cx = tx + tw / 2, cy = y0 + 1 + th / 2, rr = Math.min(tw, th) * 0.24;
+    poly(g, [{ x: cx, y: cy - rr }, { x: cx + rr, y: cy }, { x: cx, y: cy + rr }, { x: cx - rr, y: cy }], pal.brass, 0.7);
+    poly(g, [{ x: cx, y: cy - rr * 0.5 }, { x: cx + rr * 0.5, y: cy }, { x: cx, y: cy + rr * 0.5 }, { x: cx - rr * 0.5, y: cy }], pal.books[2], 0.8);
+    for (let fx = tx + 2; fx < tx + tw - 2; fx += 4) g.fillStyle(pal.brassDim, 0.8).fillRect(fx, y0 + 1 + th, 2, 3);   // fringe
+    g.fillStyle(pal.brass, 0.9).fillRect(tx - 4, y0, tw + 8, 1.8);   // tapestry rod
+    if (tall) {
+      const sy = y0 + th + 6;
+      g.fillStyle(pal.pilasterMid, 1).fillRect(rx + 2, y1 - 3, rw - 4, 2.5);
+      for (const k of [0.22, 0.5, 0.78]) {
+        const kx = rx + rw * k;
+        g.fillStyle(0xf0e0c0, 0.95).fillRect(kx - 2, sy + 2, 4, y1 - 5 - sy);
+        g.fillStyle(0xffc860, 0.95).fillEllipse(kx, sy, 3, 5);
+        g.fillStyle(pal.lightWarm, 0.18).fillCircle(kx, sy, 7);
+      }
+    }
+  } else {
+    // Curator: tall ivory-and-gold bookcases with gilt spines, star medallion on the cornice band when tall
+    const rows = h > 44 ? 3 : 2;
+    const rh = h / rows;
+    for (let r = 0; r < rows; r++) {
+      const ry = y0 + r * rh;
+      g.fillStyle(pal.pilasterMid, 1).fillRect(rx + 1, ry + rh - 3, rw - 2, 2.5);
+      g.fillStyle(pal.brass, 0.55).fillRect(rx + 1, ry + rh - 3, rw - 2, 0.8);
+      let cur = rx + 4, bi = bayIdx * 41 + r * 9 + seed;
+      while (cur < rx + rw - 8) {
+        const h1 = hash(bi, 3, seed), h2 = hash(bi, 5, seed);
+        const wBook = 4 + Math.floor(h1 * 5), hBook = Math.min(rh - 5, 7 + Math.floor(h2 * 6));
+        const col = pal.books[Math.floor(h2 * pal.books.length) % pal.books.length];
+        g.fillStyle(col, 0.92).fillRect(cur, ry + rh - 3 - hBook, wBook, hBook);
+        g.fillStyle(pal.brass, 0.45).fillRect(cur + 0.6, ry + rh - 3 - hBook + 2, wBook - 1.2, 0.9);
+        cur += wBook + 1.3;
+        bi++;
+      }
+    }
+  }
+}
+
+/** Themed floor relief matching each floor's material (drawn under AO, lights and shadows). */
+function drawThemedFloorRelief(g: Phaser.GameObjects.Graphics, pal: DioramaPalette, motif: DioramaMotif, T: number): void {
+  const xL = T, xR = ROOM_W - T, yT = T, yB = ROOM_H - T;
+  const hLine = (sy: number, col: number, a: number) => { const p0 = proj(xL + 2, sy), p1 = proj(xR - 2, sy); g.lineStyle(1, col, a).lineBetween(p0.x, p0.y, p1.x, p1.y); };
+  const vLine = (sx: number, sy0: number, sy1: number, col: number, a: number) => { const p0 = proj(sx, sy0), p1 = proj(sx, sy1); g.lineStyle(1, col, a).lineBetween(p0.x, p0.y, p1.x, p1.y); };
+  if (motif === 'workshop') {
+    // Indigo blotting-paper tiles: 2x2 tile squares with a faint diagonal fold
+    for (let sy = yT + 2 * T; sy < yB; sy += 2 * T) { hLine(sy, pal.floorGroove, 0.32); hLine(sy + 1, pal.floorHighlight, 0.12); }
+    for (let sx = xL + 2 * T; sx < xR; sx += 2 * T) vLine(sx, yT + 2, yB - 2, pal.floorGroove, 0.26);
+    for (let r = 1; r < 14; r += 2) for (let c = 1; c < 24; c += 2) {
+      const a = proj(c * T + 6, r * T + 6), b = proj((c + 2) * T - 6, (r + 2) * T - 6);
+      if ((c + 2) * T < xR && (r + 2) * T < yB) g.lineStyle(1, pal.floorHighlight, 0.08).lineBetween(a.x, a.y, b.x, b.y);
+    }
+  } else if (motif === 'archive') {
+    // Sage ledger floor: fine ruled rows with a double margin line near the left wall
+    for (let sy = yT + T; sy < yB; sy += T) { hLine(sy, pal.floorGroove, 0.22); hLine(sy + 1, pal.floorHighlight, 0.1); }
+    vLine(xL + 40, yT + 2, yB - 2, pal.brassDim, 0.2);
+    vLine(xL + 44, yT + 2, yB - 2, pal.brassDim, 0.14);
+  } else if (motif === 'scriptorium') {
+    // Plum tiles with candle-gold corner studs
+    for (let sy = yT + T; sy < yB; sy += T) hLine(sy, pal.floorGroove, 0.3);
+    for (let sx = xL + T; sx < xR; sx += T) vLine(sx, yT + 2, yB - 2, pal.floorGroove, 0.24);
+    for (let sy = yT + 2 * T; sy < yB; sy += 2 * T) for (let sx = xL + 2 * T; sx < xR; sx += 2 * T) {
+      const p = proj(sx, sy);
+      g.fillStyle(pal.brass, 0.22).fillCircle(p.x, p.y, 1.6);
+    }
+  } else {
+    // Midnight star-chart floor: faint constellation circles and crossing chart lines, old-gold inlay
+    for (const [cx, cy, rr] of [[190, 150, 62], [610, 330, 70], [400, 250, 40]] as Array<[number, number, number]>) {
+      const p = proj(cx, cy), sc = scaleAt(cy);
+      g.lineStyle(1, pal.brass, 0.16).strokeEllipse(p.x, p.y, rr * 2 * sc, rr * 2 * 0.83);
+      g.lineStyle(1, pal.brass, 0.1).strokeEllipse(p.x, p.y, rr * 1.2 * sc, rr * 1.2 * 0.83);
+    }
+    for (let k = -2; k <= 6; k++) {
+      const a = proj(xL + k * 120, yT), b = proj(xL + k * 120 + (yB - yT), yB);
+      g.lineStyle(1, pal.floorHighlight, 0.12).lineBetween(Math.max(proj(xL, yT).x, a.x), a.y, Math.min(proj(xR, yB).x, b.x), b.y);
+    }
+  }
+}
+
+/** Themed side-wall light: workshop hanging lamp, archive brass lantern, scriptorium paper candle, curator gilded lantern. */
+function drawThemedSconce(g: Phaser.GameObjects.Graphics, pal: DioramaPalette, motif: DioramaMotif, sx: number, sy: number): void {
+  g.fillStyle(pal.lightWarm, 0.16).fillCircle(sx, sy - 3, 12);
+  g.fillStyle(pal.lightAmber, 0.25).fillCircle(sx, sy - 3, 6);
+  if (motif === 'workshop') {
+    g.lineStyle(1.2, pal.brass, 0.9).lineBetween(sx, sy - 16, sx, sy - 9);
+    g.fillStyle(pal.brass, 0.95).fillTriangle(sx - 6, sy - 4, sx + 6, sy - 4, sx, sy - 10);
+    g.fillStyle(0xf4f6ff, 0.95).fillCircle(sx, sy - 2, 2.2);
+  } else if (motif === 'archive') {
+    g.fillStyle(pal.brass, 0.92).fillRect(sx - 1.5, sy - 12, 3, 3);
+    g.fillStyle(pal.brassDim, 0.95).fillRoundedRect(sx - 4, sy - 9, 8, 10, 2);
+    g.fillStyle(pal.lightWarm, 0.9).fillRect(sx - 2.5, sy - 7.5, 5, 7);
+  } else if (motif === 'scriptorium') {
+    g.fillStyle(pal.brass, 0.92).fillRect(sx - 4, sy + 1, 8, 2);
+    g.fillStyle(0xf0e0c0, 0.95).fillRect(sx - 2, sy - 8, 4, 9);
+    g.fillStyle(0xffc860, 0.95).fillEllipse(sx, sy - 11, 3, 5.5);
+  } else {
+    g.fillStyle(pal.brass, 0.95).fillRect(sx - 1.5, sy - 14, 3, 4);
+    g.fillStyle(pal.brass, 0.95).fillRoundedRect(sx - 4.5, sy - 10, 9, 11, 2);
+    g.fillStyle(0xfff1c8, 0.95).fillRect(sx - 2.5, sy - 8, 5, 7);
+    g.fillStyle(pal.brass, 0.95).fillTriangle(sx - 5.5, sy - 10, sx + 5.5, sy - 10, sx, sy - 14);
+  }
+}
+
 /**
  * Layer 1 (depth -2): Dark theatrical surround & floor base under floorMesh.
  */
 export function drawDioramaBackdrop(g: Phaser.GameObjects.Graphics, pal: DioramaPalette = FLOOR1_DIORAMA): void {
   g.clear();
   g.fillStyle(pal.surround, 1).fillRect(0, 0, ROOM_W, ROOM_H);
-  // Subtle dark walnut floor base inside room trapezoid (underneath Mesh2D floor texture)
-  poly(g, [proj(0, 0), proj(ROOM_W, 0), proj(ROOM_W, ROOM_H), proj(0, ROOM_H)], 0x15100c, 1);
+  // Subtle dark floor base inside room trapezoid (underneath Mesh2D floor texture)
+  poly(g, [proj(0, 0), proj(ROOM_W, 0), proj(ROOM_W, ROOM_H), proj(0, ROOM_H)], pal.floorBase, 1);
 }
 
 /**
@@ -142,20 +388,22 @@ export function drawDioramaBackdrop(g: Phaser.GameObjects.Graphics, pal: Diorama
  * sconce floor pools, and obstacle directional cast shadows + contact shadows.
  * Sits above floorMesh (-1) and roomGfx (0), below propGfx (1), traps (1.95), doors (2), and entities (5+).
  */
-export function drawDioramaFloorLayer(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = FLOOR1_DIORAMA): void {
+export function drawDioramaFloorLayer(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = dioramaTheme(info.floor).pal): void {
   g.clear();
+  const motif = dioramaTheme(info.floor).motif;
   const T = info.tile;
   const xL = T, xR = ROOM_W - T, yT = T, yB = ROOM_H - T;
 
   // 1. Subtle beveled floorboard relief + inlaid brass/walnut arena framing
   // Faint horizontal plank seams + subtle top highlight
-  for (let sy = yT + T; sy < yB; sy += T) {
+  if (motif !== 'library') drawThemedFloorRelief(g, pal, motif, T);
+  for (let sy = yT + T; motif === 'library' && sy < yB; sy += T) {
     const p0 = proj(xL + 2, sy), p1 = proj(xR - 2, sy);
     g.lineStyle(1, pal.floorGroove, 0.28).lineBetween(p0.x, p0.y, p1.x, p1.y);
     g.lineStyle(1, pal.floorHighlight, 0.09).lineBetween(p0.x, p0.y + 1, p1.x, p1.y + 1);
   }
   // Faint staggered vertical plank joints
-  for (let r = 1; r < 14; r++) {
+  for (let r = 1; motif === 'library' && r < 14; r++) {
     const sy0 = r * T, sy1 = (r + 1) * T;
     const offset = (r % 2) * 1.5 * T;
     for (let sx = xL + T * 2 + offset; sx < xR - T; sx += T * 3) {
@@ -258,8 +506,9 @@ export function drawDioramaFloorLayer(g: Phaser.GameObjects.Graphics, info: Dior
  * back corner pilasters, 3D recessed N/E/W door architraves, wall sconces, and subtle diagonal light shafts.
  * Sits behind doorGfx (depth 2) so open/locked door portals sit crisply inside the 3D architraves.
  */
-export function drawDioramaWallLayer(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = FLOOR1_DIORAMA): void {
+export function drawDioramaWallLayer(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = dioramaTheme(info.floor).pal): void {
   g.clear();
+  const motif = dioramaTheme(info.floor).motif;
   const T = info.tile;
   const seed = info.roomId * 31 + info.floor * 101;
   const hasN = info.doors.includes('n');
@@ -312,6 +561,19 @@ export function drawDioramaWallLayer(g: Phaser.GameObjects.Graphics, info: Diora
     g.fillStyle(pal.wallInnerLit, 0.25).fillRect(rx + rw - 4, topY, 4, botY - topY);
     // Top overhang shadow inside cavity
     g.fillStyle(pal.shadowInk, 0.55).fillRect(rx, topY, rw, 6);
+
+    if (motif !== 'library') {
+      // Floors 2-5: themed clerestory window + themed recessed contents (same cavity, cornice shadow and trim)
+      if (withWindow) {
+        const wx = rx + rw * 0.16, ww = rw * 0.68;
+        drawThemedWindow(g, pal, motif, wx, topY + 4, ww, 28);
+        drawThemedBayContents(g, pal, motif, rx, rw, 56, botY - 1, bayIdx, seed);
+      } else {
+        drawThemedBayContents(g, pal, motif, rx, rw, topY + 3, botY - 1, bayIdx, seed);
+      }
+      g.lineStyle(1, pal.brassDim, 0.28).strokeRect(rx, topY, rw, botY - topY);
+      return;
+    }
 
     if (withWindow) {
       // High recessed arched transom window in upper half (y = 22 .. 52) + low bookshelf below (y = 55 .. 87)
@@ -487,6 +749,10 @@ export function drawDioramaWallLayer(g: Phaser.GameObjects.Graphics, info: Diora
       // Soft halo around sconce flame
       g.fillStyle(pal.lightWarm, 0.16).fillCircle(sx, syScreen - 3, 12);
       g.fillStyle(pal.lightAmber, 0.25).fillCircle(sx, syScreen - 3, 6);
+      if (motif !== 'library') {
+        drawThemedSconce(g, pal, motif, sx, syScreen);
+        continue;
+      }
       // Brass bracket & candle
       g.fillStyle(pal.brass, 0.92).fillRect(sx - 2, syScreen, 4, 4);
       g.fillStyle(0xfff1c8, 0.95).fillCircle(sx, syScreen - 3, 2.1);
@@ -533,7 +799,7 @@ export function drawDioramaWallLayer(g: Phaser.GameObjects.Graphics, info: Diora
  * never touching bottom HUD) + front-left and front-right 3D corner caps.
  * Cleanly notches open around the South door when present.
  */
-export function drawDioramaFrontLip(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = FLOOR1_DIORAMA): void {
+export function drawDioramaFrontLip(g: Phaser.GameObjects.Graphics, info: DioramaRoomInfo, pal: DioramaPalette = dioramaTheme(info.floor).pal): void {
   g.clear();
   const T = info.tile;
   const hasS = info.doors.includes('s');

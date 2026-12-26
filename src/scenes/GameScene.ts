@@ -33,7 +33,7 @@ import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
 import { PC, drawTreasurePage, drawCardDrop, drawFlyingBook, drawInkBall, drawInkDart, drawInkPool, drawLandingMark, drawPaperRing, drawPedestal, drawShieldJacket, drawWeaponProp, groundShadow, paperShape, paperStroke } from '../view/papercraftProps';
-import { drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
+import { dioramaTheme, drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
 import { drawTrapSkin, drawBigShallowPool, drawBigTrap } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
 import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, inkOf, activeEdictNames, PAPER_REWARDS, CONTENT_MILESTONES } from '../sim/expansion';
@@ -2217,21 +2217,23 @@ export class GameScene extends Phaser.Scene {
 
   /** Draw the room's 3/4 shell: tall back bookshelf wall above the tilted floor (y 0..TOP), sloped side wall returns,
    *  dark surround, front wall lip, and a subdivided Mesh2D carrying the floor texture with perspective foreshortening. */
-  private isFloor1Diorama(): boolean {
-    return this.sim.mode === 'dungeon' && this.sim.floor === 1;
+  /** 2026-12-26: the cutaway papercraft diorama stage box now dresses every dungeon floor (1-5), each with its own theme. */
+  private isDioramaFloor(): boolean {
+    return this.sim.mode === 'dungeon' && this.sim.floor >= 1;
   }
 
   private drawTiltedBackdrop(th: ReturnType<typeof floorTheme>, texKey: string | null): void {
     const g = this.backdropGfx.clear();
-    if (this.isFloor1Diorama()) {
+    if (this.isDioramaFloor()) {
       const doors = this.sim.roomDoors();
       const doorRects: DioramaRoomInfo['doorRects'] = {};
       for (const d of doors) doorRects[d] = this.sim.doorRect(d);
       const info: DioramaRoomInfo = { floor: this.sim.floor, roomId: this.sim.roomId, tile: TILE, doors, doorRects, innerSlots: this.dioramaInnerSlots };
-      drawDioramaBackdrop(g);
-      drawDioramaFloorLayer(this.dioramaFloorGfx, info);
-      drawDioramaWallLayer(this.dioramaWallGfx, info);
-      drawDioramaFrontLip(this.dioramaFrontGfx, info);
+      const pal = dioramaTheme(info.floor).pal;
+      drawDioramaBackdrop(g, pal);
+      drawDioramaFloorLayer(this.dioramaFloorGfx, info, pal);
+      drawDioramaWallLayer(this.dioramaWallGfx, info, pal);
+      drawDioramaFrontLip(this.dioramaFrontGfx, info, pal);
     } else {
       this.dioramaFloorGfx.clear();
       this.dioramaWallGfx.clear();
@@ -2354,11 +2356,11 @@ export class GameScene extends Phaser.Scene {
       const sp = proj(b.x, b.y), sc = scaleAt(b.y);
       b.setPosition(sp.x, sp.y).setScale(sc);
     }
-    if (this.isFloor1Diorama()) {
+    if (this.isDioramaFloor()) {
       const sh: ShadowEntity[] = [];
       if (!this.sim.dead) sh.push({ x: this.sim.px, y: this.sim.py, w: this.sim.tuning.player.size, h: this.sim.tuning.player.size, dodging: this.sim.state === 'dodge', alpha: 1 });
       for (const e of this.sim.enemies) sh.push({ x: e.x, y: e.y, w: e.def.size, h: e.def.size, boss: e.def.behavior === 'guardian', alpha: e.spawnLeft > 0 ? 0.4 : 1 });
-      drawDioramaEntityShadows(this.dioramaShadowGfx, sh);
+      drawDioramaEntityShadows(this.dioramaShadowGfx, sh, dioramaTheme(this.sim.floor).pal);
     }
   }
 

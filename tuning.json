@@ -43,55 +43,161 @@
     "holdRepeat": true
   },
   "enemyTypes": {
-    "inkblot": {
-      "label": "Inkblot",
-      "behavior": "chase",
-      "hp": 3,
-      "size": 24,
-      "speed": 70,
-      "contactDamage": 1,
-      "color": "#b5483a"
-    },
-    "scribe": {
-      "label": "Scribe",
-      "behavior": "ranged",
-      "hp": 2,
-      "size": 22,
-      "speed": 55,
-      "contactDamage": 1,
-      "color": "#7a4e9c",
-      "preferredRangePx": 170,
-      "fireCooldownMs": 1500,
-      "windupMs": 350,
-      "boltSpeed": 200,
-      "boltDamage": 1,
-      "boltRadius": 5
-    },
     "tome": {
       "label": "Tome",
+      "zhName": "厚書魔",
+      "floor": 1,
       "behavior": "chase",
+      "moveId": "book_slam",
+      "moveName": "重書砸震",
+      "moveDesc": "蓄力後猛然合上厚重書頁，在周身砸出圓形衝擊波。",
       "hp": 10,
       "size": 30,
       "speed": 48,
       "contactDamage": 1,
-      "color": "#3f7cac"
+      "color": "#3f7cac",
+      "triggerRangePx": 76,
+      "fireCooldownMs": 2200,
+      "windupMs": 680,
+      "slamRadiusPx": 60,
+      "slamDamage": 1,
+      "recoverMs": 600
+    },
+    "worm": {
+      "label": "Bookworm",
+      "zhName": "蠹蟲",
+      "floor": 1,
+      "behavior": "chase",
+      "moveId": "burrow_ambush",
+      "moveName": "鑽頁伏擊",
+      "moveDesc": "鑽入紙頁底下，在玩家附近冒出紅圈預警後破頁伏擊。",
+      "hp": 3,
+      "size": 20,
+      "speed": 62,
+      "contactDamage": 1,
+      "color": "#6fae3a",
+      "triggerRangePx": 190,
+      "fireCooldownMs": 2600,
+      "windupMs": 740,
+      "blastRadiusPx": 42,
+      "blastDamage": 1,
+      "recoverMs": 550,
+      "inflict": {
+        "contact": {
+          "status": "poison",
+          "fromFloor": 1
+        },
+        "blast": {
+          "status": "poison",
+          "fromFloor": 1
+        }
+      }
+    },
+    "bookmark": {
+      "label": "Bookmark Blade",
+      "zhName": "書籤刃靈",
+      "floor": 1,
+      "behavior": "ranged",
+      "moveId": "boomerang_blade",
+      "moveName": "迴旋書籤",
+      "moveDesc": "甩出會去而復返的硬紙書籤刃，來回皆可造成傷害。",
+      "hp": 3,
+      "size": 22,
+      "speed": 56,
+      "contactDamage": 1,
+      "color": "#b03038",
+      "preferredRangePx": 165,
+      "fireCooldownMs": 2100,
+      "windupMs": 620,
+      "boltSpeed": 215,
+      "boltDamage": 1,
+      "boltRadius": 6,
+      "boltColor": "#d84848",
+      "recoverMs": 420
+    },
+    "scrollcrab": {
+      "label": "Scroll Crab",
+      "zhName": "卷軸蟹",
+      "floor": 1,
+      "behavior": "chase",
+      "moveId": "front_lunge_snap",
+      "moveName": "卷鉗突咬",
+      "moveDesc": "壓低卷軸身軀預警前方短距離扇區，隨後雙鉗前撲夾咬。",
+      "hp": 4,
+      "size": 24,
+      "speed": 64,
+      "contactDamage": 1,
+      "color": "#c49a5a",
+      "triggerRangePx": 88,
+      "fireCooldownMs": 1850,
+      "windupMs": 620,
+      "dashSpeed": 310,
+      "dashMaxPx": 78,
+      "recoverMs": 520
+    },
+    "papermoth": {
+      "label": "Paper Moth",
+      "zhName": "書頁蛾",
+      "floor": 1,
+      "behavior": "ranged",
+      "moveId": "zigzag_hex_orb",
+      "moveName": "折線粉彈",
+      "moveDesc": "振翅射出沿正弦波蛇行飄動的書塵法球。",
+      "hp": 3,
+      "size": 22,
+      "speed": 58,
+      "contactDamage": 1,
+      "color": "#c8b07a",
+      "preferredRangePx": 185,
+      "fireCooldownMs": 2050,
+      "windupMs": 640,
+      "boltSpeed": 155,
+      "boltDamage": 1,
+      "boltRadius": 6,
+      "boltColor": "#e6c468",
+      "recoverMs": 400
+    },
+    "inkblot": {
+      "label": "Inkblot",
+      "zhName": "墨漬怪",
+      "floor": 2,
+      "behavior": "chase",
+      "moveId": "leap_slam",
+      "moveName": "飛墨撲擊",
+      "moveDesc": "鎖定玩家位置劃出紅圈，騰空飛撲落地濺開墨浪。",
+      "hp": 4,
+      "size": 24,
+      "speed": 68,
+      "contactDamage": 1,
+      "color": "#b5483a",
+      "triggerRangePx": 185,
+      "fireCooldownMs": 2250,
+      "windupMs": 720,
+      "slamRadiusPx": 48,
+      "slamDamage": 1,
+      "recoverMs": 620
     },
     "spitter": {
       "label": "Ink Spitter",
+      "zhName": "噴墨靈",
+      "floor": 2,
       "behavior": "spitter",
+      "moveId": "fan_3way",
+      "moveName": "三叉噴墨",
+      "moveDesc": "拉開距離後噴出三發扇形墨彈，命中會造成緩速。",
       "hp": 3,
       "size": 22,
       "speed": 50,
       "contactDamage": 1,
       "color": "#2f8f83",
-      "preferredRangePx": 150,
-      "fireCooldownMs": 2300,
+      "preferredRangePx": 155,
+      "fireCooldownMs": 2250,
       "windupMs": 650,
-      "boltSpeed": 165,
+      "boltSpeed": 170,
       "boltDamage": 1,
       "boltRadius": 5,
       "fan": 3,
-      "fanDeg": 24,
+      "fanDeg": 26,
       "inflict": {
         "bolt": {
           "status": "slow",
@@ -99,49 +205,104 @@
         }
       }
     },
+    "inkroller": {
+      "label": "Ink Roller",
+      "zhName": "滾筒印魔",
+      "floor": 2,
+      "behavior": "ranged",
+      "moveId": "twin_rail_shot",
+      "moveName": "雙軌墨線",
+      "moveDesc": "沿兩道平行軌道滾射成對墨彈，中央留有閃避縫隙。",
+      "hp": 5,
+      "size": 26,
+      "speed": 52,
+      "contactDamage": 1,
+      "color": "#2c3e80",
+      "preferredRangePx": 175,
+      "fireCooldownMs": 2150,
+      "windupMs": 660,
+      "boltSpeed": 210,
+      "boltDamage": 1,
+      "boltRadius": 6,
+      "boltColor": "#4a66c8",
+      "recoverMs": 450
+    },
+    "nibhopper": {
+      "label": "Nib Hopper",
+      "zhName": "鋼筆尖跳蚤",
+      "floor": 2,
+      "behavior": "ranged",
+      "moveId": "ricochet_bolt",
+      "moveName": "彈壁墨針",
+      "moveDesc": "射出遇牆可反彈兩次的銳利鋼筆墨針。",
+      "hp": 3,
+      "size": 20,
+      "speed": 68,
+      "contactDamage": 1,
+      "color": "#607898",
+      "preferredRangePx": 170,
+      "fireCooldownMs": 2050,
+      "windupMs": 620,
+      "boltSpeed": 215,
+      "boltDamage": 1,
+      "boltRadius": 5,
+      "boltColor": "#78c4d8",
+      "recoverMs": 420
+    },
+    "pressgolem": {
+      "label": "Press Golem",
+      "zhName": "活字壓塊",
+      "floor": 2,
+      "behavior": "chase",
+      "moveId": "hollow_ring_wave",
+      "moveName": "活字擴散環",
+      "moveDesc": "重壓地板釋放由內向外擴張的中空衝擊環，可翻滾穿越。",
+      "hp": 8,
+      "size": 28,
+      "speed": 44,
+      "contactDamage": 1,
+      "color": "#58667e",
+      "triggerRangePx": 145,
+      "fireCooldownMs": 2550,
+      "windupMs": 750,
+      "waveRadiusPx": 112,
+      "slamDamage": 1,
+      "recoverMs": 680
+    },
     "charger": {
       "label": "Charger",
+      "zhName": "衝鋒書",
+      "floor": 3,
       "behavior": "charger",
+      "moveId": "pierce_dash",
+      "moveName": "貫穿衝鋒",
+      "moveDesc": "標出長直紅道後高速衝撞貫穿房間，撞停後進入硬直。",
       "hp": 4,
       "size": 26,
       "speed": 60,
       "contactDamage": 1,
       "color": "#c07a2a",
       "windupMs": 750,
-      "dashSpeed": 430,
+      "dashSpeed": 420,
       "dashMaxPx": 300,
-      "recoverMs": 1000,
+      "recoverMs": 950,
       "triggerRangePx": 250,
-      "fireCooldownMs": 1200,
+      "fireCooldownMs": 1350,
       "inflict": {
         "contact": {
           "status": "bleed",
-          "fromFloor": 4
-        }
-      }
-    },
-    "bomber": {
-      "label": "Bomber",
-      "behavior": "bomber",
-      "hp": 2,
-      "size": 20,
-      "speed": 92,
-      "contactDamage": 0,
-      "color": "#e0c040",
-      "fuseMs": 800,
-      "triggerRangePx": 54,
-      "blastRadiusPx": 58,
-      "blastDamage": 1,
-      "inflict": {
-        "blast": {
-          "status": "burn",
-          "fromFloor": 4
+          "fromFloor": 3
         }
       }
     },
     "turret": {
       "label": "Shelf Turret",
+      "zhName": "書架砲台",
+      "floor": 3,
       "behavior": "turret",
+      "moveId": "cardinal_cross_pulse",
+      "moveName": "十字轉向砲",
+      "moveDesc": "固定於原地，每輪旋轉 45 度齊射四向十字金彈並附加虛弱。",
       "hp": 5,
       "size": 28,
       "speed": 0,
@@ -149,15 +310,320 @@
       "color": "#8a6a4a",
       "windupMs": 750,
       "fireCooldownMs": 2200,
-      "boltSpeed": 235,
+      "boltSpeed": 215,
       "boltDamage": 1,
       "boltRadius": 5,
+      "boltColor": "#e8c456",
       "inflict": {
         "bolt": {
           "status": "weaken",
           "fromFloor": 3
         }
       }
+    },
+    "shredder": {
+      "label": "Shredder",
+      "zhName": "裁紙剪魔",
+      "floor": 3,
+      "behavior": "chase",
+      "moveId": "wide_scythe_cleave",
+      "moveName": "寬弧裁切",
+      "moveDesc": "逼近後張開雙刃，預警前方 120 度大扇形後橫向剪擊。",
+      "hp": 4,
+      "size": 24,
+      "speed": 64,
+      "contactDamage": 1,
+      "color": "#548660",
+      "triggerRangePx": 92,
+      "fireCooldownMs": 1950,
+      "windupMs": 680,
+      "slamRadiusPx": 84,
+      "arcDeg": 120,
+      "slamDamage": 1,
+      "recoverMs": 560,
+      "inflict": {
+        "slam": {
+          "status": "bleed",
+          "fromFloor": 3
+        }
+      }
+    },
+    "indexowl": {
+      "label": "Index Owl",
+      "zhName": "索引紙梟",
+      "floor": 3,
+      "behavior": "ranged",
+      "moveId": "spiral_nova_6",
+      "moveName": "六向螺旋彈",
+      "moveDesc": "振翅在周身釋放六發隨角度遞轉的索引卡環彈。",
+      "hp": 4,
+      "size": 24,
+      "speed": 54,
+      "contactDamage": 1,
+      "color": "#60926c",
+      "preferredRangePx": 160,
+      "fireCooldownMs": 2350,
+      "windupMs": 700,
+      "boltSpeed": 160,
+      "boltDamage": 1,
+      "boltRadius": 5,
+      "boltColor": "#98d4a0",
+      "burstCount": 6,
+      "recoverMs": 480
+    },
+    "stampgolem": {
+      "label": "Stamp Golem",
+      "zhName": "封印章偶",
+      "floor": 3,
+      "behavior": "chase",
+      "moveId": "tri_fissure_line",
+      "moveName": "三段裂印",
+      "moveDesc": "朝玩家方向依序預警並蓋下三段直線延伸的封印震區。",
+      "hp": 7,
+      "size": 26,
+      "speed": 46,
+      "contactDamage": 1,
+      "color": "#8a4c30",
+      "triggerRangePx": 210,
+      "fireCooldownMs": 2550,
+      "windupMs": 740,
+      "slamRadiusPx": 38,
+      "slamDamage": 1,
+      "recoverMs": 660
+    },
+    "ember": {
+      "label": "Ember Scribe",
+      "zhName": "餘燼抄寫員",
+      "floor": 4,
+      "behavior": "ranged",
+      "moveId": "ground_pillar_erupt",
+      "moveName": "燭火地柱",
+      "moveDesc": "於玩家腳下繪出紅圈，延遲後由紙面噴發灼熱燭火柱。",
+      "hp": 3,
+      "size": 22,
+      "speed": 54,
+      "contactDamage": 1,
+      "color": "#e0701a",
+      "preferredRangePx": 185,
+      "fireCooldownMs": 2200,
+      "windupMs": 760,
+      "blastRadiusPx": 46,
+      "blastDamage": 1,
+      "recoverMs": 480,
+      "inflict": {
+        "blast": {
+          "status": "burn",
+          "fromFloor": 4
+        }
+      }
+    },
+    "bomber": {
+      "label": "Bomber",
+      "zhName": "紙炸彈",
+      "floor": 4,
+      "behavior": "bomber",
+      "moveId": "lob_arc_bomb",
+      "moveName": "拋弧火囊",
+      "moveDesc": "拋射高弧線火蠟炸囊，落地於紅圈爆裂並附加燃燒。",
+      "hp": 3,
+      "size": 20,
+      "speed": 66,
+      "contactDamage": 0,
+      "color": "#e0c040",
+      "preferredRangePx": 155,
+      "fireCooldownMs": 2350,
+      "fuseMs": 800,
+      "windupMs": 800,
+      "triggerRangePx": 190,
+      "blastRadiusPx": 56,
+      "blastDamage": 1,
+      "recoverMs": 560,
+      "inflict": {
+        "blast": {
+          "status": "burn",
+          "fromFloor": 4
+        }
+      }
+    },
+    "waxknight": {
+      "label": "Wax Knight",
+      "zhName": "蠟封騎士",
+      "floor": 4,
+      "behavior": "chase",
+      "moveId": "orbit_shield_launch",
+      "moveName": "環刃齊發",
+      "moveDesc": "凝聚四枚環繞蠟封盾刃，蓄力預警後沿切線向外齊射。",
+      "hp": 7,
+      "size": 26,
+      "speed": 50,
+      "contactDamage": 1,
+      "color": "#763676",
+      "triggerRangePx": 185,
+      "fireCooldownMs": 2400,
+      "windupMs": 700,
+      "boltSpeed": 195,
+      "boltDamage": 1,
+      "boltRadius": 6,
+      "boltColor": "#e65c7a",
+      "burstCount": 4,
+      "recoverMs": 580
+    },
+    "censerbat": {
+      "label": "Censer Bat",
+      "zhName": "香爐摺蝠",
+      "floor": 4,
+      "behavior": "ranged",
+      "moveId": "sweep_candle_beam",
+      "moveName": "掃掠燭光束",
+      "moveDesc": "蓄力後自起點緩慢橫掃 60 度熾熱香爐光束。",
+      "hp": 4,
+      "size": 22,
+      "speed": 58,
+      "contactDamage": 1,
+      "color": "#6c2e6c",
+      "preferredRangePx": 165,
+      "fireCooldownMs": 2600,
+      "windupMs": 760,
+      "slamRadiusPx": 165,
+      "arcDeg": 60,
+      "slamDamage": 1,
+      "recoverMs": 620,
+      "inflict": {
+        "slam": {
+          "status": "burn",
+          "fromFloor": 4
+        }
+      }
+    },
+    "sealgorgon": {
+      "label": "Seal Gorgon",
+      "zhName": "印蠟渦靈",
+      "floor": 4,
+      "behavior": "chase",
+      "moveId": "vortex_pull_burst",
+      "moveName": "引流吸爆",
+      "moveDesc": "展開預警渦環輕微向內拉引（不鎖操作），蓄滿後近身爆裂。",
+      "hp": 5,
+      "size": 24,
+      "speed": 50,
+      "contactDamage": 1,
+      "color": "#a82c4e",
+      "triggerRangePx": 145,
+      "fireCooldownMs": 2600,
+      "windupMs": 780,
+      "pullRadiusPx": 122,
+      "blastRadiusPx": 58,
+      "blastDamage": 1,
+      "recoverMs": 680
+    },
+    "scribe": {
+      "label": "Scribe",
+      "zhName": "抄寫員",
+      "floor": 5,
+      "behavior": "ranged",
+      "moveId": "aimed_sniper_bolt",
+      "moveName": "精準狙墨",
+      "moveDesc": "拉遠瞄準並拉出長距離紅線，隨後射出高速精準金墨彈。",
+      "hp": 3,
+      "size": 22,
+      "speed": 56,
+      "contactDamage": 1,
+      "color": "#7a4e9c",
+      "preferredRangePx": 210,
+      "fireCooldownMs": 1900,
+      "windupMs": 640,
+      "boltSpeed": 275,
+      "boltDamage": 1,
+      "boltRadius": 5,
+      "boltColor": "#e8c8ff",
+      "recoverMs": 420
+    },
+    "astrolabe": {
+      "label": "Astrolabe",
+      "zhName": "星盤紙偶",
+      "floor": 5,
+      "behavior": "ranged",
+      "moveId": "diagonal_x_burst",
+      "moveName": "斜向星芒爆",
+      "moveDesc": "沿 X 字四斜角預警並齊射四道高速星盤星芒彈。",
+      "hp": 5,
+      "size": 24,
+      "speed": 52,
+      "contactDamage": 1,
+      "color": "#d4a440",
+      "preferredRangePx": 170,
+      "fireCooldownMs": 2150,
+      "windupMs": 680,
+      "boltSpeed": 210,
+      "boltDamage": 1,
+      "boltRadius": 5,
+      "boltColor": "#f6d868",
+      "recoverMs": 480
+    },
+    "gildedcrane": {
+      "label": "Gilded Crane",
+      "zhName": "金箔紙鶴",
+      "floor": 5,
+      "behavior": "ranged",
+      "moveId": "summon_paper_motes",
+      "moveName": "召喚爆紙鶴",
+      "moveDesc": "預警後放出兩隻飄浮金紙靈，片刻後於小圈爆裂散墨。",
+      "hp": 4,
+      "size": 22,
+      "speed": 58,
+      "contactDamage": 1,
+      "color": "#d8c89c",
+      "preferredRangePx": 185,
+      "fireCooldownMs": 2750,
+      "windupMs": 760,
+      "boltSpeed": 95,
+      "boltDamage": 1,
+      "boltRadius": 7,
+      "boltColor": "#f8e296",
+      "blastRadiusPx": 38,
+      "recoverMs": 620
+    },
+    "starprism": {
+      "label": "Star Prism",
+      "zhName": "星紋稜鏡",
+      "floor": 5,
+      "behavior": "ranged",
+      "moveId": "split_cluster_orb",
+      "moveName": "分裂星簇彈",
+      "moveDesc": "射出一顆緩速星稜主球，飛行片刻後分裂成四枚十字星彈。",
+      "hp": 5,
+      "size": 24,
+      "speed": 50,
+      "contactDamage": 1,
+      "color": "#2c3e86",
+      "preferredRangePx": 185,
+      "fireCooldownMs": 2350,
+      "windupMs": 680,
+      "boltSpeed": 135,
+      "boltDamage": 1,
+      "boltRadius": 7,
+      "boltColor": "#6cd8e8",
+      "recoverMs": 520
+    },
+    "lexicon": {
+      "label": "Grand Lexicon",
+      "zhName": "星典法書",
+      "floor": 5,
+      "behavior": "ranged",
+      "moveId": "constellation_3spot",
+      "moveName": "三星落陣",
+      "moveDesc": "在玩家周圍標出三角星陣三個紅圈，同時降下星墨光擊。",
+      "hp": 7,
+      "size": 26,
+      "speed": 46,
+      "contactDamage": 1,
+      "color": "#262e62",
+      "preferredRangePx": 180,
+      "fireCooldownMs": 2650,
+      "windupMs": 820,
+      "blastRadiusPx": 42,
+      "blastDamage": 1,
+      "recoverMs": 640
     },
     "guardian": {
       "label": "Guardian",
@@ -225,43 +691,6 @@
           "fromFloor": 1
         }
       }
-    },
-    "ember": {
-      "label": "Ember Scribe",
-      "behavior": "ranged",
-      "hp": 3,
-      "size": 22,
-      "speed": 55,
-      "contactDamage": 1,
-      "color": "#e0701a",
-      "preferredRangePx": 175,
-      "fireCooldownMs": 1900,
-      "windupMs": 500,
-      "boltSpeed": 185,
-      "boltDamage": 1,
-      "boltRadius": 6,
-      "boltColor": "#ff8a2a",
-      "inflict": {
-        "bolt": {
-          "status": "burn",
-          "fromFloor": 3
-        }
-      }
-    },
-    "worm": {
-      "label": "Bookworm",
-      "behavior": "chase",
-      "hp": 3,
-      "size": 20,
-      "speed": 64,
-      "contactDamage": 1,
-      "color": "#6fae3a",
-      "inflict": {
-        "contact": {
-          "status": "poison",
-          "fromFloor": 3
-        }
-      }
     }
   },
   "dungeon": {
@@ -270,94 +699,339 @@
     "spawnTable": {
       "c": [
         {
-          "type": "inkblot",
+          "type": "scrollcrab",
           "from": 1,
-          "weight": 6
+          "to": 1,
+          "weight": 4
+        },
+        {
+          "type": "worm",
+          "from": 1,
+          "to": 1,
+          "weight": 4
+        },
+        {
+          "type": "inkblot",
+          "from": 2,
+          "to": 2,
+          "weight": 4
+        },
+        {
+          "type": "nibhopper",
+          "from": 2,
+          "to": 2,
+          "weight": 4
         },
         {
           "type": "charger",
           "from": 3,
-          "weight": 3
+          "to": 3,
+          "weight": 4
+        },
+        {
+          "type": "shredder",
+          "from": 3,
+          "to": 3,
+          "weight": 4
         },
         {
           "type": "bomber",
           "from": 4,
-          "weight": 3
+          "to": 4,
+          "weight": 4
         },
         {
-          "type": "worm",
-          "from": 3,
-          "weight": 3
+          "type": "sealgorgon",
+          "from": 4,
+          "to": 4,
+          "weight": 4
+        },
+        {
+          "type": "astrolabe",
+          "from": 5,
+          "to": 5,
+          "weight": 4
+        },
+        {
+          "type": "gildedcrane",
+          "from": 5,
+          "to": 5,
+          "weight": 4
         }
       ],
       "r": [
         {
-          "type": "scribe",
+          "type": "bookmark",
           "from": 1,
-          "weight": 6
+          "to": 1,
+          "weight": 4
+        },
+        {
+          "type": "papermoth",
+          "from": 1,
+          "to": 1,
+          "weight": 4
         },
         {
           "type": "spitter",
           "from": 2,
+          "to": 2,
+          "weight": 4
+        },
+        {
+          "type": "inkroller",
+          "from": 2,
+          "to": 2,
           "weight": 4
         },
         {
           "type": "turret",
           "from": 3,
+          "to": 3,
           "weight": 3
         },
         {
-          "type": "ember",
+          "type": "indexowl",
           "from": 3,
-          "weight": 3
+          "to": 3,
+          "weight": 5
+        },
+        {
+          "type": "ember",
+          "from": 4,
+          "to": 4,
+          "weight": 4
+        },
+        {
+          "type": "censerbat",
+          "from": 4,
+          "to": 4,
+          "weight": 4
+        },
+        {
+          "type": "scribe",
+          "from": 5,
+          "to": 5,
+          "weight": 4
+        },
+        {
+          "type": "starprism",
+          "from": 5,
+          "to": 5,
+          "weight": 4
         }
       ],
       "h": [
         {
           "type": "tome",
           "from": 1,
-          "weight": 1
+          "to": 1,
+          "weight": 5
+        },
+        {
+          "type": "scrollcrab",
+          "from": 1,
+          "to": 1,
+          "weight": 2
+        },
+        {
+          "type": "pressgolem",
+          "from": 2,
+          "to": 2,
+          "weight": 5
+        },
+        {
+          "type": "inkroller",
+          "from": 2,
+          "to": 2,
+          "weight": 2
+        },
+        {
+          "type": "stampgolem",
+          "from": 3,
+          "to": 3,
+          "weight": 5
+        },
+        {
+          "type": "charger",
+          "from": 3,
+          "to": 3,
+          "weight": 2
+        },
+        {
+          "type": "waxknight",
+          "from": 4,
+          "to": 4,
+          "weight": 5
+        },
+        {
+          "type": "sealgorgon",
+          "from": 4,
+          "to": 4,
+          "weight": 2
+        },
+        {
+          "type": "lexicon",
+          "from": 5,
+          "to": 5,
+          "weight": 5
+        },
+        {
+          "type": "starprism",
+          "from": 5,
+          "to": 5,
+          "weight": 2
         }
       ],
       "extra": [
         {
-          "type": "inkblot",
+          "type": "tome",
           "from": 1,
-          "weight": 5
+          "to": 1,
+          "weight": 2
         },
         {
-          "type": "scribe",
+          "type": "worm",
           "from": 1,
+          "to": 1,
+          "weight": 3
+        },
+        {
+          "type": "bookmark",
+          "from": 1,
+          "to": 1,
+          "weight": 3
+        },
+        {
+          "type": "scrollcrab",
+          "from": 1,
+          "to": 1,
+          "weight": 3
+        },
+        {
+          "type": "papermoth",
+          "from": 1,
+          "to": 1,
+          "weight": 3
+        },
+        {
+          "type": "inkblot",
+          "from": 2,
+          "to": 2,
           "weight": 3
         },
         {
           "type": "spitter",
           "from": 2,
+          "to": 2,
           "weight": 3
+        },
+        {
+          "type": "inkroller",
+          "from": 2,
+          "to": 2,
+          "weight": 3
+        },
+        {
+          "type": "nibhopper",
+          "from": 2,
+          "to": 2,
+          "weight": 3
+        },
+        {
+          "type": "pressgolem",
+          "from": 2,
+          "to": 2,
+          "weight": 2
         },
         {
           "type": "charger",
           "from": 3,
-          "weight": 3
-        },
-        {
-          "type": "bomber",
-          "from": 4,
+          "to": 3,
           "weight": 3
         },
         {
           "type": "turret",
           "from": 3,
-          "weight": 1
+          "to": 3,
+          "weight": 2
         },
         {
-          "type": "worm",
+          "type": "shredder",
           "from": 3,
+          "to": 3,
+          "weight": 3
+        },
+        {
+          "type": "indexowl",
+          "from": 3,
+          "to": 3,
+          "weight": 3
+        },
+        {
+          "type": "stampgolem",
+          "from": 3,
+          "to": 3,
           "weight": 2
         },
         {
           "type": "ember",
-          "from": 3,
+          "from": 4,
+          "to": 4,
+          "weight": 3
+        },
+        {
+          "type": "bomber",
+          "from": 4,
+          "to": 4,
+          "weight": 3
+        },
+        {
+          "type": "waxknight",
+          "from": 4,
+          "to": 4,
+          "weight": 2
+        },
+        {
+          "type": "censerbat",
+          "from": 4,
+          "to": 4,
+          "weight": 3
+        },
+        {
+          "type": "sealgorgon",
+          "from": 4,
+          "to": 4,
+          "weight": 3
+        },
+        {
+          "type": "scribe",
+          "from": 5,
+          "to": 5,
+          "weight": 3
+        },
+        {
+          "type": "astrolabe",
+          "from": 5,
+          "to": 5,
+          "weight": 3
+        },
+        {
+          "type": "gildedcrane",
+          "from": 5,
+          "to": 5,
+          "weight": 3
+        },
+        {
+          "type": "starprism",
+          "from": 5,
+          "to": 5,
+          "weight": 3
+        },
+        {
+          "type": "lexicon",
+          "from": 5,
+          "to": 5,
           "weight": 2
         }
       ]
@@ -672,7 +1346,7 @@
       "slam": 15,
       "spread": 8,
       "whip": 3.5,
-      "scissors": 1.0,
+      "scissors": 1,
       "staff": 6,
       "boomerang": 4.5,
       "lasso": 10,

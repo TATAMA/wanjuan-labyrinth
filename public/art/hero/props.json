@@ -1,15 +1,15 @@
 {
- "doc": "held-weapon prop layers: pivot = grip point in prop texture px; drawn at the hero weapon pivot behind the hand layer; texScale = prop texture px per hero texture px",
+ "doc": "held-weapon prop layers: pivot = grip point in prop texture px; drawn at the hero weapon pivot behind the hand layer; texScale = prop texture px per hero texture px; 2026-12-26: dark ink outline replaced by a clean off-white paper border (canvas padded by 5 px, pivots shifted by 5)",
  "props": {
   "tome": {
    "file": "art/hero/prop-tome.png",
    "texture": [
-    43,
-    74
+    53,
+    84
    ],
    "pivot": [
-    19.76,
-    61.48
+    24.76,
+    66.48
    ],
    "texScale": 1.5,
    "restDeg": 12,
@@ -18,12 +18,12 @@
   "pen": {
    "file": "art/hero/prop-pen.png",
    "texture": [
-    18,
-    89
+    28,
+    99
    ],
    "pivot": [
-    8.54,
-    74.65
+    13.54,
+    79.65
    ],
    "texScale": 1.5,
    "restDeg": 14,
@@ -32,12 +32,12 @@
   "whip": {
    "file": "art/hero/prop-whip.png",
    "texture": [
-    57,
-    102
+    67,
+    112
    ],
    "pivot": [
-    17.1,
-    85.32
+    22.1,
+    90.32
    ],
    "texScale": 1.5,
    "restDeg": 14,
@@ -46,12 +46,12 @@
   "scissors": {
    "file": "art/hero/prop-scissors.png",
    "texture": [
-    39,
-    80
+    49,
+    90
    ],
    "pivot": [
-    19.37,
-    66.56
+    24.37,
+    71.56
    ],
    "texScale": 1.5,
    "restDeg": 14,
@@ -60,12 +60,12 @@
   "staff": {
    "file": "art/hero/prop-staff.png",
    "texture": [
-    31,
-    111
+    41,
+    121
    ],
    "pivot": [
-    15.2,
-    93.12
+    20.2,
+    98.12
    ],
    "texScale": 1.5,
    "restDeg": 12,
@@ -74,12 +74,12 @@
   "boomerang": {
    "file": "art/hero/prop-boomerang.png",
    "texture": [
-    60,
-    71
+    70,
+    81
    ],
    "pivot": [
-    29.39,
-    58.95
+    34.39,
+    63.95
    ],
    "texScale": 1.5,
    "restDeg": 10,

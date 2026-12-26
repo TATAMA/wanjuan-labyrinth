@@ -702,6 +702,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Present one simulated frame exactly like the pre-M2.10 scene did on each of update()'s paths. */
   private present(r: StepResult, dtMs: number): void {
+    this.flushPendingHit();
     if (r !== 'won' && r !== 'paused') this.bannerLeft = Math.max(0, this.bannerLeft - dtMs);
     if (r !== 'dead') this.renderUi();
     this.fadeTallArt();
@@ -1333,22 +1334,105 @@ export class GameScene extends Phaser.Scene {
    * Hit feedback (2026-12-25, 攻擊特效方案一): 3-4 small rotating paper scraps in warm parchment / tan / muted gold that drift
    * outward and fade gently, instead of the old bright yellow-white hex star that grew 2.2x.
    */
-  private paperScrapFx = { bursts: 0, scraps: 0, stars: 0, colors: [] as number[] };
-  private spawnHitSpark(x: number, y: number): void {
+  private paperScrapFx = { bursts: 0, scraps: 0, stars: 0, colors: [] as number[], tiers: [0, 0, 0], creases: 0 };
+  private spawnHitSpark(x: number, y: number, tier: 1 | 2 | 3 = 1): void {
     const sp = proj(x, y);
-    const cols = [0xf4ecd0, 0xdcc9a2, 0xd8b878, 0xe6d6b4];
-    const n = 3 + (Math.floor(this.time.now / 7) % 2);
+    const cols = tier === 1 ? [0xf4ecd0, 0xdcc9a2, 0xd8b878, 0xe6d6b4] : [0xf4ecd0, 0xdcc9a2, 0xd8b878, 0xe6d6b4, 0xc9a24a, 0xd9b25e];
+    const n = tier === 1 ? 3 + (Math.floor(this.time.now / 7) % 2) : tier === 2 ? 5 + (this.paperScrapFx.bursts % 2) : 7 + (this.paperScrapFx.bursts % 3);
     this.paperScrapFx.bursts++;
+    this.paperScrapFx.tiers[tier - 1]++;
+    if (tier >= 2) this.impactCrease(sp.x, sp.y, tier as 2 | 3);
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + (i % 2) * 0.7 + (this.paperScrapFx.bursts % 3) * 0.4;
       const col = cols[(i + this.paperScrapFx.bursts) % cols.length];
-      const w = 7 + (i % 2) * 3, h = 5 + ((i + 1) % 2) * 2;
-      const sc = this.add.rectangle(sp.x, sp.y, w, h, col, 0.85).setDepth(9).setAngle((a * 180) / Math.PI);
+      let w = 7 + (i % 2) * 3, h = 5 + ((i + 1) % 2) * 2;
+      if (tier === 2) { w += 2; h += 1.5; } else if (tier === 3) { w += 3; h += 2; }
+      const big = tier === 3 && i < 2;                       // tier 3: 1-2 larger folded page-corner cut-outs
+      if (big) { w = 13; h = 10; }
+      const inkFleck = tier >= 2 && i % 3 === 2;             // tier 2/3: a subtle ink-fleck paper cut-out among parchment + antique gold
+      const fill = inkFleck ? 0x3a4a6a : col;
+      const ang0 = (a * 180) / Math.PI;
+      let sc: Phaser.GameObjects.Shape;
+      if (big) {
+        // folded page corner: a triangle with a small folded flap, off-white paper edge
+        sc = this.add.triangle(sp.x, sp.y, 0, h, w, h, w * 0.15, 0, fill, 0.88).setStrokeStyle(1.2, 0xf4efe2, 0.95).setDepth(15.2).setAngle(ang0);
+      } else if (tier >= 2) {
+        sc = this.add.rectangle(sp.x, sp.y, w, h, fill, inkFleck ? 0.8 : 0.88).setStrokeStyle(1, 0xf4efe2, 0.9).setDepth(15.1).setAngle(ang0);
+      } else {
+        sc = this.add.rectangle(sp.x, sp.y, w, h, fill, 0.85).setDepth(9).setAngle(ang0);
+      }
       this.paperScrapFx.scraps++;
-      if (!this.paperScrapFx.colors.includes(col)) this.paperScrapFx.colors.push(col);
-      const d = 15 + (i % 3) * 5;
-      this.tweens.add({ targets: sc, x: sp.x + Math.cos(a) * d, y: sp.y + Math.sin(a) * d * 0.8 + 3, angle: sc.angle + (i % 2 ? 140 : -140), alpha: 0, duration: 380, ease: 'Sine.easeOut', onComplete: () => sc.destroy() });
+      if (!this.paperScrapFx.colors.includes(fill)) this.paperScrapFx.colors.push(fill);
+      const d = (tier === 1 ? 15 : tier === 2 ? 19 : 24) + (i % 3) * 5;
+      const spin = tier === 3 ? 260 : tier === 2 ? 190 : 140;
+      this.tweens.add({ targets: sc, x: sp.x + Math.cos(a) * d, y: sp.y + Math.sin(a) * d * 0.8 + 3, angle: ang0 + (i % 2 ? spin : -spin), alpha: 0, duration: tier === 1 ? 380 : tier === 2 ? 420 : 480, ease: 'Sine.easeOut', onComplete: () => sc.destroy() });
     }
+  }
+
+  /** Tier 2: faint parchment impact crease ring. Tier 3: soft warm-parchment paper-puff ring. Low alpha, never flashing, never red. */
+  private impactCrease(sx: number, sy: number, tier: 2 | 3): void {
+    const r0 = tier === 2 ? 6 : 8, r1 = tier === 2 ? 17 : 26;
+    const ring = this.add.ellipse(sx, sy, r0 * 2, r0 * 2 * 0.8).setStrokeStyle(tier === 2 ? 1.5 : 3, tier === 2 ? 0xe6d6b4 : 0xf1e3c4, tier === 2 ? 0.42 : 0.36).setDepth(15);
+    if (tier === 3) ring.setFillStyle(0xf1e3c4, 0.12);
+    this.tweens.add({ targets: ring, scaleX: r1 / r0, scaleY: r1 / r0, alpha: 0, duration: tier === 2 ? 240 : 320, ease: 'Sine.easeOut', onComplete: () => ring.destroy() });
+    this.paperScrapFx.creases++;
+  }
+
+  /**
+   * Tiered hit feedback (2026-12-26, 攻擊特效方案三). Presentation only: reads the sim state / event order, never writes it.
+   *  tier 1 light / normal hit          : 3-4 parchment scraps + the existing gentle squash
+   *  tier 2 combo finisher / secondary / skill card : 5-6 layered scraps + crease ring + crisper squash-tilt + 1.8 px / 55 ms nudge
+   *  tier 3 heavy slam / boss hit / kill / shield break : 7-9 scraps incl. page corners + paper-puff ring + 2.8 px / 75 ms shake
+   */
+  private hitMemo = {
+    pending: null as null | { id: number; x: number; y: number; amount: number; style: string; killed: boolean; boss: boolean; armorBroke: boolean },
+    armorBroke: false,
+    secUses: 0, secKind: '', secAt: -1e9,
+    nudges: 0,
+  };
+  private trackSecondary(): void {
+    const u = this.sim.secUses;
+    if (u > this.hitMemo.secUses) { this.hitMemo.secAt = this.time.now; this.hitMemo.secKind = this.sim.secKind(); }
+    this.hitMemo.secUses = u;
+  }
+  private secondaryRecent(): boolean {
+    const k = this.hitMemo.secKind, age = this.time.now - this.hitMemo.secAt;
+    if (this.sim.sec.state === 'thrust' || this.sim.whirl) return true;
+    const win = k === 'spin' || k === 'whirl' ? 2600 : k === 'lob' ? 1100 : k === 'scatter' || k === 'fan' ? 900 : 450;
+    return age >= 0 && age <= win;
+  }
+  private classifyHit(m: { id: number; x: number; y: number; amount: number; style: string; killed: boolean; boss: boolean; armorBroke: boolean }, card: boolean): 1 | 2 | 3 {
+    if (m.killed || m.boss || m.armorBroke) return 3;
+    if (this.sim.weaponId === 'tome' && this.time.now - this.hitMemo.secAt < 120 && this.hitMemo.secKind === 'slam') return 3;
+    if (card) return 2;
+    if (this.secondaryRecent()) return 2;
+    if (this.sim.weaponId === 'quill' && this.sim.comboStep === 2) return 2;
+    if (m.style === 'big' && m.amount >= 3) return 2;
+    return 1;
+  }
+  private tierCamera(tier: 1 | 2 | 3): void {
+    if (tier === 1) return;
+    // px -> shake intensity (fraction of the camera width); stays well under the existing gameplay shakes
+    const px = tier === 2 ? 1.8 : 2.8, ms = tier === 2 ? 55 : 75;
+    this.cameras.main.shake(ms, px / Math.max(1, this.cameras.main.width));
+    this.hitMemo.nudges++;
+  }
+  private tierTargetPulse(id: number, tier: 1 | 2 | 3): void {
+    if (tier === 1) return;
+    const v = this.views.get(id) as EnemyView2D | undefined;
+    v?.hitPulse?.(tier);
+  }
+  private playTier(x: number, y: number, id: number, tier: 1 | 2 | 3): void {
+    this.spawnHitSpark(x, y, tier);
+    this.tierCamera(tier);
+    this.tierTargetPulse(id, tier);
+  }
+  /** hits that never emit a spark (skill-card blast / push) are resolved once the simulation step has finished */
+  private flushPendingHit(): void {
+    const m = this.hitMemo.pending; this.hitMemo.pending = null;
+    if (!m || this.sim.quiet || this.renderMode === 'null') return;
+    if (m.amount >= 999) return;          // scripted removals (killAllEnemies) are not player hits
+    this.playTier(m.x, m.y, m.id, this.classifyHit(m, true));
   }
 
   /** Player weapon attack colours drawn this frame / since reset (test readout: no pure white, whip not red/pink). */
@@ -2418,6 +2502,12 @@ export class GameScene extends Phaser.Scene {
     const vis = this.renderMode !== 'null';
     switch (e.type) {
       case 'hit':
+        this.trackSecondary();
+        if (e.id !== 0 && e.style !== 'dot') {
+          const en = this.sim.enemies.find((q) => q.id === e.id);
+          this.hitMemo.pending = { id: e.id, x: e.x, y: e.y, amount: e.amount, style: e.style, killed: !en, boss: en?.def.behavior === 'guardian', armorBroke: this.hitMemo.armorBroke };
+          this.hitMemo.armorBroke = false;
+        }
         if (vis) {
           this.popDamage(e.id === 0 ? -1 : e.id, e.x, e.y, e.amount, e.style, e.color, e.tag);
           if (!this.views.get(e.id)) { const st = this.entityStates().find((x) => x.id === e.id); if (st) this.views.touch(st); }
@@ -2425,13 +2515,24 @@ export class GameScene extends Phaser.Scene {
           if (e.id !== 0 && this.sim.enemies.find((q) => q.id === e.id)?.def.behavior === 'guardian') this.bossDrain.get(e.id)?.hit(this.sim.tuning.feel.boss);
         }
         break;
-      case 'attack': case 'dodge': case 'death': case 'statusChanged': case 'squash':
+      case 'death':
+        if (this.hitMemo.pending && this.hitMemo.pending.id === e.id) { this.hitMemo.pending.killed = true; if (e.kind === 'guardian' || e.kind === 'boss') this.hitMemo.pending.boss = true; }
+        if (vis) this.views.event(e);
+        break;
+      case 'attack': case 'dodge': case 'statusChanged': case 'squash':
         if (vis) this.views.event(e);
         break;
       case 'feelTick': this.updateFeel(e.dtMs); break;
-      case 'floatText': if (vis) this.floatText(e.x, e.y, e.text, e.color); break;
+      case 'floatText': if (e.text === '紙甲破裂') this.hitMemo.armorBroke = true; if (vis) this.floatText(e.x, e.y, e.text, e.color); break;
       case 'sound': if (vis) this.beep(e.freq, e.ms, e.wave, e.vol, e.slideTo); break;
-      case 'spark': if (vis) this.spawnHitSpark(e.x, e.y); break;
+      case 'spark': {
+        this.trackSecondary();
+        const m = this.hitMemo.pending; this.hitMemo.pending = null;
+        if (!vis) break;
+        if (m) this.playTier(e.x, e.y, m.id, this.classifyHit(m, false));
+        else this.spawnHitSpark(e.x, e.y, 1);   // floor-trap / arrow hits on enemies keep the light baseline
+        break;
+      }
       case 'burst': if (vis) this.fxBurst(e.x, e.y, e.r, e.color); break;
       case 'ring': {
         const paper = e.color === 0xbfe8ff ? 'push' : e.color === 0xffd27a ? 'blast' : (e.color === 0xf0c060 || e.color === 0xe8b04a) ? 'soft' : undefined;
@@ -2457,6 +2558,7 @@ export class GameScene extends Phaser.Scene {
         break;
       case 'runReset': this.rings = []; this.fanFx = null; this.slashFx = []; break;
       case 'entitiesCleared':
+        this.hitMemo.pending = null; this.hitMemo.armorBroke = false;
         this.views.clearEnemies();
         this.bossDrain.clear();
         for (const p of this.pops) { p.t.setVisible(false); this.popPool.push(p.t); }

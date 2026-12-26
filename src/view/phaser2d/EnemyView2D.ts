@@ -46,6 +46,9 @@ export class EnemyView2D implements EntityView {
   private deathFrame = -1;
   private deathFps = 11;
   private dead = false;
+  /** 方案三 tier 2/3 hit pulse (presentation only): extra squash + a small paper tilt for a few frames */
+  private pulseMs = 0; private pulseTier = 0;
+  hitPulse(tier: number): void { this.pulseMs = tier >= 3 ? 150 : 120; this.pulseTier = tier; }
 
   constructor(private scene: Phaser.Scene, readonly id: number, s: EntityState, private m: ManifestEntity, private tuning: () => Tuning, art: boolean) {
     this.boss = s.kind === 'boss';
@@ -77,6 +80,7 @@ export class EnemyView2D implements EntityView {
     this.sq.update(dtMs, q);
     if (this.hurtMs > 0) this.hurtMs = Math.max(0, this.hurtMs - dtMs);
     if (this.releaseMs > 0) this.releaseMs = Math.max(0, this.releaseMs - dtMs);
+    if (this.pulseMs > 0) this.pulseMs = Math.max(0, this.pulseMs - dtMs);
   }
 
   playEvent(e: EntityEvent): void {
@@ -144,10 +148,12 @@ export class EnemyView2D implements EntityView {
     else if (f.acting) ang = (clipName === 'act' && clip.frames.length ? 4 : 8) * this.flipX;                  // lunge forward
     else if (f.recovering) { ang = -3 * this.flipX; dy += 1; }                                                 // sag
     if (this.hurtMs > 0) dx += (this.hurtMs / 90) * 2 * -this.flipX;
+    let pulseSy = 1;
+    if (this.pulseMs > 0) { const k = this.pulseMs / (this.pulseTier >= 3 ? 150 : 120); ang += (this.pulseTier >= 3 ? 7 : 5) * k * this.flipX; pulseSy = 1 - (this.pulseTier >= 3 ? 0.1 : 0.07) * k; }
     if (want !== this.pose) { this.poses.get(this.pose)?.setVisible(false); this.poses.get(want)!.setVisible(true); this.pose = want; }
     void framed;
     const r = this.root;
-    r.setPosition(s.x + dx, feetY + dy).setScale(this.flipX / esy, esy).setAngle(ang).setAlpha(f.spawning ? 0.35 : 1);
+    r.setPosition(s.x + dx, feetY + dy).setScale(this.flipX / (esy * pulseSy), esy * pulseSy).setAngle(ang).setAlpha(f.spawning ? 0.35 : 1);
     // telegraph / state tints (multiply keeps the ink lines; flashes fill)
     const img = this.poses.get(this.pose)!;
     let tint = -1;

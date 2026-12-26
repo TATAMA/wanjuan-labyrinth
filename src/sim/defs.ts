@@ -62,6 +62,12 @@ export interface Enemy {
   rain?: Array<{ x: number; y: number }>;   // 館長的新章: locked landing circles of 墨雨落頁
   summoned?: boolean;          // spawned by a room event / challenge wave
   bossAdd?: boolean;           // 2026-12-25: one of the 2 adds in an exit (guardian / boss) room
+  // 2026-12-27 unique moveset state
+  moveSpots?: Array<{ x: number; y: number; r: number }>;
+  burrow?: boolean;
+  sweep?: { a0: number; a1: number; len: number; t: number; total: number; dmg: number; hitCd: number };
+  leap?: { sx: number; sy: number; tx: number; ty: number; t: number; total: number; r: number };
+  wave?: { x: number; y: number; r: number; maxR: number; thick: number; dmg: number; hit: boolean };
 }
 export type GuardPat = 'slam' | 'ring' | 'charge' | 'rain';
 export type EliteAffix = 'thick' | 'wet';
@@ -72,10 +78,10 @@ export interface Intent { kind: IntentKind; n: number; ready: number; alert: boo
 export type PopStyle = 'hit' | 'big' | 'dot' | 'player';
 
 /** Attack telegraph shown before a dangerous move: red lines (dash / shots) or a red circle (blast / slam). k = 0..1 progress. */
-export interface Tele { kind: 'lines' | 'circle'; x: number; y: number; angles: number[]; len: number; w: number; r: number; k: number; total: number }
+export interface Tele { kind: 'lines' | 'circle'; x: number; y: number; angles: number[]; len: number; w: number; r: number; k: number; total: number; spots?: Array<{ x: number; y: number; r: number }>; innerR?: number; arcDeg?: number; parallelOffset?: number }
 export interface Ring { x: number; y: number; r0: number; r1: number; born: number; ms: number; color: number }
 
-export interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; fill: number; stroke: number; fx?: { status: StatusId; ms?: number } }
+export interface Bolt { x: number; y: number; vx: number; vy: number; r: number; dmg: number; fill: number; stroke: number; fx?: { status: StatusId; ms?: number }; kind?: 'normal' | 'boomerang' | 'zigzag' | 'ricochet' | 'split' | 'mote'; age?: number; maxAge?: number; bounces?: number; ox?: number; oy?: number; baseVx?: number; baseVy?: number; amp?: number; freq?: number; splitAt?: number; blastR?: number; ownerId?: number }
 /** Player ink bolt (墨水筆). Hits the first enemy it touches; pierce lets it continue. */
 export interface PBolt { x: number; y: number; vx: number; vy: number; r: number; dist: number; maxDist: number; pierce: number; hit: Set<number>; sw: SwingStats; fill: number; stroke: number }
 export interface Trap { x: number; y: number; r: number; left: number; tick: number; total: number }

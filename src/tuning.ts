@@ -8,6 +8,11 @@ export type EnemyBehavior = 'chase' | 'ranged' | 'spitter' | 'charger' | 'bomber
 
 export interface EnemyType {
   label: string;
+  zhName?: string;
+  floor?: number;
+  moveId?: string;
+  moveName?: string;
+  moveDesc?: string;
   behavior: EnemyBehavior;
   hp: number;
   size: number;
@@ -34,6 +39,8 @@ export interface EnemyType {
   pauseMs?: number; slamRadiusPx?: number; slamWindupMs?: number; slamDamage?: number;
   ringCount?: number; ringWindupMs?: number; ringBoltSpeed?: number;
   phase2Hp?: number; phase2RingExtra?: number; phase2PauseMult?: number;
+  // 2026-12-27 unique moveset params
+  arcDeg?: number; waveRadiusPx?: number; pullRadiusPx?: number; burstCount?: number;
 }
 
 export interface SwingStats {
@@ -126,7 +133,7 @@ export interface Tuning {
   enemyTypes: Record<string, EnemyType>;
   dungeon: {
     enemySpawnDelayMs: number; pathRepathMs: number;
-    spawnTable: Record<'c' | 'r' | 'h' | 'extra', Array<{ type: string; from: number; weight: number }>>;
+    spawnTable: Record<'c' | 'r' | 'h' | 'extra', Array<{ type: string; from: number; to?: number; weight: number }>>;
   };
   run: { floors: number; healOnFloorClear: number; treasureTonicChance: number; tonicHeal: number; tonicGold: number };
   scaling: {

@@ -467,3 +467,17 @@ M3(a) 實作後卡片共 **38 張**：
 4. **蠹蟲粉紅**：蠹蟲所有幀（含死亡幀）腹部下方與腳邊的洋紅色改為暖赭褐／sepia 紙色，紙邊不變。
 5. **死亡幀與滾輪提示**：所有敵人死亡幀（墨水溶解／撕頁）外緣原本的深色半透明殘邊改為米白紙色，並在畫布允許範圍加上米白紙邊；滾輪切換頭頂提示檢查為米白紙邊紙卡，無需修改。
 6. 美術後製腳本：`art/hero/polish_dec26.py`（在既有 PNG 上後製；重新從 raw 建置後需再執行一次）。`src/sim/` 未修改。截圖：`/workspace/wanjuan-labyrinth-shots-m3/dec26-polish/`（腳本 `scripts/shots-polish-dec26.mjs`）。
+
+### 6.9 使用者 2026-12-27：5 層 × 5 種＝25 種完全不重複摺紙敵人與 25 種不重複招式
+
+1. **五層專屬、零重複敵人池（25 種一般敵人＋既有 BOSS）**：
+   - 保留既有 9 種一般敵人 ID 並各歸屬至最符合主題的**單一樓層**，另全新繪製 **16 種原創摺紙敵人**（`scripts/gen-origami-enemies.py`，4× 超採樣多面體摺紙風格＋均勻 6 px 暖米白 `#f1e9d6` 裁切紙邊，各 12 幀並通過 `paper-border-check` 257/257 零雜色），使第 1–5 層每層各擁有 **5 種專屬敵人**、跨層交集為 0。
+   - `public/tuning.json` 的 `dungeon.spawnTable` 支援精準樓層區間 `from` / `to`（各層嚴格 `from === to === floor`），`src/sim/expansion.ts` 的 `ROSTER_B` 改為同層 5 種敵人內輪換，BOSS 房 2 隻重生小怪與「書蟲巢」事件亦嚴格只取自該層專屬 5 種敵人。
+2. **25 種完全不重複且皆具紅色預警的招式（`moveId`）**：
+   - **第 1 層・古籍藏書室**：厚書魔 `tome`（`book_slam` 重書砸震）、蠹蟲 `worm`（`burrow_ambush` 鑽頁伏擊）、書籤刃靈 `bookmark`（`boomerang_blade` 迴旋書籤）、卷軸蟹 `scrollcrab`（`front_lunge_snap` 卷鉗突咬）、書頁蛾 `papermoth`（`zigzag_hex_orb` 折線粉彈）。
+   - **第 2 層・墨水工坊**：墨漬怪 `inkblot`（`leap_slam` 飛墨撲擊）、噴墨靈 `spitter`（`fan_3way` 三叉噴墨）、滾筒印魔 `inkroller`（`twin_rail_shot` 雙軌墨線）、鋼筆尖跳蚤 `nibhopper`（`ricochet_bolt` 彈壁墨針）、活字壓塊 `pressgolem`（`hollow_ring_wave` 活字擴散環）。
+   - **第 3 層・檔案庫**：衝鋒書 `charger`（`pierce_dash` 貫穿衝鋒）、書架砲台 `turret`（`cardinal_cross_pulse` 十字轉向砲）、裁紙剪魔 `shredder`（`wide_scythe_cleave` 寬弧裁切）、索引紙梟 `indexowl`（`spiral_nova_6` 六向螺旋彈）、封印章偶 `stampgolem`（`tri_fissure_line` 三段裂印）。
+   - **第 4 層・燭光抄本廳**：餘燼抄寫員 `ember`（`ground_pillar_erupt` 燭火地柱）、紙炸彈 `bomber`（`lob_arc_bomb` 拋弧火囊）、蠟封騎士 `waxknight`（`orbit_shield_launch` 環刃齊發）、香爐摺蝠 `censerbat`（`sweep_candle_beam` 掃掠燭光束）、印蠟渦靈 `sealgorgon`（`vortex_pull_burst` 引流吸爆）。
+   - **第 5 層・館長的大圖書館**：抄寫員 `scribe`（`aimed_sniper_bolt` 精準狙墨）、星盤紙偶 `astrolabe`（`diagonal_x_burst` 斜向星芒爆）、金箔紙鶴 `gildedcrane`（`summon_paper_motes` 召喚爆紙鶴）、星紋稜鏡 `starprism`（`split_cluster_orb` 分裂星簇彈）、星典法書 `lexicon`（`constellation_3spot` 三星落陣）。
+   - 全 25 種招式皆有明確紅色預警（單圈／多點星陣／中空雙環／扇形／雙軌平行線／方向線，≥ 620 ms），不鎖玩家操作；圖鑑新增第 5 頁「敵人」顯示全 5 層 25 種敵人名稱、招式名與說明。
+3. **驗證與截圖**：新增 `scripts/playtest-enemies-diversity.mjs`（17/17 PASS），並通過 `paper-border-check`（257/257）、`edge-check`、`playtest-m3j`（44/44）、`playtest-m3i`（47/47）、`playtest-m3f`（69/69）、`playtest-hud`（12/12）、`playtest-wheel`（11/11）、`playtest-cards`（52/52）、`playtest-m27-traps`（43/43）。截圖：`/workspace/wanjuan-labyrinth-shots-m3/dec27-enemies/`。

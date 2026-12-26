@@ -1152,7 +1152,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setCodexPage(n: number): void {
-    const pages = 4;
+    const pages = 5;
     this.codexPage = ((n % pages) + pages) % pages;
     if (this.sim.codexOpen) { this.panelUi?.destroy(); this.panelUi = null; this.buildCodexPanel(); }
   }
@@ -1169,10 +1169,10 @@ export class GameScene extends Phaser.Scene {
     const got = CARDS.filter((c) => this.sim.codex.has(c.id)).length;
     const wGot = WEAPON_IDS.filter((w) => this.sim.weaponsSeen.has(w)).length;
     items.push(this.add.text(30, 14, `圖鑑  卡片 ${got}/${CARDS.length}  武器 ${wGot}/${WEAPON_IDS.length}`, { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
-    const tabs = ['卡片 1/2', '卡片 2/2', '武器', '狀態・陷阱'];
+    const tabs = ['卡片 1/2', '卡片 2/2', '武器', '狀態・陷阱', '敵人'];
     this.codexTabs = [];
     tabs.forEach((label, i) => {
-      const w = 104, x = 784 - (tabs.length - i) * (w + 6) + 6, y = 10, on = i === this.codexPage;
+      const w = 88, x = 784 - (tabs.length - i) * (w + 5) + 5, y = 10, on = i === this.codexPage;
       items.push(this.add.rectangle(x + w / 2, y + 13, w, 26, on ? 0x2a2040 : 0x15101f, 1).setStrokeStyle(on ? 3 : 2, on ? 0xf4d35e : 0x5a4a6a));
       items.push(this.add.text(x + w / 2, y + 13, label, { fontFamily: FONT, fontSize: '14px', color: on ? '#f4d35e' : '#a898b8', fontStyle: on ? 'bold' : 'normal' }).setOrigin(0.5));
       this.codexTabs.push({ page: i, x, y, w, h: 26 });
@@ -1202,6 +1202,24 @@ export class GameScene extends Phaser.Scene {
   private buildCodexExtra(items: Phaser.GameObjects.GameObject[]): void {
     const txt = (x: number, y: number, s: string, size: number, color: string, extra: Phaser.Types.GameObjects.Text.TextStyle = {}) =>
       items.push(this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, ...extra }));
+    if (this.codexPage === 4) {
+      const floorNames = ['', '第 1 層・古籍藏書室', '第 2 層・墨水工坊', '第 3 層・檔案庫', '第 4 層・燭光抄本廳', '第 5 層・館長的大圖書館'];
+      const entries = Object.entries(this.sim.tuning.enemyTypes).filter(([, d]) => d.floor && d.moveId);
+      for (let f = 1; f <= 5; f++) {
+        const y0 = 46 + (f - 1) * 80;
+        const row = entries.filter(([, d]) => d.floor === f);
+        items.push(this.add.rectangle(400, y0 + 36, 756, 74, 0x1c1528, 1).setStrokeStyle(1.5, 0x6b5a8a));
+        txt(28, y0 + 3, floorNames[f] + '（' + row.length + ' 種專屬敵人）', 12, '#f4d35e', { fontStyle: 'bold' });
+        row.forEach(([, d], i) => {
+          const x = 28 + i * 149;
+          txt(x, y0 + 21, d.zhName ?? d.label, 12, '#f5ebd0', { fontStyle: 'bold' });
+          txt(x, y0 + 37, d.moveName ?? d.moveId ?? '', 11, '#ffb070');
+          items.push(this.add.text(x, y0 + 52, d.moveDesc ?? '', { fontFamily: FONT, fontSize: '9px', color: '#cfc3a0', wordWrap: { width: 142, useAdvancedWrap: true } }).setCrop(0, 0, 142 * RES, 22 * RES));
+        });
+      }
+      items.push(this.add.text(400, 458, '←/→ 換頁    C / Esc 關閉    每層 5 種專屬摺紙敵人，全 25 種招式皆不重複', { fontFamily: FONT, fontSize: '12px', color: '#cfc3a0' }).setOrigin(0.5));
+      return;
+    }
     if (this.codexPage === 2) {
       const kindName: Record<string, string> = { melee: '近戰', ranged: '遠程', lob: '拋擲', throw: '迴旋' };
       WEAPON_IDS.forEach((id, i) => {
@@ -1763,14 +1781,56 @@ export class GameScene extends Phaser.Scene {
     }
     // enemy telegraphs: red, fill grows until the attack lands
     for (const e of this.sim.enemies) {
+      if (e.sweep) {
+        const sw = e.sweep, sk = Math.min(1, sw.t / Math.max(1, sw.total));
+        const curA = sw.a0 + (sw.a1 - sw.a0) * sk;
+        const x1 = e.x + Math.cos(curA) * sw.len, y1 = e.y + Math.sin(curA) * sw.len;
+        g.lineStyle(12, 0xff5a28, 0.35).lineBetween(e.x, e.y, x1, y1);
+        g.lineStyle(5, 0xffb848, 0.92).lineBetween(e.x, e.y, x1, y1);
+        g.lineStyle(2, 0xfff0c0, 0.95).lineBetween(e.x, e.y, x1, y1);
+      }
+      if (e.wave) {
+        g.lineStyle(10, 0xff5838, 0.28).strokeCircle(e.wave.x, e.wave.y, e.wave.r);
+        g.lineStyle(3.5, 0x7cb0f0, 0.9).strokeCircle(e.wave.x, e.wave.y, e.wave.r);
+      }
       const t = e.tele;
       if (!t) continue;
       const k = Math.min(1, t.k);
       const flash = this.teleFlash(t), blink = flash && Math.floor(now / 45) % 2 === 0;
-      if (t.kind === 'circle') {
-        g.fillStyle(0xff3a2a, 0.12 + 0.28 * k).fillCircle(t.x, t.y, t.r * (0.35 + 0.65 * k));
-        g.lineStyle(3, 0xff4a3d, 0.6 + 0.4 * k).strokeCircle(t.x, t.y, t.r);
+      if (t.spots && t.spots.length) {
+        for (const s of t.spots) {
+          g.fillStyle(0xff3a2a, 0.12 + 0.28 * k).fillCircle(s.x, s.y, s.r * (0.35 + 0.65 * k));
+          g.lineStyle(2.5, 0xff4a3d, 0.6 + 0.4 * k).strokeCircle(s.x, s.y, s.r);
+          if (flash) g.lineStyle(2.5, 0xffffff, blink ? 0.95 : 0.5).strokeCircle(s.x, s.y, s.r);
+        }
+      } else if (t.kind === 'circle') {
+        if (t.innerR) {
+          g.lineStyle(3, 0xff4a3d, 0.55 + 0.4 * k).strokeCircle(t.x, t.y, t.r);
+          g.fillStyle(0xff3a2a, 0.1 + 0.22 * k).fillCircle(t.x, t.y, t.innerR * (0.4 + 0.6 * k));
+          g.lineStyle(2.5, 0xff6a4d, 0.7 + 0.3 * k).strokeCircle(t.x, t.y, t.innerR);
+          g.lineStyle(2, 0xff4a3d, 0.45 + 0.4 * k).strokeCircle(t.x, t.y, t.innerR + (t.r - t.innerR) * k);
+        } else {
+          g.fillStyle(0xff3a2a, 0.12 + 0.28 * k).fillCircle(t.x, t.y, t.r * (0.35 + 0.65 * k));
+          g.lineStyle(3, 0xff4a3d, 0.6 + 0.4 * k).strokeCircle(t.x, t.y, t.r);
+        }
         if (flash) { g.fillStyle(0xffffff, blink ? 0.45 : 0.2).fillCircle(t.x, t.y, t.r); g.lineStyle(3, 0xffffff, 0.95).strokeCircle(t.x, t.y, t.r); }
+      } else if (t.arcDeg && t.angles.length) {
+        const a0 = t.angles[0], half = Phaser.Math.DegToRad(t.arcDeg / 2);
+        g.fillStyle(0xff3a2a, 0.12 + 0.24 * k);
+        g.slice(e.x, e.y, t.len * (0.35 + 0.65 * k), a0 - half, a0 + half, false);
+        g.fillPath();
+        g.lineStyle(2.5, 0xff4a3d, 0.65 + 0.35 * k);
+        g.slice(e.x, e.y, t.len, a0 - half, a0 + half, false);
+        g.strokePath();
+        if (flash) { g.lineStyle(2.5, 0xffffff, blink ? 0.95 : 0.55); g.slice(e.x, e.y, t.len, a0 - half, a0 + half, false); g.strokePath(); }
+      } else if (t.parallelOffset && t.angles.length) {
+        const a = t.angles[0], ux = Math.cos(a), uy = Math.sin(a), px = -uy * t.parallelOffset, py = ux * t.parallelOffset;
+        for (const sgn of [-1, 1]) {
+          const x0 = e.x + px * sgn, y0 = e.y + py * sgn;
+          g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.28).lineBetween(x0, y0, x0 + ux * t.len, y0 + uy * t.len);
+          g.lineStyle(Math.max(2, t.w), 0xff4a3d, 0.5 + 0.5 * k).lineBetween(x0, y0, x0 + ux * t.len * k, y0 + uy * t.len * k);
+          if (flash) g.lineStyle(Math.max(2, t.w), 0xffffff, blink ? 0.95 : 0.55).lineBetween(x0, y0, x0 + ux * t.len, y0 + uy * t.len);
+        }
       } else {
         for (const a of t.angles) {
           const ux = Math.cos(a), uy = Math.sin(a), x0 = e.x, y0 = e.y;
@@ -2623,6 +2683,18 @@ export class GameScene extends Phaser.Scene {
     const alert = e.windupLeft > 0 || e.st === 'wind' || e.st === 'act';
     let kind: IntentKind = 'contact', n = 1, ready = 1;
     let inf: 'contact' | 'bolt' | 'blast' | 'slam' | 'ring' = 'contact';
+    if (d.moveId && d.behavior !== 'guardian') {
+      const m = d.moveId;
+      ready = alert ? 1 : e.st === 'rec' ? 0 : cd(d.fireCooldownMs ?? 2000);
+      if (m === 'pierce_dash' || m === 'front_lunge_snap') { kind = 'charge'; inf = 'contact'; }
+      else if (m === 'fan_3way' || m === 'wide_scythe_cleave' || m === 'sweep_candle_beam') { kind = 'fan'; n = 3; inf = m === 'fan_3way' ? 'bolt' : 'slam'; }
+      else if (m === 'cardinal_cross_pulse' || m === 'spiral_nova_6' || m === 'orbit_shield_launch' || m === 'diagonal_x_burst' || m === 'hollow_ring_wave') { kind = 'ring'; n = d.burstCount ?? 4; inf = 'bolt'; }
+      else if (m === 'lob_arc_bomb' || m === 'ground_pillar_erupt' || m === 'vortex_pull_burst' || m === 'constellation_3spot' || m === 'summon_paper_motes') { kind = 'bomb'; inf = 'blast'; }
+      else if (m === 'book_slam' || m === 'burrow_ambush' || m === 'leap_slam' || m === 'tri_fissure_line') { kind = 'slam'; inf = 'slam'; }
+      else { kind = 'shoot'; inf = 'bolt'; }
+      const fx = this.sim.enemyFx(e, inf);
+      return { kind, n, ready, alert, color: fx ? statusDef(fx.status).color : -1 };
+    }
     switch (d.behavior) {
       case 'ranged': kind = 'shoot'; inf = 'bolt'; ready = alert ? 1 : cd(d.fireCooldownMs ?? 1500); break;
       case 'spitter': kind = 'fan'; n = d.fan ?? 3; inf = 'bolt'; ready = alert ? 1 : cd(d.fireCooldownMs ?? 2300); break;
@@ -2958,7 +3030,7 @@ export class GameScene extends Phaser.Scene {
       dodgeDir: { ...this.sim.dodgeDir },
       enemy: e0 ? { x: e0.x, y: e0.y, chase: this.sim.enemyChase, backoffLeftMs: e0.backoffLeft } : { x: -1, y: -1, chase: this.sim.enemyChase, backoffLeftMs: 0 },
       enemies: this.sim.enemies.map((e) => ({
-        id: e.id, type: e.type, behavior: e.def.behavior, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
+        id: e.id, type: e.type, behavior: e.def.behavior, moveId: e.def.moveId ?? null, floor: e.def.floor ?? null, zhName: e.def.zhName ?? e.def.label, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, active: e.spawnLeft <= 0,
         state: e.windupLeft > 0 ? 'wind' : e.st, tele: e.tele ? { kind: e.tele.kind, k: e.tele.k, total: e.tele.total, flash: this.teleFlash(e.tele) } : null, phase2: e.phase2,
         intent: this.intentOf(e), ...this.enemySpring(e), size: e.def.size, view: this.enemyViewInfo(e), bossAdd: !!e.bossAdd,
       })),

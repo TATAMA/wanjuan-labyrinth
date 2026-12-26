@@ -111,11 +111,11 @@ export const metaRng = (seed: number, floor: number, roomId: number, purpose: st
 
 /** 2nd enemy roster per floor (used only when unlocked and the seed picks it). */
 export const ROSTER_B: Record<number, Record<string, string>> = {
-  1: { inkblot: 'scribe', scribe: 'inkblot' },
-  2: { scribe: 'spitter', spitter: 'scribe', inkblot: 'worm' },
-  3: { inkblot: 'worm', worm: 'charger', scribe: 'turret', charger: 'inkblot' },
-  4: { worm: 'bomber', bomber: 'charger', spitter: 'ember', ember: 'turret' },
-  5: { charger: 'worm', bomber: 'worm', turret: 'ember', inkblot: 'charger' },
+  1: { tome: 'scrollcrab', scrollcrab: 'worm', worm: 'bookmark', bookmark: 'papermoth', papermoth: 'tome' },
+  2: { inkblot: 'nibhopper', nibhopper: 'spitter', spitter: 'inkroller', inkroller: 'pressgolem', pressgolem: 'inkblot' },
+  3: { charger: 'shredder', shredder: 'indexowl', indexowl: 'turret', turret: 'stampgolem', stampgolem: 'charger' },
+  4: { ember: 'censerbat', censerbat: 'bomber', bomber: 'sealgorgon', sealgorgon: 'waxknight', waxknight: 'ember' },
+  5: { scribe: 'astrolabe', astrolabe: 'gildedcrane', gildedcrane: 'starprism', starprism: 'lexicon', lexicon: 'scribe' },
 };
 
 export type EliteAffix = 'thick' | 'wet';

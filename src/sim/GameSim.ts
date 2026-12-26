@@ -548,7 +548,7 @@ export class GameSim {
   }
 
   pickSpawn(ch: 'c' | 'r' | 'h' | 'extra', rng: () => number): string {
-    const rows = this.tuning.dungeon.spawnTable[ch].filter((r) => r.from <= this.floor);
+    const rows = this.tuning.dungeon.spawnTable[ch].filter((r) => r.from <= this.floor && (r.to === undefined || this.floor <= r.to));
     const total = rows.reduce((a, r) => a + r.weight, 0);
     let x = rng() * total;
     for (const r of rows) { x -= r.weight; if (x < 0) return r.type; }
@@ -1338,7 +1338,9 @@ export class GameSim {
 
       const dist = Math.hypot(this.px - e.x, this.py - e.y);
       const los = this.clearLine(e.x, e.y, this.px, this.py, e.def.size / 2);
-      if (e.def.behavior !== 'chase' && e.def.behavior !== 'ranged') {
+      if (e.def.moveId && e.def.behavior !== 'guardian') {
+        this.updateUniqueMove(e, dtMs, dist, los);
+      } else if (e.def.behavior !== 'chase' && e.def.behavior !== 'ranged') {
         this.updateAi(e, dtMs, dist, los);
       } else if (e.def.behavior === 'ranged') {
         if (e.windupLeft > 0) {
@@ -1659,6 +1661,645 @@ export class GameSim {
     return moved < sp * 0.4 || e.combo >= maxPx;
   }
 
+  /** Clamp a point safely inside walkable room bounds. */
+  private clampRoom(x: number, y: number): { x: number; y: number } {
+    return {
+      x: Math.max(TILE * 1.5, Math.min((COLS - 1.5) * TILE, x)),
+      y: Math.max(TILE * 1.5, Math.min((ROWS - 1.5) * TILE, y)),
+    };
+  }
+
+  /** 2026-12-27: 25 completely distinct regular enemy movesets (5 floors x 5 enemies), every single one with a clear red telegraph. */
+  updateUniqueMove(e: Enemy, dtMs: number, dist: number, los: boolean): void {
+    const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
+    e.stT += dtMs;
+    if (e.tele) e.tele.k = Math.min(1, e.stT / Math.max(1, e.tele.total));
+    const aimAt = () => { const l = Math.hypot(this.px - e.x, this.py - e.y) || 1; e.dx = (this.px - e.x) / l; e.dy = (this.py - e.y) / l; };
+    const bStroke = d.boltColor ? hexColor(d.boltColor) : 0xb48cd8;
+    const bDmg = () => this.dmgOf(d.boltDamage ?? 1);
+    const sDmg = () => this.enemyDmg(e.type, this.dmgOf(d.slamDamage ?? d.blastDamage ?? 1));
+    const rangeKeep = (pref: number) => {
+      if (los && dist < pref - 38) { const n = this.awayFromPlayer(e); this.moveEnemy(e, n.x * sp * dt, n.y * sp * dt); }
+      else if (!los || dist > pref + 38) this.stepToward(e, los, sp * dt);
+    };
+
+    // Active hollow-ring wave tick (F2 pressgolem)
+    if (e.wave) {
+      e.wave.r += 165 * dt;
+      const dp = Math.hypot(this.px - e.wave.x, this.py - e.wave.y);
+      if (!e.wave.hit && Math.abs(dp - e.wave.r) < e.wave.thick) {
+        if (this.hurtPlayer(e.wave.x, e.wave.y, e.wave.dmg, null)) e.wave.hit = true;
+      }
+      if (e.wave.r >= e.wave.maxR) e.wave = undefined;
+    }
+
+    switch (d.moveId) {
+      // ---- FLOOR 1 ----
+      case 'book_slam': { // F1 tome: heavy overhead radial shockwave
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          if (e.stT >= (d.windupMs ?? 680)) {
+            const r = d.slamRadiusPx ?? 60;
+            this.fxRing(e.x, e.y, 10, r, 260, 0x7cb8e8);
+            this.fxBurst(e.x, e.y, r, 0x4a8ac0);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, sDmg(), null);
+            e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 600)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 76) && e.fireCd <= 0) {
+          this.setSt(e, 'wind'); this.teleCircle(e, e.x, e.y, d.slamRadiusPx ?? 60, d.windupMs ?? 680);
+        }
+        return;
+      }
+
+      case 'burrow_ambush': { // F1 worm: burrow underground & pop up at telegraphed spot
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 740)) {
+            e.burrow = false;
+            e.x = e.tx; e.y = e.ty;
+            const r = d.blastRadiusPx ?? 42;
+            this.fxRing(e.x, e.y, 6, r, 240, 0x8ad058);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, sDmg(), null, this.enemyFx(e, 'blast'));
+            e.fireCd = (d.fireCooldownMs ?? 2600) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 550)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 190) && dist > 48 && e.fireCd <= 0) {
+          const spot = this.clampRoom(this.px + (e.x < this.px ? -18 : 18), this.py + (e.y < this.py ? -18 : 18));
+          e.tx = spot.x; e.ty = spot.y; e.burrow = true;
+          this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.blastRadiusPx ?? 42, d.windupMs ?? 740);
+        }
+        return;
+      }
+
+      case 'boomerang_blade': { // F1 bookmark: returning boomerang ribbon-blade
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 620)) {
+            const ang = Math.atan2(e.dy, e.dx), bsp = d.boltSpeed ?? 215;
+            this.bolts.push({
+              x: e.x, y: e.y, vx: Math.cos(ang) * bsp, vy: Math.sin(ang) * bsp, r: d.boltRadius ?? 6,
+              dmg: this.enemyDmg(e.type, bDmg()), fill: 0x3a1014, stroke: bStroke,
+              kind: 'boomerang', age: 0, maxAge: 1.5, ox: e.x, oy: e.y, baseVx: Math.cos(ang) * bsp, baseVy: Math.sin(ang) * bsp,
+            });
+            e.fireCd = (d.fireCooldownMs ?? 2100) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 420)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 165);
+        if (los && e.fireCd <= 0 && dist < 270) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], 220, 4, d.windupMs ?? 620);
+        }
+        return;
+      }
+
+      case 'front_lunge_snap': { // F1 scrollcrab: short wide front-arc lunge bite
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 620)) { this.setSt(e, 'act'); e.tele = null; e.combo = 0; }
+          return;
+        }
+        if (e.st === 'act') {
+          if (this.dashStep(e, dt, d.dashMaxPx ?? 78)) {
+            this.fxRing(e.x, e.y, 6, 30, 180, 0xd8a85c);
+            e.fireCd = (d.fireCooldownMs ?? 1850) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 520)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 88) && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 78, 30, d.windupMs ?? 620);
+        }
+        return;
+      }
+
+      case 'zigzag_hex_orb': { // F1 papermoth: sine-wave zig-zag drifting orb
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 640)) {
+            const ang = Math.atan2(e.dy, e.dx), bsp = d.boltSpeed ?? 155;
+            this.bolts.push({
+              x: e.x, y: e.y, vx: Math.cos(ang) * bsp, vy: Math.sin(ang) * bsp, r: d.boltRadius ?? 6,
+              dmg: this.enemyDmg(e.type, bDmg()), fill: 0x382a10, stroke: bStroke,
+              kind: 'zigzag', age: 0, maxAge: 3.0, baseVx: Math.cos(ang) * bsp, baseVy: Math.sin(ang) * bsp, amp: 135, freq: 9.5,
+            });
+            e.fireCd = (d.fireCooldownMs ?? 2050) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 400)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 185);
+        if (los && e.fireCd <= 0 && dist < 290) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], 240, 3, d.windupMs ?? 640);
+        }
+        return;
+      }
+
+      // ---- FLOOR 2 ----
+      case 'leap_slam': { // F2 inkblot: arcing leap onto telegraphed landing circle
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 720)) {
+            e.leap = { sx: e.x, sy: e.y, tx: e.tx, ty: e.ty, t: 0, total: 360, r: d.slamRadiusPx ?? 48 };
+            this.setSt(e, 'act'); e.tele = null;
+          }
+          return;
+        }
+        if (e.st === 'act' && e.leap) {
+          e.leap.t += dtMs;
+          const k = Math.min(1, e.leap.t / e.leap.total);
+          e.x = e.leap.sx + (e.leap.tx - e.leap.sx) * k;
+          e.y = e.leap.sy + (e.leap.ty - e.leap.sy) * k;
+          e.z = Math.sin(k * Math.PI) * 34;
+          if (k >= 1) {
+            e.z = 0;
+            const r = e.leap.r;
+            this.fxRing(e.x, e.y, 8, r, 240, 0x5c72c8);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < r + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, sDmg(), null);
+            e.leap = undefined;
+            e.fireCd = (d.fireCooldownMs ?? 2250) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 620)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 185) && dist > 46 && e.fireCd <= 0) {
+          const spot = this.clampRoom(this.px, this.py);
+          e.tx = spot.x; e.ty = spot.y;
+          this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.slamRadiusPx ?? 48, d.windupMs ?? 720);
+        }
+        return;
+      }
+
+      case 'fan_3way': { // F2 spitter: 3-way fan spread shot
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 650)) {
+            const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = degToRad(d.fanDeg ?? 26);
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0), d.boltSpeed ?? 170, d.boltRadius ?? 5, bDmg(), 0x5fe0c8, this.enemyFx(e, 'bolt'), e.type);
+            e.fireCd = (d.fireCooldownMs ?? 2250) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        rangeKeep(d.preferredRangePx ?? 155);
+        if (los && e.fireCd <= 0 && dist < 275) {
+          aimAt(); this.setSt(e, 'wind');
+          const n = d.fan ?? 3, a0 = Math.atan2(e.dy, e.dx), sp2 = degToRad(d.fanDeg ?? 26);
+          this.teleLines(e, Array.from({ length: n }, (_, i) => a0 + (i - (n - 1) / 2) * (n > 1 ? sp2 / (n - 1) : 0)), 280, 3, d.windupMs ?? 650);
+        }
+        return;
+      }
+
+      case 'twin_rail_shot': { // F2 inkroller: twin parallel rail-lane bolts (gap in center)
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 660)) {
+            const ang = Math.atan2(e.dy, e.dx), px = -Math.sin(ang) * 14, py = Math.cos(ang) * 14;
+            this.enemyBolt(e.x + px, e.y + py, ang, d.boltSpeed ?? 210, d.boltRadius ?? 6, bDmg(), bStroke, undefined, e.type);
+            this.enemyBolt(e.x - px, e.y - py, ang, d.boltSpeed ?? 210, d.boltRadius ?? 6, bDmg(), bStroke, undefined, e.type);
+            e.fireCd = (d.fireCooldownMs ?? 2150) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 450)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 175);
+        if (los && e.fireCd <= 0 && dist < 285) {
+          aimAt(); this.setSt(e, 'wind');
+          this.teleLines(e, [Math.atan2(e.dy, e.dx)], 280, 3, d.windupMs ?? 660);
+          if (e.tele) e.tele.parallelOffset = 14;
+        }
+        return;
+      }
+
+      case 'ricochet_bolt': { // F2 nibhopper: wall-bouncing needle shot (2 bounces)
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 620)) {
+            const ang = Math.atan2(e.dy, e.dx), bsp = d.boltSpeed ?? 215;
+            this.bolts.push({
+              x: e.x, y: e.y, vx: Math.cos(ang) * bsp, vy: Math.sin(ang) * bsp, r: d.boltRadius ?? 5,
+              dmg: this.enemyDmg(e.type, bDmg()), fill: 0x102838, stroke: bStroke,
+              kind: 'ricochet', age: 0, maxAge: 3.2, bounces: 2,
+            });
+            e.fireCd = (d.fireCooldownMs ?? 2050) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 420)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 170);
+        if (los && e.fireCd <= 0 && dist < 280) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], 260, 2.5, d.windupMs ?? 620);
+        }
+        return;
+      }
+
+      case 'hollow_ring_wave': { // F2 pressgolem: expanding hollow shock-ring wave
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          if (e.stT >= (d.windupMs ?? 750)) {
+            const maxR = d.waveRadiusPx ?? 112;
+            e.wave = { x: e.x, y: e.y, r: 24, maxR, thick: 16, dmg: sDmg(), hit: false };
+            this.fxRing(e.x, e.y, 24, maxR, Math.round(((maxR - 24) / 165) * 1000), 0x7a96c8);
+            e.fireCd = (d.fireCooldownMs ?? 2550) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 680)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 145) && e.fireCd <= 0) {
+          this.setSt(e, 'wind');
+          this.teleCircle(e, e.x, e.y, d.waveRadiusPx ?? 112, d.windupMs ?? 750);
+          if (e.tele) e.tele.innerR = 30;
+        }
+        return;
+      }
+
+      // ---- FLOOR 3 ----
+      case 'pierce_dash': { // F3 charger: long piercing runway charge
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) { this.setSt(e, 'act'); e.tele = null; e.combo = 0; }
+          return;
+        }
+        if (e.st === 'act') { if (this.dashStep(e, dt, d.dashMaxPx ?? 300)) this.setSt(e, 'rec'); return; }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 950)) { e.fireCd = (d.fireCooldownMs ?? 1350) * e.cdm; this.setSt(e, 'move'); } return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 250) && dist > 60 && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 300, d.size, d.windupMs ?? 750);
+        }
+        return;
+      }
+
+      case 'cardinal_cross_pulse': { // F3 turret: rotating 4-way cardinal cross volley
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 750)) {
+            const base = (e.pat * Math.PI) / 4;
+            for (let i = 0; i < 4; i++) this.enemyBolt(e.x, e.y, base + (i * Math.PI) / 2, d.boltSpeed ?? 215, d.boltRadius ?? 5, bDmg(), bStroke, this.enemyFx(e, 'bolt'), e.type);
+            e.pat++;
+            e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
+            this.setSt(e, 'move');
+          }
+          return;
+        }
+        if (los && e.fireCd <= 0) {
+          const base = (e.pat * Math.PI) / 4;
+          this.setSt(e, 'wind');
+          this.teleLines(e, [0, 1, 2, 3].map((i) => base + (i * Math.PI) / 2), 260, 3, d.windupMs ?? 750);
+        }
+        return;
+      }
+
+      case 'wide_scythe_cleave': { // F3 shredder: wide 120-deg scythe cleave
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          if (e.stT >= (d.windupMs ?? 680)) {
+            const r = d.slamRadiusPx ?? 84, halfArc = degToRad((d.arcDeg ?? 120) / 2), a0 = Math.atan2(e.dy, e.dx);
+            const dp = Math.hypot(this.px - e.x, this.py - e.y);
+            const da = Math.abs(Math.atan2(Math.sin(Math.atan2(this.py - e.y, this.px - e.x) - a0), Math.cos(Math.atan2(this.py - e.y, this.px - e.x) - a0)));
+            this.fxRing(e.x, e.y, 16, r, 210, 0x9ad8a8);
+            if (dp < r + this.tuning.player.size / 2 && da <= halfArc) this.hurtPlayer(e.x, e.y, sDmg(), null, this.enemyFx(e, 'slam'));
+            e.fireCd = (d.fireCooldownMs ?? 1950) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 560)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 92) && e.fireCd <= 0) {
+          aimAt(); this.setSt(e, 'wind');
+          this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.slamRadiusPx ?? 84, 3, d.windupMs ?? 680);
+          if (e.tele) e.tele.arcDeg = d.arcDeg ?? 120;
+        }
+        return;
+      }
+
+      case 'spiral_nova_6': { // F3 indexowl: 6-bolt rotating spiral nova
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 700)) {
+            const n = d.burstCount ?? 6, off = e.pat * 0.42;
+            for (let i = 0; i < n; i++) this.enemyBolt(e.x, e.y, off + (i * Math.PI * 2) / n, d.boltSpeed ?? 160, d.boltRadius ?? 5, bDmg(), bStroke, undefined, e.type);
+            e.pat++;
+            e.fireCd = (d.fireCooldownMs ?? 2350) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 480)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 160);
+        if (los && e.fireCd <= 0 && dist < 270) {
+          const n = d.burstCount ?? 6, off = e.pat * 0.42;
+          this.setSt(e, 'wind');
+          this.teleLines(e, Array.from({ length: n }, (_, i) => off + (i * Math.PI * 2) / n), 130, 2.5, d.windupMs ?? 700);
+        }
+        return;
+      }
+
+      case 'tri_fissure_line': { // F3 stampgolem: 3 sequential fissure stamps marching toward player
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 740)) { this.setSt(e, 'act'); e.tele = null; e.combo = 0; }
+          return;
+        }
+        if (e.st === 'act') {
+          const spots = e.moveSpots ?? [];
+          while (e.combo < spots.length && e.stT >= e.combo * 140) {
+            const s = spots[e.combo++];
+            this.fxRing(s.x, s.y, 6, s.r, 240, 0xd88848);
+            this.fxBurst(s.x, s.y, s.r, 0xb85838);
+            if (Math.hypot(this.px - s.x, this.py - s.y) < s.r + this.tuning.player.size / 2) this.hurtPlayer(s.x, s.y, sDmg(), null);
+          }
+          if (e.combo >= spots.length) {
+            e.moveSpots = undefined;
+            e.fireCd = (d.fireCooldownMs ?? 2550) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 660)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 210) && e.fireCd <= 0) {
+          aimAt();
+          const r = d.slamRadiusPx ?? 38;
+          e.moveSpots = [58, 116, 174].map((step) => ({ ...this.clampRoom(e.x + e.dx * step, e.y + e.dy * step), r }));
+          this.setSt(e, 'wind');
+          this.teleCircle(e, e.moveSpots[0].x, e.moveSpots[0].y, r, d.windupMs ?? 740);
+          if (e.tele) e.tele.spots = e.moveSpots;
+        }
+        return;
+      }
+
+      // ---- FLOOR 4 ----
+      case 'ground_pillar_erupt': { // F4 ember: delayed candle-flame pillar under player's telegraphed spot
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 760)) {
+            const r = d.blastRadiusPx ?? 46;
+            this.fxRing(e.tx, e.ty, 6, r, 260, 0xff9838);
+            this.fxBurst(e.tx, e.ty, r, 0xff6a1a);
+            if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2) this.hurtPlayer(e.tx, e.ty, sDmg(), null, this.enemyFx(e, 'blast'));
+            e.fireCd = (d.fireCooldownMs ?? 2200) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 480)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 185);
+        if (los && e.fireCd <= 0 && dist < 300) {
+          const spot = this.clampRoom(this.px, this.py);
+          e.tx = spot.x; e.ty = spot.y;
+          this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.blastRadiusPx ?? 46, d.windupMs ?? 760);
+        }
+        return;
+      }
+
+      case 'lob_arc_bomb': { // F4 bomber: lobbed arcing wax-ember bomb onto blast zone
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 800)) {
+            const r = d.blastRadiusPx ?? 56;
+            this.fxRing(e.tx, e.ty, 8, r, 260, 0xffb030);
+            this.fxBurst(e.tx, e.ty, r, 0xff7a1a);
+            if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2) this.hurtPlayer(e.tx, e.ty, sDmg(), null, this.enemyFx(e, 'blast'));
+            e.fireCd = (d.fireCooldownMs ?? 2350) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 560)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 155);
+        if (dist < (d.triggerRangePx ?? 190) && e.fireCd <= 0) {
+          const leadX = this.px + (this.px - e.x) * 0.12, leadY = this.py + (this.py - e.y) * 0.12;
+          const spot = this.clampRoom(leadX, leadY);
+          e.tx = spot.x; e.ty = spot.y;
+          this.setSt(e, 'wind'); this.teleCircle(e, e.tx, e.ty, d.blastRadiusPx ?? 56, d.windupMs ?? 800);
+        }
+        return;
+      }
+
+      case 'orbit_shield_launch': { // F4 waxknight: 4 orbiting wax-seal blades launch outward
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 700)) {
+            const a0 = Math.atan2(e.dy, e.dx);
+            for (let i = 0; i < 4; i++) {
+              const a = a0 + (i * Math.PI) / 2;
+              this.enemyBolt(e.x + Math.cos(a) * 20, e.y + Math.sin(a) * 20, a + 0.18, d.boltSpeed ?? 195, d.boltRadius ?? 6, bDmg(), bStroke, undefined, e.type);
+            }
+            e.fireCd = (d.fireCooldownMs ?? 2400) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 580)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (los && dist < (d.triggerRangePx ?? 185) && e.fireCd <= 0) {
+          aimAt(); const a0 = Math.atan2(e.dy, e.dx);
+          this.setSt(e, 'wind');
+          this.teleLines(e, [0, 1, 2, 3].map((i) => a0 + (i * Math.PI) / 2 + 0.18), 180, 3, d.windupMs ?? 700);
+        }
+        return;
+      }
+
+      case 'sweep_candle_beam': { // F4 censerbat: slow 60-deg sweeping candle-beam arc
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 760)) {
+            const aCenter = Math.atan2(e.dy, e.dx), half = degToRad((d.arcDeg ?? 60) / 2);
+            e.sweep = { a0: aCenter - half, a1: aCenter + half, len: d.slamRadiusPx ?? 165, t: 0, total: 650, dmg: sDmg(), hitCd: 0 };
+            this.setSt(e, 'act'); e.tele = null;
+          }
+          return;
+        }
+        if (e.st === 'act' && e.sweep) {
+          e.sweep.t += dtMs; e.sweep.hitCd = Math.max(0, e.sweep.hitCd - dtMs);
+          const k = Math.min(1, e.sweep.t / e.sweep.total);
+          const curA = e.sweep.a0 + (e.sweep.a1 - e.sweep.a0) * k;
+          const ux = Math.cos(curA), uy = Math.sin(curA);
+          const px = this.px - e.x, py = this.py - e.y;
+          const proj = px * ux + py * uy;
+          if (e.sweep.hitCd <= 0 && proj > 0 && proj < e.sweep.len) {
+            const perp = Math.abs(px * -uy + py * ux);
+            if (perp < this.tuning.player.size / 2 + 8) {
+              if (this.hurtPlayer(e.x, e.y, e.sweep.dmg, null, this.enemyFx(e, 'slam'))) e.sweep.hitCd = 450;
+            }
+          }
+          if (k >= 1) {
+            e.sweep = undefined;
+            e.fireCd = (d.fireCooldownMs ?? 2600) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 620)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 165);
+        if (los && e.fireCd <= 0 && dist < 240) {
+          aimAt(); this.setSt(e, 'wind');
+          this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.slamRadiusPx ?? 165, 3, d.windupMs ?? 760);
+          if (e.tele) e.tele.arcDeg = d.arcDeg ?? 60;
+        }
+        return;
+      }
+
+      case 'vortex_pull_burst': { // F4 sealgorgon: gentle pull-in vortex (no input lock) + close-range burst
+        if (e.st === 'wind') {
+          if (e.tele) { e.tele.x = e.x; e.tele.y = e.y; }
+          const pr = d.pullRadiusPx ?? 122;
+          if (dist < pr && dist > 18 && !this.dead) {
+            const pull = 52 * dt;
+            this.movePlayer(((e.x - this.px) / dist) * pull, ((e.y - this.py) / dist) * pull);
+          }
+          if (e.stT >= (d.windupMs ?? 780)) {
+            const br = d.blastRadiusPx ?? 58;
+            this.fxRing(e.x, e.y, 10, br, 260, 0xe84878);
+            this.fxBurst(e.x, e.y, br, 0xc82c58);
+            if (Math.hypot(this.px - e.x, this.py - e.y) < br + this.tuning.player.size / 2) this.hurtPlayer(e.x, e.y, sDmg(), null);
+            e.fireCd = (d.fireCooldownMs ?? 2600) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 680)) this.setSt(e, 'move'); return; }
+        this.stepToward(e, los, sp * dt);
+        if (dist < (d.triggerRangePx ?? 145) && e.fireCd <= 0) {
+          this.setSt(e, 'wind');
+          this.teleCircle(e, e.x, e.y, d.pullRadiusPx ?? 122, d.windupMs ?? 780);
+          if (e.tele) e.tele.innerR = d.blastRadiusPx ?? 58;
+        }
+        return;
+      }
+
+      // ---- FLOOR 5 ----
+      case 'aimed_sniper_bolt': { // F5 scribe: crisp long-range fast sniper bolt
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 640)) {
+            this.enemyBolt(e.x, e.y, Math.atan2(e.dy, e.dx), d.boltSpeed ?? 275, d.boltRadius ?? 5, bDmg(), bStroke, undefined, e.type);
+            e.fireCd = (d.fireCooldownMs ?? 1900) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 420)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 210);
+        if (los && e.fireCd <= 0 && dist < 340) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], 340, 2.5, d.windupMs ?? 640);
+        }
+        return;
+      }
+
+      case 'diagonal_x_burst': { // F5 astrolabe: X-diagonal 4-way starlight burst
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 680)) {
+            const angles = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4];
+            for (const a of angles) this.enemyBolt(e.x, e.y, a, d.boltSpeed ?? 210, d.boltRadius ?? 5, bDmg(), bStroke, undefined, e.type);
+            e.fireCd = (d.fireCooldownMs ?? 2150) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 480)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 170);
+        if (los && e.fireCd <= 0 && dist < 290) {
+          const angles = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4];
+          this.setSt(e, 'wind'); this.teleLines(e, angles, 230, 3, d.windupMs ?? 680);
+        }
+        return;
+      }
+
+      case 'summon_paper_motes': { // F5 gildedcrane: summon 2 drifting origami motes that pop after delay
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 760)) {
+            const spots = e.moveSpots ?? [];
+            const activeMotes = this.bolts.filter((b) => b.kind === 'mote').length;
+            if (activeMotes < 4) {
+              for (const s of spots) {
+                const ang = Math.atan2(this.py - s.y, this.px - s.x);
+                const msp = d.boltSpeed ?? 95;
+                this.bolts.push({
+                  x: s.x, y: s.y, vx: Math.cos(ang) * msp, vy: Math.sin(ang) * msp, r: d.boltRadius ?? 7,
+                  dmg: this.enemyDmg(e.type, bDmg()), fill: 0x3a2e10, stroke: bStroke,
+                  kind: 'mote', age: 0, maxAge: 1.35, blastR: d.blastRadiusPx ?? 38,
+                });
+              }
+            }
+            e.moveSpots = undefined;
+            e.fireCd = (d.fireCooldownMs ?? 2750) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 620)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 185);
+        if (los && e.fireCd <= 0 && dist < 300) {
+          const a = Math.atan2(this.py - e.y, this.px - e.x);
+          e.moveSpots = [-0.85, 0.85].map((da) => ({ ...this.clampRoom(e.x + Math.cos(a + da) * 34, e.y + Math.sin(a + da) * 34), r: 24 }));
+          this.setSt(e, 'wind');
+          this.teleCircle(e, e.moveSpots[0].x, e.moveSpots[0].y, 24, d.windupMs ?? 760);
+          if (e.tele) e.tele.spots = e.moveSpots;
+        }
+        return;
+      }
+
+      case 'split_cluster_orb': { // F5 starprism: 1 slow prism orb that splits into 4 mini-bolts
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 680)) {
+            const ang = Math.atan2(e.dy, e.dx), bsp = d.boltSpeed ?? 135;
+            this.bolts.push({
+              x: e.x, y: e.y, vx: Math.cos(ang) * bsp, vy: Math.sin(ang) * bsp, r: d.boltRadius ?? 7,
+              dmg: this.enemyDmg(e.type, bDmg()), fill: 0x102848, stroke: bStroke,
+              kind: 'split', age: 0, maxAge: 2.2, splitAt: 0.62,
+            });
+            e.fireCd = (d.fireCooldownMs ?? 2350) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 520)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 185);
+        if (los && e.fireCd <= 0 && dist < 300) {
+          aimAt(); this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], 240, 4, d.windupMs ?? 680);
+        }
+        return;
+      }
+
+      case 'constellation_3spot': { // F5 lexicon: 3-spot constellation strike markers around player
+        if (e.st === 'wind') {
+          if (e.stT >= (d.windupMs ?? 820)) {
+            for (const s of e.moveSpots ?? []) {
+              this.fxRing(s.x, s.y, 6, s.r, 260, 0x7cb8ff);
+              this.fxBurst(s.x, s.y, s.r, 0xf2d068);
+              if (Math.hypot(this.px - s.x, this.py - s.y) < s.r + this.tuning.player.size / 2) this.hurtPlayer(s.x, s.y, sDmg(), null);
+            }
+            e.moveSpots = undefined;
+            e.fireCd = (d.fireCooldownMs ?? 2650) * e.cdm;
+            this.setSt(e, 'rec');
+          }
+          return;
+        }
+        if (e.st === 'rec') { if (e.stT >= (d.recoverMs ?? 640)) this.setSt(e, 'move'); return; }
+        rangeKeep(d.preferredRangePx ?? 180);
+        if (los && e.fireCd <= 0 && dist < 320) {
+          const r = d.blastRadiusPx ?? 42, baseA = (e.pat++ * 1.1) + Math.atan2(this.py - e.y, this.px - e.x);
+          e.moveSpots = [0, 1, 2].map((i) => {
+            const a = baseA + (i * Math.PI * 2) / 3;
+            return { ...this.clampRoom(this.px + Math.cos(a) * 62, this.py + Math.sin(a) * 62), r };
+          });
+          this.setSt(e, 'wind');
+          this.teleCircle(e, e.moveSpots[0].x, e.moveSpots[0].y, r, d.windupMs ?? 820);
+          if (e.tele) e.tele.spots = e.moveSpots;
+        }
+        return;
+      }
+
+      default:
+        this.stepToward(e, los, sp * dt);
+        return;
+    }
+  }
+
   /** New enemy behaviours. Every dangerous move: visible red telegraph (>= 600 ms), locked direction, then a recovery window. */
   updateAi(e: Enemy, dtMs: number, dist: number, los: boolean): void {
     const d = e.def, dt = dtMs / 1000, sp = this.enemySpeed(e);
@@ -1840,8 +2481,57 @@ export class GameSim {
   updateBolts(dt: number): void {
     const half = this.tuning.player.size / 2;
     for (const b of [...this.bolts]) {
-      b.x += b.vx * dt; b.y += b.vy * dt;
-      let gone = this.solidAt(b.x, b.y);
+      b.age = (b.age ?? 0) + dt;
+      let gone = false;
+      if (b.kind === 'boomerang' && b.baseVx !== undefined && b.baseVy !== undefined) {
+        // Decelerate and curve back toward origin
+        const t = b.age;
+        const scale = 1 - t * 1.45;
+        b.vx = b.baseVx * scale;
+        b.vy = b.baseVy * scale;
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        if (t >= (b.maxAge ?? 1.5)) gone = true;
+      } else if (b.kind === 'zigzag' && b.baseVx !== undefined && b.baseVy !== undefined) {
+        const sp = Math.hypot(b.baseVx, b.baseVy) || 1;
+        const px = -b.baseVy / sp, py = b.baseVx / sp;
+        const w = Math.cos(b.age * (b.freq ?? 9.5)) * (b.amp ?? 135);
+        b.vx = b.baseVx + px * w; b.vy = b.baseVy + py * w;
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        gone = this.solidAt(b.x, b.y) || b.age >= (b.maxAge ?? 3.0);
+      } else if (b.kind === 'ricochet') {
+        const nx = b.x + b.vx * dt, ny = b.y + b.vy * dt;
+        if (this.solidAt(nx, ny)) {
+          if ((b.bounces ?? 0) > 0) {
+            const hitX = this.solidAt(nx, b.y), hitY = this.solidAt(b.x, ny);
+            if (hitX) b.vx = -b.vx;
+            if (hitY || !hitX) b.vy = -b.vy;
+            b.bounces = (b.bounces ?? 1) - 1;
+            b.x += b.vx * dt; b.y += b.vy * dt;
+          } else gone = true;
+        } else { b.x = nx; b.y = ny; }
+        if (b.age >= (b.maxAge ?? 3.2)) gone = true;
+      } else if (b.kind === 'split') {
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        if (b.age >= (b.splitAt ?? 0.62)) {
+          this.fxRing(b.x, b.y, 4, 24, 180, b.stroke);
+          for (let i = 0; i < 4; i++) this.enemyBolt(b.x, b.y, (i * Math.PI) / 2, 185, 4, b.dmg, b.stroke);
+          gone = true;
+        } else if (this.solidAt(b.x, b.y)) gone = true;
+      } else if (b.kind === 'mote') {
+        const d = Math.hypot(this.px - b.x, this.py - b.y) || 1;
+        b.vx += (((this.px - b.x) / d) * 90 - b.vx) * Math.min(1, dt * 2.5);
+        b.vy += (((this.py - b.y) / d) * 90 - b.vy) * Math.min(1, dt * 2.5);
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        if (b.age >= (b.maxAge ?? 1.35) || this.solidAt(b.x, b.y)) {
+          const br = b.blastR ?? 38;
+          this.fxRing(b.x, b.y, 6, br, 220, b.stroke);
+          if (Math.hypot(this.px - b.x, this.py - b.y) < br + half) this.hurtPlayer(b.x, b.y, b.dmg, null);
+          gone = true;
+        }
+      } else {
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        gone = this.solidAt(b.x, b.y);
+      }
       if (!gone && Math.abs(b.x - this.px) < half + b.r && Math.abs(b.y - this.py) < half + b.r) {
         if (this.hurtPlayer(b.x - b.vx * 0.05, b.y - b.vy * 0.05, b.dmg, null, b.fx)) gone = true;
       }
@@ -3328,11 +4018,11 @@ export class GameSim {
     const n = ev.kind === 'rain' ? 2 + ev.wave + Math.floor(this.floor / 2) : 4 + Math.floor(this.floor * 0.8);
     for (let i = 0; i < n; i++) {
       const p = this.freeSpot(rng, 130) ?? { x: (4 + (i % 3) * 7.5) * TILE, y: 3.5 * TILE };
-      const type = ev.kind === 'nest' ? (i % 3 === 2 ? 'inkblot' : 'worm') : this.rosterType(this.pickSpawn('extra', rng));
+      const type = ev.kind === 'nest' ? this.rosterType(this.pickSpawn('c', rng)) : this.rosterType(this.pickSpawn('extra', rng));
       this.spawnEnemy(type, p.x, p.y, 700);
       this.enemies[this.enemies.length - 1].summoned = true;
     }
-    if (ev.kind === 'nest' && this.enemies.length) { const e = this.enemies[this.enemies.length - 1]; if (e.type === 'worm') this.makeElite(e, 'thick'); }
+    if (ev.kind === 'nest' && this.enemies.length) { const e = this.enemies[this.enemies.length - 1]; this.makeElite(e, 'thick'); }
   }
 
   private challengeKill(): void {

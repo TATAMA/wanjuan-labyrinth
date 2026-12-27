@@ -481,3 +481,11 @@ M3(a) 實作後卡片共 **38 張**：
    - **第 5 層・館長的大圖書館**：抄寫員 `scribe`（`aimed_sniper_bolt` 精準狙墨）、星盤紙偶 `astrolabe`（`diagonal_x_burst` 斜向星芒爆）、金箔紙鶴 `gildedcrane`（`summon_paper_motes` 召喚爆紙鶴）、星紋稜鏡 `starprism`（`split_cluster_orb` 分裂星簇彈）、星典法書 `lexicon`（`constellation_3spot` 三星落陣）。
    - 全 25 種招式皆有明確紅色預警（單圈／多點星陣／中空雙環／扇形／雙軌平行線／方向線，≥ 620 ms），不鎖玩家操作；圖鑑新增第 5 頁「敵人」顯示全 5 層 25 種敵人名稱、招式名與說明。
 3. **驗證與截圖**：新增 `scripts/playtest-enemies-diversity.mjs`（17/17 PASS），並通過 `paper-border-check`（257/257）、`edge-check`、`playtest-m3j`（44/44）、`playtest-m3i`（47/47）、`playtest-m3f`（69/69）、`playtest-hud`（12/12）、`playtest-wheel`（11/11）、`playtest-cards`（52/52）、`playtest-m27-traps`（43/43）。截圖：`/workspace/wanjuan-labyrinth-shots-m3/dec27-enemies/`。
+
+### 6.10 使用者 2026-12-27：手機網頁觸控兼容版（同一網址、同一份程式）
+- 觸控模式：觸控優先裝置自動啟用（`(pointer: coarse)`，或有觸控且為手機尺寸／行動 UA）；`?mobile=1` 強制開啟、`?mobile=0` 強制關閉。桌機鍵盤／滑鼠完全不受影響。
+- 左側虛擬搖桿：固定底座＋區域內浮動底座，類比向量（輕推慢加速），放開／pointercancel／滑出畫面／blur／切換分頁都會歸零，不會卡住移動；支援與右側按鍵同時多點觸控。
+- 右側按鍵：攻擊（大鍵，按住連擊；滾輪選到卡片時改用該卡）、副攻／技（按住蓄力）、閃避、切換（等同滾輪單向循環 1→2→3→4）、Q 回血／E 提神（顯示數量）、互動（並可關閉面板）；左上小鍵：卡冊、背包、圖鑑、說明、全螢幕。
+- 手機自動瞄準：朝房內最近的存活敵人；附近沒有敵人時沿用搖桿最後的面向。手指點畫布不會搶走瞄準；真的滑鼠移動時仍用滑鼠瞄準。
+- 版面：橫向時半透明紙藝按鍵放在畫布左右留白；直向時畫布在上、下方為專屬操作區（不遮住遊戲畫面），並顯示可關閉的「橫向畫面更大」提示。viewport-fit=cover、禁止縮放、touch-action:none。觸控 UI 全部為羊皮紙／黃銅配色，零紅色。
+- 測試：`scripts/playtest-mobile.mjs`（`--live` 可測線上版）。

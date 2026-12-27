@@ -45,6 +45,7 @@ import { ProjGfx, proj, projX, projY, unproj, scaleAt, TOP, BOTTOM, KY, S_BACK, 
 /** Bottom HUD margin: rows moved from the room (y 428 / 464) into the strip below the room (room bottom = 480). */
 const HUD_ROW1 = 480 + 22, HUD_ROW2 = 480 + 62, HUD_DY1 = HUD_ROW1 - 428, HUD_DY2 = HUD_ROW2 - 464;
 import { MoveKeys } from '../view/moveKeys';
+import { mobileTouch } from '../view/mobileTouch';
 /** M3 3/4 view: how far (px) an interior obstacle's papercraft art may rise above its own cells (it fades when anything is behind it). */
 const PIECE_RISE = 40;
 import { SpritePool } from '../view/phaser2d/SpritePool';
@@ -194,6 +195,11 @@ export class GameScene extends Phaser.Scene {
   private dioramaShadowGfx!: Phaser.GameObjects.Graphics;
   private dioramaInnerSlots: ReturnType<typeof setPieceSlots> = [];
   private moveKeys!: MoveKeys;
+  /** Mobile touch mode: analog joystick vector + whether a real mouse has aimed (then mouse aim wins over auto-aim). */
+  private touchMove = { x: 0, y: 0 };
+  private realMouseAim = false;
+  private touchAutoAimTarget: number | null = null;
+  private touchCursor: { x: number; y: number } | null = null;
   private spaceByPhaser = 0;
   private wheelSel = 0; private wheelAcc = 0; private wheelLock = false; private wheelLast = -1e9; private wheelSteps = 0;
   private wheelWeaponBg!: Phaser.GameObjects.Rectangle; private wheelWeaponIcon!: Phaser.GameObjects.Graphics;
@@ -502,6 +508,15 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-Z', queueAttack);
     // mouse: moving = aim (full 360°); left button = attack; holding it repeats at the cooldown (tuning.attack.holdRepeat)
     const readCursor = (p: Phaser.Input.Pointer) => {
+      // mobile: a finger on the canvas still positions the cursor for panel / pickup hit tests, but never takes over aiming
+      if (mobileTouch.enabled && p.wasTouch) {
+        const w = this.cameras.main.getWorldPoint(p.x, p.y);
+        const u = this.sim.isPaused() ? { x: w.x, y: w.y } : unproj(w.x, w.y);
+        this.touchCursor = { x: u.x, y: u.y };
+        if (this.sim.isPaused()) this.sim.cursorWorld = { x: u.x, y: u.y };
+        return;
+      }
+      if (mobileTouch.enabled) this.realMouseAim = true;
       const w = this.cameras.main.getWorldPoint(p.x, p.y);
       // 3/4 view: panels are flat 2D (screen coords); in play the pointer is mapped back onto the tilted floor (exact inverse)
       const u = this.sim.isPaused() ? { x: w.x, y: w.y } : unproj(w.x, w.y);
@@ -637,6 +652,7 @@ export class GameScene extends Phaser.Scene {
 
     this.sim.restart();
     this.moveKeys = new MoveKeys();
+    if (mobileTouch.enabled) this.setupMobileTouch();
     drawHudTray(this.add.graphics().setDepth(19), HUD_STRIP);
     // bookmark-tab / paper-card frames behind the HUD slots (depth < 20: decoration only)
     const slotG = this.add.graphics().setDepth(19.7);
@@ -666,9 +682,82 @@ export class GameScene extends Phaser.Scene {
     this.publish(true);
   }
 
+  /** Mobile auto-aim: nearest active living enemy in the room; none -> aim follows the facing (last joystick direction). */
+  private updateTouchAutoAim(): void {
+    if (this.realMouseAim || this.sim.isPaused()) return;
+    let best: { id: number; x: number; y: number } | null = null, bd = Infinity;
+    for (const e of this.sim.enemies) {
+      if (e.hp <= 0 || e.spawnLeft > 0) continue;
+      const d = Math.hypot(e.x - this.sim.px, e.y - this.sim.py);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (best && bd > 1) {
+      this.sim.cursorWorld = { x: best.x, y: best.y };
+      this.sim.mouseSeen = true;
+      this.touchAutoAimTarget = best.id;
+    } else {
+      this.sim.mouseSeen = false;
+      this.touchAutoAimTarget = null;
+    }
+  }
+
+  private setupMobileTouch(): void {
+    const buf = () => Math.max(this.sim.tuning.dodge.inputBufferMs, 1);
+    const sim = this.sim;
+    mobileTouch.attach({
+      move: (x, y) => { this.touchMove = { x, y }; },
+      attack: (down) => {
+        if (!down) { sim.mouseDown = false; return; }
+        if (sim.dead || sim.won) { sim.restart(); return; }
+        if (sim.isPaused()) return;
+        this.updateTouchAutoAim();
+        if (this.wheelSel > 0) { sim.useCard(this.wheelSel - 1); return; }
+        sim.mouseDown = true;
+        sim.attackBuffer = buf();
+      },
+      secondary: (down) => {
+        if (!down) { sim.rightDown = false; return; }
+        if (sim.dead || sim.isPaused()) return;
+        this.updateTouchAutoAim();
+        sim.rightDown = true; sim.secBuffer = buf();
+      },
+      dodge: () => {
+        if (sim.isPaused()) return;
+        if (sim.dead || sim.won) { sim.restart(); return; }
+        sim.dodgeBuffer = buf();
+      },
+      cycle: () => { if (sim.isPaused() || sim.dead || sim.won) return; this.cycleWheel(); },
+      potion: (kind) => {
+        if (sim.choice.open || sim.bagOpen || sim.tabOpen || sim.codexOpen) return;
+        sim.usePotion(kind);
+      },
+      interact: () => {
+        if (sim.pickupOffer) { sim.leavePickup(); return; }
+        if (sim.choice.open) { this.confirmChoice(); return; }
+        if (sim.edictOpen || sim.eventOpen) { this.closeExpansionPanels(); return; }
+        if (sim.tabOpen || sim.codexOpen || sim.bagOpen || sim.pocketOpen) { this.togglePanel(null); return; }
+        if (sim.dead || sim.won) { sim.restart(); return; }
+        sim.interact();
+      },
+      panel: (which) => { if (sim.pickupOffer) return; this.togglePanel(which); },
+      help: () => { if (this.startHintAvailable()) this.startHintClosed = !this.startHintClosed; },
+      status: () => ({ hpPotions: sim.bag.count('hp'), staminaPotions: sim.bag.count('stamina'), wheelSel: this.wheelSel, paused: sim.isPaused() }),
+    }, () => this.scale.refresh());
+    (window as unknown as { __MOBILE_TEST__?: unknown }).__MOBILE_TEST__ = {
+      enabled: true, portrait: () => mobileTouch.isPortrait(), vector: () => mobileTouch.vector(),
+      autoAimTarget: () => this.touchAutoAimTarget, realMouseAim: () => this.realMouseAim, touchMove: () => ({ ...this.touchMove }),
+    };
+  }
+
   update(_time: number, deltaMs: number): void {
     // host input -> sim (raw axes; the sim normalises, the bot overrides)
     this.sim.keyDir = this.moveKeys.dir();
+    if (mobileTouch.enabled) {
+      const k = this.sim.keyDir;
+      if (k.x === 0 && k.y === 0 && (this.touchMove.x !== 0 || this.touchMove.y !== 0)) this.sim.keyDir = { ...this.touchMove };
+      this.sim.analogInput = true;
+      this.updateTouchAutoAim();
+    }
     // Space fallback: the same window-level tracker sees Space even if Phaser's keyboard plugin dropped the event
     // (it ignores events whose defaultPrevented is set). Phaser's own handler stays; a press seen by both counts once.
     const sp = this.moveKeys.takeSpacePresses();

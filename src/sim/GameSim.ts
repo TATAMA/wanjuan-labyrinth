@@ -48,6 +48,8 @@ export class GameSim {
   readonly bus = new EventBus();
   /** Host input: normalised key direction (the bot overrides it). */
   keyDir = { x: 0, y: 0 };
+  /** Mobile touch mode only: keyDir may carry an analog joystick vector (length < 1). */
+  analogInput = false;
 
   constructor(tuning: Tuning) { this.tuning = tuning; }
 
@@ -951,6 +953,7 @@ export class GameSim {
     if (this.botOn) return { ...this.botDir };
     const x = this.keyDir.x, y = this.keyDir.y;   // host input: -1 / 0 / +1 per axis (raw keys, not normalised)
     const len = Math.hypot(x, y);
+    if (this.analogInput && len > 0 && len < 1) return { x, y };   // mobile joystick: partial tilt = slower acceleration
     return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
   }
 

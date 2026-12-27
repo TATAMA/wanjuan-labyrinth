@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <!-- GitHub Pages caches HTML for 10 min; ask the browser to revalidate so a new hashed bundle is picked up. -->
     <meta http-equiv="Cache-Control" content="no-cache, must-revalidate" />
     <meta name="build" content="__BUILD_ID__" />
@@ -18,6 +18,7 @@
       #topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; text-align: center; pointer-events: none;
         font-size: 12px; line-height: 1.3; padding: 3px 8px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #topbar b { font-size: 14px; letter-spacing: 3px; margin-right: 10px; }
+      html, body { overscroll-behavior: none; }
       @media (max-height: 520px), (max-width: 560px) { #topbar .controls { display: none; } }
     </style>
   </head>

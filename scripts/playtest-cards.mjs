@@ -436,6 +436,7 @@ try {
   await sleep(700);
   await H((g) => { const p = window.__GAME_STATE__.player; g.teleportEnemy(p.x, p.y); });
   await page.waitForFunction(() => window.__GAME_STATE__.player.dead, null, { polling: 'raf', timeout: 3000 }).catch(() => {});
+  await sleep(800);   // 2026-12-27: end screens ignore restart input during a 650 ms grace period
   await page.keyboard.press('Enter');
   await sleep(150);
   s = await S();

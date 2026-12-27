@@ -332,3 +332,30 @@ export function drawTreasurePage(g: G, x: number, y: number, now = 0): void {
   line(g, { x: x + 9 - f, y: yy - 12 + f }, { x: x + 9, y: yy - 12 + f }, 0.7, PC.pageShade, 1);
   for (let i = 0; i < 4; i++) line(g, { x: x - 6, y: yy - 5 + i * 4.5 }, { x: x + 6, y: yy - 5 + i * 4.5 }, 1, PC.sepia, 0.75);
 }
+
+/** 2026-12-27: exit stairs as a layered papercraft stair block (was a flat dark square with lines, read as a black tile).
+ *  Closed (boss alive): muted walnut steps under a folded paper seal. Open: warm lit steps with brass edges. */
+export function drawExitStairs(g: G, x: number, y: number, open: boolean): void {
+  groundShadow(g, x, y + 15, 40, 11, 0.32);
+  const cream = PC.paper, side = open ? PC.walnutDk : 0x3b2d24, top = open ? PC.walnutLt : 0x5a4636;
+  // base block thickness (front face)
+  paperShape(g, [{ x: x - 17, y: y - 12 }, { x: x + 17, y: y - 12 }, { x: x + 17, y: y + 16 }, { x: x - 17, y: y + 16 }], cream, { border: 1.8 });
+  // four steps descending toward the viewer, each a top face + a short riser
+  for (let i = 0; i < 4; i++) {
+    const y0 = y - 11 + i * 6.2, inset = 3 + (3 - i) * 1.2;
+    poly(g, [{ x: x - 16 + inset, y: y0 }, { x: x + 16 - inset, y: y0 }, { x: x + 16 - inset, y: y0 + 4.2 }, { x: x - 16 + inset, y: y0 + 4.2 }], top, 1);
+    poly(g, [{ x: x - 16 + inset, y: y0 + 4.2 }, { x: x + 16 - inset, y: y0 + 4.2 }, { x: x + 16 - inset, y: y0 + 6.0 }, { x: x - 16 + inset, y: y0 + 6.0 }], side, 1);
+    g.lineStyle(1, open ? PC.goldLt : PC.pageShade, open ? 0.95 : 0.55).lineBetween(x - 16 + inset, y0 + 0.5, x + 16 - inset, y0 + 0.5);
+  }
+  // side rails
+  poly(g, [{ x: x - 17, y: y - 14 }, { x: x - 13, y: y - 14 }, { x: x - 13, y: y + 15 }, { x: x - 17, y: y + 15 }], cream, 1);
+  poly(g, [{ x: x + 13, y: y - 14 }, { x: x + 17, y: y - 14 }, { x: x + 17, y: y + 15 }, { x: x + 13, y: y + 15 }], PC.paper2, 1);
+  if (open) {
+    g.fillStyle(PC.goldLt, 0.22).fillEllipse(x, y + 2, 40, 30);
+  } else {
+    // folded paper seal across the steps while the guardian still stands
+    paperShape(g, [{ x: x - 9, y: y - 4 }, { x: x + 9, y: y - 4 }, { x: x + 9, y: y + 8 }, { x: x - 9, y: y + 8 }], PC.parchment, { border: 1.4 });
+    g.lineStyle(1.2, PC.sepia, 0.9).lineBetween(x - 5, y + 2, x + 5, y + 2);
+    g.lineStyle(1.2, PC.sepia, 0.9).strokeCircle(x, y + 2, 3.2);
+  }
+}

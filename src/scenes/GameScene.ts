@@ -32,7 +32,7 @@ import { artKey, EMPTY_MANIFEST, type AssetManifest } from '../view/manifest';
 import { ProjectileLayer2D, Renderer2D } from '../view/phaser2d/Renderer2D';
 import { floorTheme } from '../view/floorThemes';
 import { Ambient, drawDecor, drawSmoothRoom, hashPick, setPieceSlots } from '../view/roomDecor';
-import { PC, drawTreasurePage, drawCardDrop, drawFlyingBook, drawInkBall, drawInkDart, drawInkPool, drawLandingMark, drawPaperRing, drawPedestal, drawShieldJacket, drawWeaponProp, groundShadow, paperShape, paperStroke } from '../view/papercraftProps';
+import { PC, drawExitStairs, drawTreasurePage, drawCardDrop, drawFlyingBook, drawInkBall, drawInkDart, drawInkPool, drawLandingMark, drawPaperRing, drawPedestal, drawShieldJacket, drawWeaponProp, groundShadow, paperShape, paperStroke } from '../view/papercraftProps';
 import { dioramaTheme, drawDioramaBackdrop, drawDioramaEntityShadows, drawDioramaFloorLayer, drawDioramaFrontLip, drawDioramaWallLayer, type DioramaRoomInfo, type ShadowEntity } from '../view/dioramaStage';
 import { drawTrapSkin, drawBigShallowPool, drawBigTrap } from '../view/trapSkins';
 import { TRAP_SKINS } from '../dungeon/traps';
@@ -200,12 +200,20 @@ export class GameScene extends Phaser.Scene {
   private realMouseAim = false;
   private touchAutoAimTarget: number | null = null;
   private touchCursor: { x: number; y: number } | null = null;
+  /** End screens (death / victory): time the current end screen (or the moment the victory reward was confirmed) started. */
+  private endScreenAt = -1;
+  private endWasShown = false;
+  private endChoiceWasOpen = false;
+  private restartBtns: Phaser.GameObjects.Container[] = [];
+  private static readonly END_GRACE_MS = 650;
+  private static readonly CLEAR_CHOICE_GRACE_MS = 650;
   private spaceByPhaser = 0;
   private wheelSel = 0; private wheelAcc = 0; private wheelLock = false; private wheelLast = -1e9; private wheelSteps = 0;
   private wheelWeaponBg!: Phaser.GameObjects.Rectangle; private wheelWeaponIcon!: Phaser.GameObjects.Graphics;
   private wheelSelText!: Phaser.GameObjects.Text; private wheelMark!: Phaser.GameObjects.Graphics; private wheelIconFor = '';
   private wheelPop: Phaser.GameObjects.Container | null = null; private wheelPopT = 0;
   private pieceImgs: Phaser.GameObjects.Image[] = [];
+  private exitStairsDrawn = false;
   private fadePieces: Phaser.GameObjects.Image[] = [];
   private trapSkinGfx!: Phaser.GameObjects.Graphics;
   private decorLights: Array<{ x: number; y: number; kind: 'lamp' | 'candle' }> = [];
@@ -368,7 +376,8 @@ export class GameScene extends Phaser.Scene {
     const ovTitle = this.add.text(400, 200, 'SWALLOWED BY INK', { fontFamily: 'monospace', fontSize: '40px', color: '#e0a060', fontStyle: 'bold' }).setOrigin(0.5);
     const ovSub = this.add.text(400, 250, 'YOU DIED', { fontFamily: 'monospace', fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
     const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: 'monospace', fontSize: '16px', color: '#cfc3a0' }).setOrigin(0.5);
-    this.deathOverlay = this.add.container(0, 0, [ovBg, ovCard, ovTitle, ovSub, ovHint]).setDepth(45).setVisible(false);
+    this.deathOverlay = this.add.container(0, 0, [ovBg, ovCard, ovTitle, ovSub, ovHint, this.makeRestartButton(400, 300)]).setDepth(45).setVisible(false);
+    ovHint.setVisible(false);
     const vBg = this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.82);
     const vCard = this.add.graphics();
     paperSheet(vCard, 130, 92, 540, 320, UI.boardIn, { r: 6, border: 5, shadow: 6, fold: 24 });
@@ -377,7 +386,8 @@ export class GameScene extends Phaser.Scene {
     const vSub = this.add.text(400, 188, '館長倒下了，你帶著書頁走出了萬卷迷城', { fontFamily: FONT, fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
     this.victoryText = this.add.text(400, 270, '', { fontFamily: FONT, fontSize: '17px', color: '#cfc3a0', align: 'center', lineSpacing: 6 }).setOrigin(0.5);
     const vHint = this.add.text(400, 380, 'Enter / Space：再來一局（指定口袋與圖鑑會保留）', { fontFamily: FONT, fontSize: '17px', color: '#7fffd4' }).setOrigin(0.5);
-    this.victoryUi = this.add.container(0, 0, [vBg, vCard, vTitle, vSub, this.victoryText, vHint]).setDepth(46).setVisible(false);
+    this.victoryUi = this.add.container(0, 0, [vBg, vCard, vTitle, vSub, this.victoryText, vHint, this.makeRestartButton(400, 378)]).setDepth(46).setVisible(false);
+    vHint.setVisible(false);
     this.secHud = this.add.text(792, 474 + HUD_DY2, '', { fontFamily: FONT, fontSize: '13px', color: '#e8d9a8', backgroundColor: '#2e2016cc' }).setOrigin(1, 1).setPadding(4, 1, 4, 1).setDepth(20);
 
     this.stLabel = this.add.text(12, 19, '體力', { fontFamily: FONT, fontSize: '11px', color: '#cfc3a0' }).setDepth(20);
@@ -466,8 +476,9 @@ export class GameScene extends Phaser.Scene {
     const buf = () => Math.max(this.sim.tuning.dodge.inputBufferMs, 1);
     kb.on('keydown-SPACE', (e: KeyboardEvent) => {
       this.spaceByPhaser++;
-      if (e.repeat || this.sim.isPaused()) return;
-      if (this.sim.dead || this.sim.won) { this.sim.restart(); return; }
+      if (e.repeat) return;
+      if (this.sim.dead || this.sim.won) { this.tryEndRestart(); return; }
+      if (this.sim.isPaused()) return;
       this.sim.dodgeBuffer = buf();
     });
     kb.on('keydown-SHIFT', (e: KeyboardEvent) => { if (!e.repeat && !this.sim.dead && !this.sim.isPaused()) this.sim.dodgeBuffer = buf(); });
@@ -532,6 +543,12 @@ export class GameScene extends Phaser.Scene {
         if (p.button === 0 && this.startHintVisible() && this.inRect(w, this.hintCloseRect)) { this.startHintClosed = true; return; }
         if (p.button === 0 && this.startHintChipVisible() && this.inRect(w, this.hintChipRect)) { this.startHintClosed = false; return; }
       }
+      if ((this.sim.dead || this.sim.won) && !this.sim.choice.open) {
+        const w = this.cameras.main.getWorldPoint(p.x, p.y);
+        const cy = this.sim.won ? 378 : 300;
+        if (p.button === 0 && this.inRect(w, this.restartBtnRect(cy))) this.tryEndRestart();
+        return;
+      }
       if (this.sim.isPaused()) {
         if (this.sim.pickupOffer) { if (p.button === 0) this.pickupClick(); return; }
         if (this.sim.bagOpen) { this.bagPointer(p.button); return; }
@@ -566,7 +583,7 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-F3', toggleDebug);
     kb.on('keydown-BACKTICK', toggleDebug);
     kb.on('keydown-F2', (e: KeyboardEvent) => { if (!e.repeat) this.reloadTuning(); });
-    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (e.repeat) return; if (this.sim.choice.open) { this.confirmChoice(); return; } if (this.sim.dead || this.sim.won) this.sim.restart(); });
+    kb.on('keydown-ENTER', (e: KeyboardEvent) => { if (e.repeat) return; if (this.sim.choice.open) { this.confirmChoice(); return; } if (this.sim.dead || this.sim.won) this.tryEndRestart(); });
     kb.addCapture('ENTER');
 
     window.__GAME_TEST__ = {
@@ -595,7 +612,7 @@ export class GameScene extends Phaser.Scene {
       dropItem: (id, x, y) => { this.sim.itemDrops.push({ roomId: this.sim.roomId, x, y, itemId: id }); },
       dropCard: (id: string, x: number, y: number) => { this.sim.drops.push({ roomId: this.sim.roomId, x, y, cardId: id }); },
       roomGrid: () => this.sim.grid.map((r) => r.join('')),
-      decorPieces: () => this.pieceImgs.map((im) => ({ key: im.texture.key, px: im.x, dw: im.displayWidth, ox: im.originX, ...(im.getData('simBounds') as { x: number; y: number; w: number; h: number }) })),
+      exitStairsDrawn: () => this.exitStairsDrawn, pieceVisibility: () => this.pieceImgs.map((im) => ({ key: im.texture.key, visible: im.visible, alpha: im.alpha })), decorPieces: () => this.pieceImgs.map((im) => ({ key: im.texture.key, px: im.x, dw: im.displayWidth, ox: im.originX, ...(im.getData('simBounds') as { x: number; y: number; w: number; h: number }) })),
       useSlot: (i) => this.sim.useHotkey(i),
       assignSlot: (i, id) => { this.sim.hotbar[i] = id; },
       openBag: () => this.togglePanel('bag'),
@@ -682,6 +699,39 @@ export class GameScene extends Phaser.Scene {
     this.publish(true);
   }
 
+  /** Papercraft restart button drawn on the death / victory overlays. */
+  private makeRestartButton(cx: number, cy: number): Phaser.GameObjects.Container {
+    const g = this.add.graphics();
+    paperSheet(g, -90, -19, 180, 38, 0xd9a441, { r: 6, border: 3, shadow: 3 });
+    const t = this.add.text(0, 0, '再來一局', { fontFamily: FONT, fontSize: '18px', color: '#2a1a08', fontStyle: 'bold' }).setOrigin(0.5);
+    const c = this.add.container(cx, cy, [g, t]);
+    this.restartBtns.push(c);
+    return c;
+  }
+
+  private restartBtnRect(cy: number) { return { x: 400 - 90, y: cy - 19, w: 180, h: 38 }; }
+
+  /** Restart from an end screen only when no reward selection is pending and after a short grace period. */
+  private tryEndRestart(): boolean {
+    if (!(this.sim.dead || this.sim.won) || this.sim.choice.open) return false;
+    if (this.endScreenAt < 0 || this.time.now - this.endScreenAt < GameScene.END_GRACE_MS) return false;
+    this.sim.restart();
+    return true;
+  }
+
+  private trackEndScreen(): void {
+    const end = this.sim.dead || this.sim.won;
+    if (end && !this.endWasShown) this.endScreenAt = this.time.now;
+    if (end && this.sim.won && this.endChoiceWasOpen && !this.sim.choice.open) this.endScreenAt = this.time.now;
+    if (!end) this.endScreenAt = -1;
+    this.endWasShown = end;
+    this.endChoiceWasOpen = end && this.sim.choice.open;
+    for (const b of this.restartBtns) {
+      const ready = end && !this.sim.choice.open && this.endScreenAt >= 0 && this.time.now - this.endScreenAt >= GameScene.END_GRACE_MS;
+      b.setAlpha(ready ? 1 : 0.55);
+    }
+  }
+
   /** Mobile auto-aim: nearest active living enemy in the room; none -> aim follows the facing (last joystick direction). */
   private updateTouchAutoAim(): void {
     if (this.realMouseAim || this.sim.isPaused()) return;
@@ -708,7 +758,8 @@ export class GameScene extends Phaser.Scene {
       move: (x, y) => { this.touchMove = { x, y }; },
       attack: (down) => {
         if (!down) { sim.mouseDown = false; return; }
-        if (sim.dead || sim.won) { sim.restart(); return; }
+        if (sim.choice.open) return;   // victory reward pending: never restart / skip
+        if (sim.dead || sim.won) { this.tryEndRestart(); return; }
         if (sim.isPaused()) return;
         this.updateTouchAutoAim();
         if (this.wheelSel > 0) { sim.useCard(this.wheelSel - 1); return; }
@@ -722,8 +773,9 @@ export class GameScene extends Phaser.Scene {
         sim.rightDown = true; sim.secBuffer = buf();
       },
       dodge: () => {
+        if (sim.choice.open) return;
+        if (sim.dead || sim.won) { this.tryEndRestart(); return; }
         if (sim.isPaused()) return;
-        if (sim.dead || sim.won) { sim.restart(); return; }
         sim.dodgeBuffer = buf();
       },
       cycle: () => { if (sim.isPaused() || sim.dead || sim.won) return; this.cycleWheel(); },
@@ -733,10 +785,10 @@ export class GameScene extends Phaser.Scene {
       },
       interact: () => {
         if (sim.pickupOffer) { sim.leavePickup(); return; }
-        if (sim.choice.open) { this.confirmChoice(); return; }
+        if (sim.choice.open) return;   // card rewards need the explicit confirm button (no accidental confirm)
         if (sim.edictOpen || sim.eventOpen) { this.closeExpansionPanels(); return; }
         if (sim.tabOpen || sim.codexOpen || sim.bagOpen || sim.pocketOpen) { this.togglePanel(null); return; }
-        if (sim.dead || sim.won) { sim.restart(); return; }
+        if (sim.dead || sim.won) { this.tryEndRestart(); return; }
         sim.interact();
       },
       panel: (which) => { if (sim.pickupOffer) return; this.togglePanel(which); },
@@ -762,13 +814,14 @@ export class GameScene extends Phaser.Scene {
     // (it ignores events whose defaultPrevented is set). Phaser's own handler stays; a press seen by both counts once.
     const sp = this.moveKeys.takeSpacePresses();
     if (sp > 0 && this.spaceByPhaser === 0) {
-      if (this.sim.dead || this.sim.won) this.sim.restart();
+      if (this.sim.dead || this.sim.won) this.tryEndRestart();
       else if (!this.sim.isPaused()) this.sim.dodgeBuffer = Math.max(this.sim.tuning.dodge.inputBufferMs, 1);
     }
     this.spaceByPhaser = 0;
     if (this.wheelSel > 0 && !this.sim.cardHot[this.wheelSel - 1]) this.wheelSel = 0;   // selected card used up -> back to the weapon
     if (this.wheelSel > 0) this.sim.mouseDown = false;                                   // holding the button must not swing the weapon while a card is selected   // own code-based tracker (src/view/moveKeys.ts): lost keyups can no longer stick a direction
     this.frameCount++;
+    this.trackEndScreen();
     this.present(this.sim.step(deltaMs), Math.min(deltaMs, 50));
   }
 
@@ -1049,7 +1102,7 @@ export class GameScene extends Phaser.Scene {
     return this.textures.exists(k) ? k : null;
   }
 
-  private choiceInGrace(): boolean { return this.time.now - this.choiceOpenedAt < GameScene.CHOICE_GRACE_MS; }
+  private choiceInGrace(): boolean { return this.time.now - this.choiceOpenedAt < (this.sim.choice.source === 'clear' ? GameScene.CLEAR_CHOICE_GRACE_MS : GameScene.CHOICE_GRACE_MS); }
 
   private selectChoice(i: number): void {
     if (!this.sim.choice.open || i < 0 || i >= this.sim.choice.offers.length) return;
@@ -2112,6 +2165,24 @@ export class GameScene extends Phaser.Scene {
     b.setScale(k).setAlpha(t > 420 ? 1 - (t - 420) / 180 : 1).setPosition(this.sim.px, this.sim.py - 34 - 8 * Math.min(1, t / 600));
   }
 
+  /** Procedural papercraft obstacle (stacked paper blocks with a cream edge) used only when set-piece textures are missing. */
+  private fallbackPieceKey(fl: number): string {
+    const key = `wj-fallback-piece-${fl}`;
+    if (this.textures.exists(key)) return key;
+    const th = floorTheme(this.sim.mode, this.sim.floor);
+    const g = this.make.graphics({ x: 0, y: 0 }, false);
+    const W = 96, H = 84;
+    g.fillStyle(0x07040a, 0.25).fillEllipse(W / 2 + 4, H - 6, W - 8, 14);
+    g.fillStyle(0xf1e9d6, 1).fillRoundedRect(6, 8, W - 12, H - 16, 6);
+    g.fillStyle(th.wall, 1).fillRoundedRect(10, 12, W - 20, H - 26, 4);
+    g.fillStyle(th.rim, 1).fillRect(10, 12, W - 20, 10);
+    g.lineStyle(2, 0xf4efe2, 0.9).strokeRoundedRect(6, 8, W - 12, H - 16, 6);
+    for (let k = 1; k < 3; k++) { g.lineStyle(1.5, 0x000000, 0.25).lineBetween(12, 22 + k * 16, W - 12, 22 + k * 16); }
+    g.generateTexture(key, W, H);
+    g.destroy();
+    return key;
+  }
+
   private drawRoom(): void {
     const g = this.roomGfx.clear();
     const th = floorTheme(this.sim.mode, this.sim.floor);   // M3(c): 5 floor themes, floor 1 darkest
@@ -2127,14 +2198,14 @@ export class GameScene extends Phaser.Scene {
     } else this.floorTex?.setVisible(false);
     for (const im of this.pieceImgs) im.destroy();
     this.pieceImgs = []; this.fadePieces = []; this.dioramaInnerSlots = [];
-    if (fent && fl) {
-      const names = Object.keys(fent.poses ?? {}).filter((n) => !n.startsWith('tex-') && this.textures.exists(artKey(fent.poses![n])));
+    if (fl) {
+      const names = Object.keys(fent?.poses ?? {}).filter((n) => !n.startsWith('tex-') && this.textures.exists(artKey(fent!.poses![n])));
       const tint = fl === 1 ? 0xc8beb4 : 0xffffff;   // floor 1 stays the darkest version
       const allSlots = setPieceSlots(this.sim.grid, TILE, WALL, this.sim.roomId * 13 + fl);
       this.dioramaInnerSlots = allSlots.filter((s) => s.inner);
       allSlots.forEach((sl, i) => {
-        if (!names.length) return;
-        const key = artKey(fent.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]);
+        // never leave an obstacle as a bare dark square: if the floor's set-piece art is unavailable, draw a papercraft fallback piece
+        const key = names.length ? artKey(fent!.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]) : this.fallbackPieceKey(fl);
         // 3/4 view: the object's footprint is its wall cells (bottom edge = the rectangle's bottom); interior obstacles rise up to
         // PIECE_RISE px above their cells and are drawn over characters (depth 5.5) but fade whenever anything is behind them
         const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h + 2, key).setOrigin(0.5, 1).setDepth(sl.inner ? 5.5 : 1).setTint(tint);
@@ -2158,6 +2229,7 @@ export class GameScene extends Phaser.Scene {
       this.signLabels.push(this.add.text(ped.x, ped.y + 24 + stag, this.sim.weaponName(ped.weapon), { fontFamily: FONT, fontSize: '11px', color: '#f4ecd0', backgroundColor: '#120c1ccc' }).setOrigin(0.5).setPadding(2, 0, 2, 0).setDepth(3).setData('vp', 'sign'));
     }
     // props: treasure page + exit stairs
+    this.exitStairsDrawn = false;
     if (this.sim.mode === 'dungeon') {
       const node = this.sim.layout.rooms[this.sim.roomId];
       const tp = this.sim.findMarker('T');
@@ -2167,9 +2239,7 @@ export class GameScene extends Phaser.Scene {
       const xp = this.sim.findMarker('X');
       if (xp && node.type === 'exit') {
         const open = this.sim.cleared.has(this.sim.roomId);
-        p.fillStyle(open ? 0x0c0814 : 0x2a2238, 1).fillRect(xp.x - 16, xp.y - 16, 32, 32);
-        for (let i = 0; i < 4; i++) p.fillStyle(open ? 0x6b5a3a : 0x3a3248, 1).fillRect(xp.x - 14 + i * 2, xp.y - 12 + i * 7, 28 - i * 4, 4);
-        p.lineStyle(2, open ? 0xf4d35e : 0x5a5070, 1).strokeRect(xp.x - 16, xp.y - 16, 32, 32);
+        drawExitStairs(p, xp.x, xp.y, open); this.exitStairsDrawn = true;   // 2026-12-27: papercraft stairs instead of a flat dark square
       }
     }
     this.drawDoors();

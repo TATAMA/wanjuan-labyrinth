@@ -281,6 +281,162 @@ try {
     check(P('zero page / console errors'), errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
+  // ================= 2026-12-27 phone playtest fixes =================
+  const FIX = process.env.FIX_SHOTS ?? '/workspace/wanjuan-labyrinth-shots-m3/dec27-mobile-fix';
+  mkdirSync(FIX, { recursive: true });
+  const modes = [
+    ['desktop', { viewport: { width: 1366, height: 768 } }, '?mobile=0'],
+    ['mobile-landscape', { viewport: { width: 915, height: 412 }, hasTouch: true, isMobile: true }, '?mobile=1'],
+    ['mobile-portrait', { viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true }, '?mobile=1'],
+  ];
+  for (const [label, opts, q] of modes) {
+    const { ctx, page, errors, cdp } = await open(opts, q);
+    const P = (n) => `${label} fix: ${n}`;
+    const mobile = label !== 'desktop';
+    await closeHint(page, cdp);
+    await combat(page);
+    const joy = mobile ? await rectOf(page, '.wj-joy') : null;
+    const startMove = async (dx, dy) => {
+      if (mobile) { await touch(cdp, 'touchStart', [{ x: joy.cx, y: joy.cy, id: 1 }]); await touch(cdp, 'touchMove', [{ x: joy.cx + dx * 45, y: joy.cy + dy * 45, id: 1 }]); }
+      else await page.keyboard.down(dy > 0 ? 'KeyS' : dy < 0 ? 'KeyW' : dx > 0 ? 'KeyD' : 'KeyA');
+    };
+    const turnMove = async (dx, dy) => {
+      if (mobile) await touch(cdp, 'touchMove', [{ x: joy.cx + dx * 45, y: joy.cy + dy * 45, id: 1 }]);
+      else { for (const k of ['KeyS', 'KeyW', 'KeyA', 'KeyD']) await page.keyboard.up(k); await page.keyboard.down(dy > 0 ? 'KeyS' : 'KeyW'); }
+    };
+    const stopMove = async () => { if (mobile) await touch(cdp, 'touchEnd', []); else for (const k of ['KeyS', 'KeyW', 'KeyA', 'KeyD']) await page.keyboard.up(k); };
+    const sample = async (ms) => {
+      await page.evaluate(() => { window.__s = []; window.__rec = true; let lf = -1; const f = (t) => { const s = window.__GAME_STATE__; if (s.frame !== lf) { lf = s.frame; window.__s.push([t, s.player.x, s.player.y, s.frame, Math.hypot(s.player.vx, s.player.vy)]); } if (window.__rec) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      await sleep(ms);
+      return page.evaluate(() => { window.__rec = false; return window.__s; });
+    };
+    // 1. speed consistency while holding down
+    await H(page, (g) => { g.clearEnemies(); g.clearTraps(); g.god(true); g.teleportPlayer(400, 90); }); await sleep(250);
+    await startMove(0, 1);
+    const smp = await sample(1100);
+    await stopMove(); await sleep(300);
+    // distance advanced per rendered game frame, normalised by the average frame time (rAF timestamps jitter under software GL)
+    const frames = smp.length > 1 ? (smp[smp.length - 1][0] - smp[0][0]) / (smp[smp.length - 1][3] - smp[0][3]) : 16.7;
+    const speeds = [];
+    for (let i = 1; i < smp.length; i++) {
+      const df = smp[i][3] - smp[i - 1][3];
+      if (df <= 0) continue;
+      speeds.push({ t: smp[i][0] - smp[0][0], v: Math.hypot(smp[i][1] - smp[i - 1][1], smp[i][2] - smp[i - 1][2]) / df / (frames / 1000), dy: smp[i][2] - smp[i - 1][2], vel: smp[i][4] });
+    }
+    // cruising window: after 250 ms (past any ramp) until the player stops moving (wall) or sampling ends
+    const cruise = [];
+    for (const s of speeds) { if (s.t < 250) continue; if (s.dy < 0.2) break; cruise.push(s.vel); }
+    const mean = cruise.reduce((a, b) => a + b, 0) / Math.max(1, cruise.length);
+    const maxV = Math.max(...cruise, 0), minV = Math.min(...cruise, Infinity);
+    // frame-rate independent: compare distance per unit time; allow sampling jitter but no burst > 35% over the mean
+    check(P('movement speed stays steady (no intermittent speed bursts)'), cruise.length >= 8 && maxV <= mean * 1.35 && minV >= mean * 0.6, `n ${cruise.length} mean ${mean.toFixed(0)} min ${minV.toFixed(0)} max ${maxV.toFixed(0)} px/s`);
+    // 2. crisp stop + reversal
+    await H(page, (g) => g.teleportPlayer(400, 90)); await sleep(250);
+    await startMove(0, 1); await sleep(650);
+    const before = (await S(page)).player;
+    await stopMove();
+    await sleep(mobile ? 220 : 120);
+    const r1 = (await S(page)).player; await sleep(300); const r2 = (await S(page)).player;
+    const slide = Math.hypot(r2.x - r1.x, r2.y - r1.y);
+    check(P('release stops the cat almost immediately (no ice slide)'), slide < 1.0 && Math.hypot(r2.vx, r2.vy) < 1, `slide after release ${slide.toFixed(2)} px (from y ${before.y.toFixed(0)})`);
+    await H(page, (g) => g.teleportPlayer(400, 330)); await sleep(250);
+    await startMove(0, -1); await sleep(600);
+    const sampler = page.evaluate(() => new Promise((resolve) => {
+      const out = [];
+      const t0 = performance.now();
+      const f = () => { const p = window.__GAME_STATE__.player; out.push([p.y, p.vy]); if (performance.now() - t0 < 500) requestAnimationFrame(f); else resolve(out); };
+      requestAnimationFrame(f);
+    }));
+    await sleep(60);
+    await turnMove(0, 1);
+    const rev = await sampler;
+    await stopMove(); await sleep(200);
+    // once the velocity points the new way, the cat must not keep travelling the old way (momentum)
+    let flip = -1;
+    for (let i = 1; i < rev.length; i++) if (rev[i][1] > 0) { flip = i; break; }
+    let upAfter = 0;
+    if (flip > 0) for (let i = flip; i < rev.length; i++) upAfter = Math.max(upAfter, rev[flip][0] - rev[i][0]);
+    const downTravel = flip > 0 ? rev[rev.length - 1][0] - rev[flip][0] : 0;
+    const wentUp = rev.some((s) => s[1] < 0);
+    check(P('180° reversal turns immediately (no forward drift)'), flip > 0 && wentUp && upAfter < 1.0 && downTravel > 20, `samples ${rev.length}, flip ${flip}, upward travel after flip ${upAfter.toFixed(2)} px, downward after ${downTravel.toFixed(1)} px`);
+
+    // 3. final boss victory reward cannot be skipped
+    await page.evaluate(() => localStorage.removeItem('wanjuan.pocket.v1'));
+    await H(page, (g) => g.forceVictory());
+    await sleep(150);
+    const canvas = await rectOf(page, 'canvas');
+    const g2s = (x, y) => ({ x: canvas.x + x / 800 * canvas.w, y: canvas.y + y / 568 * canvas.h });
+    const tapXY = async (x, y) => { if (mobile) await tap(cdp, x, y); else { await page.mouse.click(x, y); await sleep(60); } };
+    const spam = async () => {
+      if (mobile) { for (const id of ['attack', 'dodge', 'interact', 'secondary']) await tapBtn(page, cdp, id); }
+      await tapXY(canvas.x + canvas.w * 0.5, canvas.y + canvas.h * 0.9);
+      await page.keyboard.press('Space'); await page.keyboard.press('Enter');
+      await sleep(150);
+    };
+    let v = await S(page);
+    check(P('victory opens the 指定卡 reward selection'), v.run.won && v.cards.choice.open && v.cards.choice.source === 'clear', JSON.stringify(v.cards.choice));
+    await spam();
+    await sleep(800);
+    await spam(); await spam();
+    v = await S(page);
+    check(P('reward selection survives Attack/Dodge/Interact, screen taps, Space and Enter'), v.run.won && v.cards.choice.open && v.cards.choice.history.length === 0, JSON.stringify({ won: v.run.won, open: v.cards.choice.open, sel: v.view.vfx.choiceUi.selected }));
+    const ui = v.view.vfx.choiceUi;
+    const c0 = ui.cardRects[0]; let pt = g2s(c0.x + c0.w / 2, c0.y + c0.h / 2);
+    await tapXY(pt.x, pt.y); await sleep(200);
+    v = await S(page);
+    check(P('tapping a reward card only selects it (still needs confirm)'), v.cards.choice.open && v.view.vfx.choiceUi.selected === 0, `sel ${v.view.vfx.choiceUi.selected}`);
+    if (mobile) await page.screenshot({ path: `${FIX}/boss-victory-card-select-${label}.png` });
+    const picked = v.cards.choice.offers[0];
+    pt = g2s(ui.confirmRect.x + ui.confirmRect.w / 2, ui.confirmRect.y + ui.confirmRect.h / 2);
+    await tapXY(pt.x, pt.y); await sleep(300);
+    v = await S(page);
+    const pocket = await page.evaluate(() => JSON.parse(localStorage.getItem('wanjuan.pocket.v1') || 'null'));
+    check(P('confirm button takes the reward and saves it to wanjuan.pocket.v1'), v.run.won && !v.cards.choice.open && !!pocket && pocket.owned.includes(picked), JSON.stringify(pocket));
+    const shotSummary = mobile;
+    // right after confirming, restart is still gated by grace; then explicit restart works
+    if (mobile) { await tapBtn(page, cdp, 'attack'); } else { await page.keyboard.press('Enter'); }
+    await sleep(150);
+    v = await S(page);
+    check(P('no instant restart right after confirming the reward (grace)'), v.run.won, `won ${v.run.won}`);
+    await sleep(800);
+    if (mobile) { const rb = g2s(400, 378); await tapXY(rb.x, rb.y); } else { await page.keyboard.press('Enter'); }
+    await sleep(400);
+    v = await S(page);
+    const pocket2 = await page.evaluate(() => JSON.parse(localStorage.getItem('wanjuan.pocket.v1') || 'null'));
+    if (shotSummary) await page.screenshot({ path: `${FIX}/boss-victory-summary-${label}.png` });
+    check(P('explicit restart after the summary starts a new run, reward kept'), !v.run.won && v.dungeon.floor === 1 && !!pocket2 && pocket2.owned.includes(picked), JSON.stringify({ won: v.run.won, floor: v.dungeon.floor, pocket: pocket2 }));
+
+    // 4. obstacles on floors 1-5 are papercraft objects
+    for (let f = 1; f <= 5; f++) {
+      await H(page, (g, f) => { g.setFloor(f); }, f); await sleep(300);
+      const rooms = await page.evaluate(() => window.__GAME_STATE__.dungeon.rooms.map((r) => r.id));
+      let innerTotal = 0, bad = [], piecesTotal = 0;
+      for (const rid of rooms) {
+        await H(page, (g, rid) => g.gotoRoom(rid), rid); await sleep(200);
+        const info = await page.evaluate(() => {
+          const grid = window.__GAME_TEST__.roomGrid();
+          let inner = 0;
+          for (let r = 1; r < grid.length - 1; r++) for (let c = 1; c < grid[r].length - 1; c++) if (grid[r][c] === '1') inner++;
+          const pcs = window.__GAME_TEST__.pieceVisibility();
+          const type = window.__GAME_STATE__.dungeon.roomType;
+          return { inner, pieces: pcs.length, bad: pcs.filter((d) => !d.visible || d.alpha < 0.25 || !d.key || String(d.key).includes('__MISSING') || String(d.key).includes('fallback')).length, type, stairs: window.__GAME_TEST__.exitStairsDrawn() };
+        });
+        innerTotal += info.inner; piecesTotal += info.pieces;
+        if ((info.inner > 0 && info.pieces === 0) || info.bad > 0) bad.push(`room ${rid}: pieces ${info.pieces}, bad ${info.bad}`);
+        if (info.type === 'exit' && !info.stairs) bad.push(`exit room ${rid}: stairs not drawn as papercraft`);
+      }
+      // screenshot one combat room per floor
+      const combatId = await page.evaluate(() => window.__GAME_STATE__.dungeon.rooms.find((r) => r.type === 'combat').id);
+      await H(page, (g, rid) => g.gotoRoom(rid), combatId); await sleep(500);
+      await page.screenshot({ path: `${FIX}/obstacles-${label}-f${f}.png` });
+      const exitId = await page.evaluate(() => window.__GAME_STATE__.dungeon.rooms.find((r) => r.type === 'exit').id);
+      await H(page, (g, rid) => g.gotoRoom(rid), exitId); await sleep(500);
+      await page.screenshot({ path: `${FIX}/exit-stairs-${label}-f${f}.png` });
+      check(P(`floor ${f}: every room's obstacles are visible papercraft set pieces and exit stairs are papercraft`), innerTotal > 0 && bad.length === 0, `inner cells ${innerTotal}, pieces ${piecesTotal}${bad.length ? ' — ' + bad.join('; ') : ''}`);
+    }
+    check(P('zero page / console errors'), errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
 } finally {
   await browser.close();
   server?.httpServer.close();

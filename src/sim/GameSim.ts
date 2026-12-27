@@ -1223,14 +1223,17 @@ export class GameSim {
       if (dir.x !== 0 || dir.y !== 0) {
         const slow = this.sec.state === 'charge' ? (this.secDef().moveMult ?? 0.4) : 1;
         const maxSp = t.player.maxSpeed * this.stats.moveMult * slow * (this.exhausted ? t.stamina.exhaustedMoveMult : 1) * this.slowMult();
-        this.vx += dir.x * t.player.accel * this.stats.moveMult * dt;
-        this.vy += dir.y * t.player.accel * this.stats.moveMult * dt;
-        const sp = Math.hypot(this.vx, this.vy);
-        if (sp > maxSp) { this.vx *= maxSp / sp; this.vy *= maxSp / sp; }
+        // 2026-12-27 (user: heavy ice-skating drift): grounded movement. Velocity follows the input directly:
+        // full speed on the first step, instant direction reversal, no momentum carried from knockback / dodge leftovers.
+        // Analog joystick vectors (length < 1) scale the speed. Speed modifiers (charge slow, exhausted, slow status,
+        // moveMult cards) still apply through maxSp.
+        // (inputDir keeps an analog joystick vector's length < 1 and normalises keyboard / diagonal input to length 1)
+        this.vx = dir.x * maxSp; this.vy = dir.y * maxSp;
         this.state = 'move';
       } else {
-        this.applyFriction(t.player.friction * dt);
-        this.state = Math.hypot(this.vx, this.vy) > 1 ? 'move' : 'idle';
+        // release = stop right now (no slide). Knockback still slides, but only while stunned (branch above).
+        this.vx = 0; this.vy = 0;
+        this.state = 'idle';
       }
       this.movePlayer(this.vx * dt, this.vy * dt);
     }

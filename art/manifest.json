@@ -3144,20 +3144,20 @@
       "billboard": {
         "file": "art/enemies/bookmark.png",
         "pivot": [
-          40.68,
-          118.0
+          28.23,
+          124.0
         ],
         "worldH": 36
       },
       "model3d": null,
       "name": "書籤刃靈",
       "texture": [
-        82,
-        125
+        60,
+        131
       ],
       "anchor": [
-        40.68,
-        118.0
+        28.23,
+        124.0
       ],
       "displayH": 36,
       "feetDropPx": 2,
@@ -3167,8 +3167,8 @@
           "name": "body",
           "file": "art/enemies/bookmark.png",
           "pivot": [
-            40.68,
-            118.0
+            28.23,
+            124.0
           ]
         }
       ],
@@ -3273,7 +3273,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -3299,20 +3299,20 @@
       "billboard": {
         "file": "art/enemies/scrollcrab.png",
         "pivot": [
-          67.64,
-          105.0
+          71.71,
+          103.0
         ],
         "worldH": 34
       },
       "model3d": null,
       "name": "卷軸蟹",
       "texture": [
-        136,
-        112
+        140,
+        110
       ],
       "anchor": [
-        67.64,
-        105.0
+        71.71,
+        103.0
       ],
       "displayH": 34,
       "feetDropPx": 2,
@@ -3322,8 +3322,8 @@
           "name": "body",
           "file": "art/enemies/scrollcrab.png",
           "pivot": [
-            67.64,
-            105.0
+            71.71,
+            103.0
           ]
         }
       ],
@@ -3428,7 +3428,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -3454,20 +3454,20 @@
       "billboard": {
         "file": "art/enemies/papermoth.png",
         "pivot": [
-          60.66,
-          100.0
+          71.59,
+          94.0
         ],
         "worldH": 36
       },
       "model3d": null,
       "name": "書頁蛾",
       "texture": [
-        122,
-        107
+        138,
+        101
       ],
       "anchor": [
-        60.66,
-        100.0
+        71.59,
+        94.0
       ],
       "displayH": 36,
       "feetDropPx": 2,
@@ -3477,8 +3477,8 @@
           "name": "body",
           "file": "art/enemies/papermoth.png",
           "pivot": [
-            60.66,
-            100.0
+            71.59,
+            94.0
           ]
         }
       ],
@@ -3583,7 +3583,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -3609,20 +3609,20 @@
       "billboard": {
         "file": "art/enemies/inkroller.png",
         "pivot": [
-          56.66,
-          113.0
+          50.44,
+          123.0
         ],
         "worldH": 36
       },
       "model3d": null,
       "name": "滾筒印魔",
       "texture": [
-        114,
-        120
+        100,
+        130
       ],
       "anchor": [
-        56.66,
-        113.0
+        50.44,
+        123.0
       ],
       "displayH": 36,
       "feetDropPx": 2,
@@ -3632,8 +3632,8 @@
           "name": "body",
           "file": "art/enemies/inkroller.png",
           "pivot": [
-            56.66,
-            113.0
+            50.44,
+            123.0
           ]
         }
       ],
@@ -3738,7 +3738,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -3764,20 +3764,20 @@
       "billboard": {
         "file": "art/enemies/nibhopper.png",
         "pivot": [
-          59.79,
-          105.0
+          63.28,
+          125.0
         ],
         "worldH": 34
       },
       "model3d": null,
       "name": "鋼筆尖跳蚤",
       "texture": [
-        121,
-        112
+        122,
+        132
       ],
       "anchor": [
-        59.79,
-        105.0
+        63.28,
+        125.0
       ],
       "displayH": 34,
       "feetDropPx": 2,
@@ -3787,8 +3787,8 @@
           "name": "body",
           "file": "art/enemies/nibhopper.png",
           "pivot": [
-            59.79,
-            105.0
+            63.28,
+            125.0
           ]
         }
       ],
@@ -3893,7 +3893,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -3919,20 +3919,20 @@
       "billboard": {
         "file": "art/enemies/pressgolem.png",
         "pivot": [
-          60.65,
-          113.0
+          66.57,
+          135.0
         ],
         "worldH": 42
       },
       "model3d": null,
       "name": "活字壓塊",
       "texture": [
-        122,
-        120
+        130,
+        142
       ],
       "anchor": [
-        60.65,
-        113.0
+        66.57,
+        135.0
       ],
       "displayH": 42,
       "feetDropPx": 2,
@@ -3942,8 +3942,8 @@
           "name": "body",
           "file": "art/enemies/pressgolem.png",
           "pivot": [
-            60.65,
-            113.0
+            66.57,
+            135.0
           ]
         }
       ],
@@ -4048,7 +4048,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4074,8 +4074,8 @@
       "billboard": {
         "file": "art/enemies/shredder.png",
         "pivot": [
-          51.81,
-          110.0
+          52.57,
+          128.0
         ],
         "worldH": 36
       },
@@ -4083,11 +4083,11 @@
       "name": "裁紙剪魔",
       "texture": [
         105,
-        117
+        135
       ],
       "anchor": [
-        51.81,
-        110.0
+        52.57,
+        128.0
       ],
       "displayH": 36,
       "feetDropPx": 2,
@@ -4097,8 +4097,8 @@
           "name": "body",
           "file": "art/enemies/shredder.png",
           "pivot": [
-            51.81,
-            110.0
+            52.57,
+            128.0
           ]
         }
       ],
@@ -4203,7 +4203,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4229,20 +4229,20 @@
       "billboard": {
         "file": "art/enemies/indexowl.png",
         "pivot": [
-          57.69,
-          113.0
+          50.21,
+          124.0
         ],
         "worldH": 38
       },
       "model3d": null,
       "name": "索引紙梟",
       "texture": [
-        117,
-        120
+        108,
+        131
       ],
       "anchor": [
-        57.69,
-        113.0
+        50.21,
+        124.0
       ],
       "displayH": 38,
       "feetDropPx": 2,
@@ -4252,8 +4252,8 @@
           "name": "body",
           "file": "art/enemies/indexowl.png",
           "pivot": [
-            57.69,
-            113.0
+            50.21,
+            124.0
           ]
         }
       ],
@@ -4358,7 +4358,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4384,20 +4384,20 @@
       "billboard": {
         "file": "art/enemies/stampgolem.png",
         "pivot": [
-          54.64,
-          116.0
+          49.88,
+          127.0
         ],
         "worldH": 40
       },
       "model3d": null,
       "name": "封印章偶",
       "texture": [
-        110,
-        123
+        100,
+        134
       ],
       "anchor": [
-        54.64,
-        116.0
+        49.88,
+        127.0
       ],
       "displayH": 40,
       "feetDropPx": 2,
@@ -4407,8 +4407,8 @@
           "name": "body",
           "file": "art/enemies/stampgolem.png",
           "pivot": [
-            54.64,
-            116.0
+            49.88,
+            127.0
           ]
         }
       ],
@@ -4513,7 +4513,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4539,20 +4539,20 @@
       "billboard": {
         "file": "art/enemies/waxknight.png",
         "pivot": [
-          60.67,
-          116.0
+          68.61,
+          128.0
         ],
         "worldH": 40
       },
       "model3d": null,
       "name": "蠟封騎士",
       "texture": [
-        122,
-        123
+        140,
+        135
       ],
       "anchor": [
-        60.67,
-        116.0
+        68.61,
+        128.0
       ],
       "displayH": 40,
       "feetDropPx": 2,
@@ -4562,8 +4562,8 @@
           "name": "body",
           "file": "art/enemies/waxknight.png",
           "pivot": [
-            60.67,
-            116.0
+            68.61,
+            128.0
           ]
         }
       ],
@@ -4668,7 +4668,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4694,20 +4694,20 @@
       "billboard": {
         "file": "art/enemies/censerbat.png",
         "pivot": [
-          62.71,
-          110.0
+          68.58,
+          86.0
         ],
         "worldH": 36
       },
       "model3d": null,
       "name": "香爐摺蝠",
       "texture": [
-        126,
-        117
+        140,
+        93
       ],
       "anchor": [
-        62.71,
-        110.0
+        68.58,
+        86.0
       ],
       "displayH": 36,
       "feetDropPx": 2,
@@ -4717,8 +4717,8 @@
           "name": "body",
           "file": "art/enemies/censerbat.png",
           "pivot": [
-            62.71,
-            110.0
+            68.58,
+            86.0
           ]
         }
       ],
@@ -4823,7 +4823,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -4849,20 +4849,20 @@
       "billboard": {
         "file": "art/enemies/sealgorgon.png",
         "pivot": [
-          56.51,
-          117.0
+          58.02,
+          129.0
         ],
         "worldH": 38
       },
       "model3d": null,
       "name": "印蠟渦靈",
       "texture": [
-        114,
-        124
+        116,
+        136
       ],
       "anchor": [
-        56.51,
-        117.0
+        58.02,
+        129.0
       ],
       "displayH": 38,
       "feetDropPx": 2,
@@ -4872,8 +4872,8 @@
           "name": "body",
           "file": "art/enemies/sealgorgon.png",
           "pivot": [
-            56.51,
-            117.0
+            58.02,
+            129.0
           ]
         }
       ],
@@ -4978,7 +4978,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -5004,20 +5004,20 @@
       "billboard": {
         "file": "art/enemies/astrolabe.png",
         "pivot": [
-          58.58,
-          110.0
+          63.36,
+          127.0
         ],
         "worldH": 38
       },
       "model3d": null,
       "name": "星盤紙偶",
       "texture": [
-        118,
-        117
+        126,
+        134
       ],
       "anchor": [
-        58.58,
-        110.0
+        63.36,
+        127.0
       ],
       "displayH": 38,
       "feetDropPx": 2,
@@ -5027,8 +5027,8 @@
           "name": "body",
           "file": "art/enemies/astrolabe.png",
           "pivot": [
-            58.58,
-            110.0
+            63.36,
+            127.0
           ]
         }
       ],
@@ -5133,7 +5133,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -5159,20 +5159,20 @@
       "billboard": {
         "file": "art/enemies/gildedcrane.png",
         "pivot": [
-          59.93,
-          88.0
+          65.57,
+          105.0
         ],
         "worldH": 38
       },
       "model3d": null,
       "name": "金箔紙鶴",
       "texture": [
-        119,
-        95
+        136,
+        112
       ],
       "anchor": [
-        59.93,
-        88.0
+        65.57,
+        105.0
       ],
       "displayH": 38,
       "feetDropPx": 2,
@@ -5182,8 +5182,8 @@
           "name": "body",
           "file": "art/enemies/gildedcrane.png",
           "pivot": [
-            59.93,
-            88.0
+            65.57,
+            105.0
           ]
         }
       ],
@@ -5288,7 +5288,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -5314,20 +5314,20 @@
       "billboard": {
         "file": "art/enemies/starprism.png",
         "pivot": [
-          55.71,
-          118.0
+          55.03,
+          127.0
         ],
         "worldH": 40
       },
       "model3d": null,
       "name": "星紋稜鏡",
       "texture": [
-        113,
-        125
+        111,
+        134
       ],
       "anchor": [
-        55.71,
-        118.0
+        55.03,
+        127.0
       ],
       "displayH": 40,
       "feetDropPx": 2,
@@ -5337,8 +5337,8 @@
           "name": "body",
           "file": "art/enemies/starprism.png",
           "pivot": [
-            55.71,
-            118.0
+            55.03,
+            127.0
           ]
         }
       ],
@@ -5443,7 +5443,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,
@@ -5469,20 +5469,20 @@
       "billboard": {
         "file": "art/enemies/lexicon.png",
         "pivot": [
-          60.65,
-          112.0
+          69.5,
+          115.0
         ],
         "worldH": 42
       },
       "model3d": null,
       "name": "星典法書",
       "texture": [
-        122,
-        119
+        140,
+        122
       ],
       "anchor": [
-        60.65,
-        112.0
+        69.5,
+        115.0
       ],
       "displayH": 42,
       "feetDropPx": 2,
@@ -5492,8 +5492,8 @@
           "name": "body",
           "file": "art/enemies/lexicon.png",
           "pivot": [
-            60.65,
-            112.0
+            69.5,
+            115.0
           ]
         }
       ],
@@ -5598,7 +5598,7 @@
           "notes": "plays on a ghost view AFTER the sim has removed the entity"
         }
       },
-      "src": "scripts/gen-origami-enemies.py (M3 2026-12-27 origami vector papercraft)",
+      "src": "scripts/process-gen2-origami.py (Gen-1 matched 3D origami papercraft)",
       "paperBorder": {
         "color": [
           241,

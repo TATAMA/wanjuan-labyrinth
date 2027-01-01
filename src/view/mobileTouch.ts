@@ -34,39 +34,79 @@ export function detectMobileMode(): boolean {
 }
 
 const CSS = `
-body.wj-mobile { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; touch-action: none; }
+body.wj-mobile { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; touch-action: none; background: #b98d5c; }
 body.wj-mobile #topbar { display: none; }
 body.wj-mobile #game { inset: 0; }
-#wj-touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; font-family: system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; touch-action: none; }
+#wj-touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; font-family: "PingFang TC", "Hiragino Maru Gothic ProN", "Yuanti TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", ui-rounded, system-ui, sans-serif; touch-action: none; }
 #wj-touch * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
 .wj-zone { position: absolute; pointer-events: auto; touch-action: none; }
-.wj-joy { position: absolute; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle at 38% 34%, rgba(244,239,226,.62), rgba(220,201,162,.50) 70%, rgba(184,154,106,.55));
-  border: 3px solid rgba(244,239,226,.85); box-shadow: 0 3px 0 rgba(58,40,27,.35), inset 0 0 0 2px rgba(201,162,74,.55), 0 6px 14px rgba(7,4,10,.35); }
-.wj-joy::before { content: ''; position: absolute; inset: 14%; border-radius: 50%; border: 1.5px dashed rgba(90,64,40,.45); }
-.wj-knob { position: absolute; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle at 36% 32%, #fbf6e8, #e9dcbf 62%, #cdb98f);
-  border: 3px solid #f4efe2; box-shadow: 0 3px 0 #8a7048, 0 5px 10px rgba(7,4,10,.4), inset 0 0 0 2px rgba(201,162,74,.7); }
-.wj-btn { position: absolute; pointer-events: auto; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  color: #3a2a1a; font-weight: 700; line-height: 1.05; text-align: center; cursor: pointer;
-  background: radial-gradient(circle at 36% 30%, rgba(251,246,232,.92), rgba(241,233,214,.86) 60%, rgba(220,201,162,.86));
-  border: 3px solid rgba(244,239,226,.95); box-shadow: 0 3px 0 rgba(138,112,72,.75), 0 5px 10px rgba(7,4,10,.35), inset 0 0 0 2px rgba(201,162,74,.6); }
-.wj-btn small { font-size: .62em; font-weight: 600; opacity: .8; }
-.wj-btn.wj-down { transform: translateY(2px); box-shadow: 0 1px 0 rgba(138,112,72,.75), 0 2px 5px rgba(7,4,10,.35), inset 0 0 0 2px rgba(201,162,74,.9); filter: brightness(.95); }
-.wj-btn.wj-attack { background: radial-gradient(circle at 36% 30%, rgba(250,240,205,.94), rgba(233,210,150,.9) 60%, rgba(201,162,74,.9)); }
-.wj-btn.wj-empty { opacity: .55; }
-.wj-mini { position: absolute; pointer-events: auto; border-radius: 9px; padding: 4px 8px; font-size: 12px; font-weight: 700; color: #3a2a1a; white-space: nowrap;
-  background: rgba(241,233,214,.86); border: 2px solid rgba(244,239,226,.95); box-shadow: 0 2px 0 rgba(138,112,72,.7), 0 3px 6px rgba(7,4,10,.3); }
-.wj-mini.wj-down { transform: translateY(1px); filter: brightness(.94); }
+/* Paper Mario die-cut craft joystick base + cream sticker knob */
+.wj-joy {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: #eadbc0;
+  border: 4px solid #f8f3e6;
+  box-shadow: 0 0 0 2px #3a2518, 3px 4px 0 rgba(24,16,10,.36), inset 0 0 0 2px #3a2518;
+}
+.wj-joy::before {
+  content: ''; position: absolute; inset: 15%; border-radius: 50%;
+  border: 2px dashed rgba(58,37,24,.38);
+}
+.wj-knob {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: #fbf5e6;
+  border: 4px solid #f8f3e6;
+  box-shadow: inset 0 0 0 2.5px #3a2518, 0 3px 0 #c2a77d, 3px 5px 0 rgba(24,16,10,.34);
+}
+/* Paper Mario die-cut circular sticker buttons: flat warm paper fills, thick cream outer edge, crisp espresso inner ring, down-right drop shadow */
+.wj-btn {
+  position: absolute; pointer-events: auto; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #2d1b10; font-weight: 800; line-height: 1.05; text-align: center; cursor: pointer;
+  background: #fbf5e6;
+  border: 4px solid #f8f3e6;
+  box-shadow: inset 0 0 0 2.2px #3a2518, inset 0 -4px 0 rgba(58,37,24,.12), 3px 4px 0 rgba(24,16,10,.36);
+}
+.wj-btn small { font-size: .62em; font-weight: 700; opacity: .82; margin-top: 1px; }
+.wj-btn.wj-down {
+  transform: translate(2px, 2px);
+  box-shadow: inset 0 0 0 2.2px #3a2518, 1px 2px 0 rgba(24,16,10,.36);
+  filter: brightness(.95);
+}
+/* Accent sticker colours (strictly NO RED) */
+.wj-btn.wj-attack { background: #f2b63d; color: #2d1b10; }
+.wj-btn[data-btn="secondary"] { background: #5fd1c5; color: #193835; }
+.wj-btn[data-btn="dodge"] { background: #cdebe6; color: #1c4a45; }
+.wj-btn[data-btn="cycle"] { background: #fbf5e6; color: #2d1b10; }
+.wj-btn[data-btn="interact"] { background: #ffe49c; color: #3a2518; }
+.wj-btn[data-btn="potionHp"] { background: #b8ece5; color: #164a44; }
+.wj-btn[data-btn="potionSt"] { background: #c6ebd0; color: #1c4d2a; }
+.wj-btn.wj-empty { opacity: .52; filter: saturate(.45); }
+/* Top paper tab pills (卡冊 / 背包 / 圖鑑 / 說明 / 全螢幕) */
+.wj-mini {
+  position: absolute; pointer-events: auto; border-radius: 10px; padding: 4px 10px;
+  font-size: 12px; font-weight: 800; color: #2d1b10; white-space: nowrap;
+  background: #fbf5e6;
+  border: 3px solid #f8f3e6;
+  box-shadow: inset 0 0 0 1.8px #3a2518, inset 0 -2px 0 rgba(58,37,24,.12), 2px 3px 0 rgba(24,16,10,.32);
+}
+.wj-mini.wj-down { transform: translate(1px, 1px); box-shadow: inset 0 0 0 1.8px #3a2518, 1px 1px 0 rgba(24,16,10,.32); }
 .wj-tools { position: absolute; display: flex; gap: 6px; pointer-events: none; }
 .wj-tools .wj-mini { position: relative; }
-#wj-deck { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: none; pointer-events: none;
-  background: linear-gradient(#3b2a1d, #2a1d14); border-top: 3px solid #f1e9d6; box-shadow: inset 0 3px 0 rgba(201,162,74,.45); }
+/* Portrait craft-cardboard control deck */
+#wj-deck {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: none; pointer-events: none;
+  background: repeating-linear-gradient(-45deg, #c29563, #c29563 12px, #ba8d5b 12px, #ba8d5b 24px);
+  border-top: 4px solid #f8f3e6;
+  box-shadow: inset 0 2px 0 #3a2518, inset 0 6px 0 rgba(248,243,230,.35);
+}
 body.wj-mobile.wj-portrait #wj-deck { display: block; }
-#wj-rotate { position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 6px); display: none;
-  font-size: 12px; font-weight: 700; color: #3a2a1a; padding: 5px 10px; border-radius: 9px; background: rgba(241,233,214,.94); border: 2px solid #f4efe2;
-  box-shadow: 0 2px 0 rgba(138,112,72,.7); }
-#wj-rotate button { margin-left: 8px; border: 0; background: transparent; font-weight: 700; color: #5a4028; font-size: 13px; }
+#wj-rotate {
+  position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 6px); display: none;
+  font-size: 12px; font-weight: 800; color: #2d1b10; padding: 5px 12px; border-radius: 10px;
+  background: #fbf5e6; border: 3px solid #f8f3e6;
+  box-shadow: inset 0 0 0 1.8px #3a2518, 2px 3px 0 rgba(24,16,10,.32);
+}
+#wj-rotate button { margin-left: 8px; border: 0; background: transparent; font-weight: 800; color: #3a2518; font-size: 13px; cursor: pointer; }
 `;
 
 type Btn = HTMLElement;
@@ -153,6 +193,7 @@ export class MobileTouch {
     ];
     for (const [id, cls, label] of defs) {
       const b = this.mk('div', cls, this.root, label);
+      b.dataset.btn = id;
       b.dataset.wj = id;
       b.setAttribute('role', 'button');
       this.btns.set(id, b);
@@ -345,8 +386,13 @@ export class MobileTouch {
       this.setBtn('potionSt', half + p * 1.85 + 14, py, p, Math.round(p * 0.3));
       this.setBtn('interact', half + p * 3.0 + 20, py, p, Math.round(p * 0.27));
       // tools sit in the free band above the canvas when there is room, otherwise at the deck's top-left
-      tools.style.left = '10px'; tools.style.top = cr.top >= 44 ? `${Math.max(6, cr.top - 40)}px` : `${deckTop + 8}px`; tools.style.right = 'auto';
-      if (cr.top < 44) { const py2 = deckTop + 44; for (const id of ['potionHp', 'potionSt', 'interact']) { const b = this.btns.get(id)!; b.style.top = `${py2}px`; } }
+      // the portrait hint banner wraps to two lines on narrow phones: keep the tool row below it (or on the deck if no room)
+      const hintB = this.rotateDismissed ? 0 : this.rotate.getBoundingClientRect().bottom;
+      const toolsH = tools.getBoundingClientRect().height || 31;
+      const above = Math.max(6, cr.top - 40, hintB > 0 ? hintB + 4 : 0);
+      const fitsAbove = cr.top >= 44 && above + toolsH <= cr.top - 2;
+      tools.style.left = '10px'; tools.style.top = fitsAbove ? `${above}px` : `${deckTop + 8}px`; tools.style.right = 'auto';
+      if (!fitsAbove) { const py2 = deckTop + 44; for (const id of ['potionHp', 'potionSt', 'interact']) { const b = this.btns.get(id)!; b.style.top = `${py2}px`; } }
       this.rotate.style.display = this.rotateDismissed ? 'none' : 'block';
     } else {
       this.rotate.style.display = 'none';

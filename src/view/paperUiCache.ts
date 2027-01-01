@@ -1,0 +1,140 @@
+import Phaser from 'phaser';
+import { RES } from './res';
+
+type RenderFn = (...args: any[]) => void;
+type UIObject = Phaser.GameObjects.GameObject & {
+  depth: number; visible: boolean; list?: Phaser.GameObjects.GameObject[];
+  _renderSteps: RenderFn[]; renderWebGL: RenderFn;
+};
+type Cache = {
+  commands: unknown[];
+  texture: Phaser.Textures.DynamicTexture | null;
+  image: Phaser.GameObjects.Image | null;
+  original: RenderFn;
+  left: number; top: number;
+  supported: boolean;
+};
+
+/** Phaser 4 tessellates Graphics again on every rendered frame. Bake UI graphics at the current resolution. */
+function bounds(c: any[]): { left: number; top: number; w: number; h: number } | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, maxLine = 1;
+  const add = (x: number, y: number, r = 0) => {
+    x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r);
+    x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r);
+  };
+  for (let i = 0; i < c.length;) {
+    const cmd = c[i++];
+    switch (cmd) {
+      case 0: add(c[i], c[i + 1], Math.abs(c[i + 2])); i += 7; break;
+      case 1: case 2: case 8: case 9: break;
+      case 3:
+        add(c[i], c[i + 1]); add(c[i] + c[i + 2], c[i + 1] + c[i + 3]); i += 4; break;
+      case 4: case 5: add(c[i], c[i + 1]); i += 2; break;
+      case 6: maxLine = Math.max(maxLine, c[i]); i += 3; break;
+      case 7: i += 2; break;
+      case 10: case 11:
+        add(c[i], c[i + 1]); add(c[i + 2], c[i + 3]); add(c[i + 4], c[i + 5]); i += 6; break;
+      default: return null;
+    }
+  }
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+  const pad = maxLine * 2 + 3;
+  const left = Math.floor(x0 - pad), top = Math.floor(y0 - pad);
+  const w = Math.ceil((x1 + pad - left) / 2) * 2;
+  const h = Math.ceil((y1 + pad - top) / 2) * 2;
+  if (w > 2400 || h > 2400) return null;
+  return { left, top, w, h };
+}
+
+let serial = 0;
+
+export function cachePaperUi(scene: Phaser.Scene): void {
+  if (scene.game.renderer.type !== Phaser.WEBGL) return;
+  const caches = new Map<Phaser.GameObjects.Graphics, Cache>();
+  const source = scene.make.graphics({ x: 0, y: 0 }, false);
+
+  const release = (g: Phaser.GameObjects.Graphics) => {
+    const c = caches.get(g);
+    if (!c) return;
+    caches.delete(g);
+    c.image?.destroy();
+    if (c.texture) scene.textures.remove(c.texture.key);
+  };
+
+  const bake = (g: Phaser.GameObjects.Graphics) => {
+    let c = caches.get(g);
+    if (!c) {
+      const o = g as unknown as UIObject;
+      if (!o._renderSteps || o._renderSteps.length !== 1) return;
+      c = { commands: [], texture: null, image: null, original: o._renderSteps[0], left: 0, top: 0, supported: true };
+      caches.set(g, c);
+      const cache = c;
+      o._renderSteps[0] = (...args: any[]) => {
+        const im = cache.image;
+        if (!im || !cache.texture || !cache.supported) { cache.original(...args); return; }
+        const lx = cache.left * g.scaleX, ly = cache.top * g.scaleY;
+        const cos = Math.cos(g.rotation), sin = Math.sin(g.rotation);
+        im.setPosition(g.x + lx * cos - ly * sin, g.y + lx * sin + ly * cos);
+        im.setRotation(g.rotation).setScale(g.scaleX / RES, g.scaleY / RES);
+        im.setAlpha(g.alpha).setScrollFactor(g.scrollFactorX, g.scrollFactorY).setBlendMode(g.blendMode);
+        (im as unknown as UIObject).renderWebGL(args[0], im, args[2], args[3]);
+      };
+      g.once(Phaser.GameObjects.Events.DESTROY, () => release(g));
+    }
+    const cmd = g.commandBuffer;
+    if (c.commands.length === cmd.length && cmd.every((v: unknown, i: number) => v === c!.commands[i])) return;
+    c.commands = cmd.slice();
+    const b = bounds(cmd);
+    c.supported = !!b;
+    if (!b) return;
+    const w = b.w * RES, h = b.h * RES;
+    if (c.texture && (c.texture.width !== w || c.texture.height !== h)) {
+      c.texture.setSize(w, h, false);
+      c.image?.setTexture(c.texture.key);
+    }
+    if (!c.texture) {
+      c.texture = scene.textures.addDynamicTexture('wj-paper-ui-' + (++serial), w, h, false);
+      if (!c.texture) { c.supported = false; return; }
+      c.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
+      c.image = scene.make.image({}, false);
+      c.image.setTexture(c.texture.key).setOrigin(0, 0);
+    }
+    c.left = b.left; c.top = b.top;
+    c.texture.camera.setOrigin(0, 0).setZoom(RES);
+    source.commandBuffer = cmd;
+    c.texture.clear();
+    c.texture.draw(source, -b.left, -b.top);
+    c.texture.render();
+    source.commandBuffer = [];
+  };
+
+  const visit = (list: Phaser.GameObjects.GameObject[], ui: boolean) => {
+    for (const obj of list) {
+      const o = obj as UIObject;
+      if (!o.active || !o.visible) continue;
+      const isUi = ui || o.depth >= 19;
+      if (isUi && obj.type === 'Graphics') bake(obj as Phaser.GameObjects.Graphics);
+      else if (o.list) visit(o.list, isUi);
+    }
+  };
+  const prepare = () => visit(scene.children.list, false);
+  scene.events.on(Phaser.Scenes.Events.PRE_RENDER, prepare);
+  const cleanup = () => {
+    scene.events.off(Phaser.Scenes.Events.PRE_RENDER, prepare);
+    scene.events.off(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    scene.events.off(Phaser.Scenes.Events.DESTROY, cleanup);
+    for (const g of [...caches.keys()]) release(g);
+    source.commandBuffer = [];
+    source.destroy();
+  };
+  scene.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+}
+
+/** Phaser text redraws its canvas even when the same colour is assigned again. */
+export function cacheTextColors(t: Phaser.GameObjects.Text): Phaser.GameObjects.Text {
+  const setColor = t.setColor.bind(t);
+  const setBackground = t.setBackgroundColor.bind(t);
+  t.setColor = (color: string) => t.style.color === color ? t : setColor(color);
+  t.setBackgroundColor = (color: string) => t.style.backgroundColor === color ? t : setBackground(color);
+  return t;
+}

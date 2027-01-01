@@ -40,7 +40,8 @@ import { EDICTS, EDICT_MAX_INK, EVENT_NAME, clampEdicts, loadMeta, saveMeta, ink
 import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawBossSummons, drawTide, drawRain, drawNight, eliteLabel } from '../view/expansionView';
 
 import { HUD_STRIP, RES } from '../view/res';
-import { UI, paperSheet, paperSlot, foldedCorner, dressPaperPanels, drawHudTray } from '../view/paperUi';
+import { cachePaperUi, cacheTextColors } from '../view/paperUiCache';
+import { UI, CAT_COLOR, paperTextColor, paperUiInt, paperSheet, paperSlot, paperRibbon, paperButton, paperHeart, paperCardFace, paperTag, foldedCorner, dressPaperPanels, drawHudTray } from '../view/paperUi';
 import { ProjGfx, proj, projX, projY, unproj, scaleAt, TOP, BOTTOM, KY, S_BACK, S_FRONT, ROOM_W, ROOM_H } from '../view/viewProj';
 /** Bottom HUD margin: rows moved from the room (y 428 / 464) into the strip below the room (room bottom = 480). */
 const HUD_ROW1 = 480 + 22, HUD_ROW2 = 480 + 62, HUD_DY1 = HUD_ROW1 - 428, HUD_DY2 = HUD_ROW2 - 464;
@@ -221,7 +222,10 @@ export class GameScene extends Phaser.Scene {
   private minimap!: Phaser.GameObjects.Graphics;
 
 
-  private hearts: Phaser.GameObjects.Rectangle[] = [];
+  private heartsGfx!: Phaser.GameObjects.Graphics;
+  private heartsDrawnKey = '';
+  private hudInfoG!: Phaser.GameObjects.Graphics;
+  private hudInfoTextLast = '';
 
   private cdBar!: Phaser.GameObjects.Rectangle;
 
@@ -304,7 +308,8 @@ export class GameScene extends Phaser.Scene {
     // vector graphics + text render at full resolution (text is rasterised at RES so it stays crisp, not upscaled)
     this.cameras.main.setOrigin(0, 0).setZoom(RES);
     const addText = this.add.text.bind(this.add);
-    (this.add as unknown as { text: typeof addText }).text = (...a: Parameters<typeof addText>) => addText(...a).setResolution(RES);
+    (this.add as unknown as { text: typeof addText }).text = (...a: Parameters<typeof addText>) => cacheTextColors(addText(...a).setResolution(RES));
+    cachePaperUi(this);
     // M2.13: linear filtering for the drawn art (see preload note)
     for (const key of this.textures.getTextureKeys()) if (key !== '__DEFAULT' && key !== '__MISSING') this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);   // M3: linear everywhere (no pixel look)
     const qs = new URLSearchParams(window.location.search);
@@ -364,36 +369,38 @@ export class GameScene extends Phaser.Scene {
     this.setupViewProjection();
     this.cdBar = this.add.rectangle(0, 0, 24, 3, 0x6ec1e4).setDepth(7).setData('vp', 'label');
 
-    this.add.text(12, 5, 'HP', { fontFamily: FONT, fontSize: '14px', color: '#e8d9a8' }).setDepth(20);
-    this.hudText = this.add.text(150, 5, '', { fontFamily: FONT, fontSize: '14px', color: '#f1e8d4', backgroundColor: '#2e2016' }).setDepth(20).setPadding(4, 1, 4, 1);
+    this.add.text(14, 5, 'HP', { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: 'bold' }).setDepth(20);
+    this.heartsGfx = this.add.graphics().setDepth(20.5);
+    this.hudInfoG = this.add.graphics().setDepth(19.9);
+    this.hudText = this.add.text(228, 7, '', { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: 'bold' }).setDepth(20).setPadding(6, 2, 6, 2);
     this.minimap = this.add.graphics().setDepth(21);
-    this.banner = this.add.text(400, 120, '', { fontFamily: FONT, fontSize: '28px', color: '#4a3220', fontStyle: 'bold', backgroundColor: '#f1e8d4f2' }).setOrigin(0.5).setPadding(10, 4, 10, 4).setDepth(35).setVisible(false);
+    this.banner = this.add.text(400, 120, '', { fontFamily: FONT, fontSize: '26px', color: '#2d1b10', fontStyle: 'bold', backgroundColor: '#fbf5e6f8', stroke: '#f8f3e6', strokeThickness: 2 }).setOrigin(0.5).setPadding(14, 6, 14, 6).setDepth(35).setVisible(false);
 
-    const ovBg = this.add.rectangle(400, 240, 800, 480, 0x0a0610, 0.72);
+    const ovBg = this.add.rectangle(400, 240, 800, 480, 0x18100a, 0.66);
     const ovCard = this.add.graphics();
-    paperSheet(ovCard, 190, 160, 420, 180, UI.boardIn, { r: 6, border: 5, shadow: 6, fold: 22 });
-    ovCard.lineStyle(1.5, UI.brass, 0.6).strokeRoundedRect(198, 168, 404, 164, 4);
-    const ovTitle = this.add.text(400, 200, 'SWALLOWED BY INK', { fontFamily: 'monospace', fontSize: '40px', color: '#e0a060', fontStyle: 'bold' }).setOrigin(0.5);
-    const ovSub = this.add.text(400, 250, 'YOU DIED', { fontFamily: 'monospace', fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
-    const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: 'monospace', fontSize: '16px', color: '#cfc3a0' }).setOrigin(0.5);
+    paperSheet(ovCard, 184, 152, 432, 196, UI.page, { r: 10, border: 5, shadow: 7, fold: 22, stitch: true });
+    paperRibbon(ovCard, 400, 166, 286, 36, UI.indigo);
+    const ovTitle = this.add.text(400, 166, '墨海吞噬', { fontFamily: FONT, fontSize: '24px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5);
+    const ovSub = this.add.text(400, 232, '紙貓化作散落的書頁了……', { fontFamily: FONT, fontSize: '19px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0.5);
+    const ovHint = this.add.text(400, 300, 'Press ENTER or SPACE to restart', { fontFamily: FONT, fontSize: '14px', color: '#6b503b' }).setOrigin(0.5);
     this.deathOverlay = this.add.container(0, 0, [ovBg, ovCard, ovTitle, ovSub, ovHint, this.makeRestartButton(400, 300)]).setDepth(45).setVisible(false);
     ovHint.setVisible(false);
-    const vBg = this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.82);
+    const vBg = this.add.rectangle(400, 240, 800, 480, 0x18100a, 0.72);
     const vCard = this.add.graphics();
-    paperSheet(vCard, 130, 92, 540, 320, UI.boardIn, { r: 6, border: 5, shadow: 6, fold: 24 });
-    vCard.lineStyle(1.5, UI.brass, 0.6).strokeRoundedRect(138, 100, 524, 304, 4);
-    const vTitle = this.add.text(400, 130, '通關！', { fontFamily: FONT, fontSize: '52px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5);
-    const vSub = this.add.text(400, 188, '館長倒下了，你帶著書頁走出了萬卷迷城', { fontFamily: FONT, fontSize: '20px', color: '#e8d9a8' }).setOrigin(0.5);
-    this.victoryText = this.add.text(400, 270, '', { fontFamily: FONT, fontSize: '17px', color: '#cfc3a0', align: 'center', lineSpacing: 6 }).setOrigin(0.5);
-    const vHint = this.add.text(400, 380, 'Enter / Space：再來一局（指定口袋與圖鑑會保留）', { fontFamily: FONT, fontSize: '17px', color: '#7fffd4' }).setOrigin(0.5);
+    paperSheet(vCard, 126, 86, 548, 334, UI.page, { r: 10, border: 5, shadow: 7, fold: 24, stitch: true });
+    paperRibbon(vCard, 400, 108, 250, 44, UI.gold);
+    const vTitle = this.add.text(400, 108, '通關！', { fontFamily: FONT, fontSize: '30px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
+    const vSub = this.add.text(400, 174, '館長倒下了，你帶著書頁走出了萬卷迷城', { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
+    this.victoryText = this.add.text(400, 260, '', { fontFamily: FONT, fontSize: '16px', color: '#4a3424', align: 'center', lineSpacing: 6 }).setOrigin(0.5);
+    const vHint = this.add.text(400, 380, 'Enter / Space：再來一局（指定口袋與圖鑑會保留）', { fontFamily: FONT, fontSize: '15px', color: '#1d756c', fontStyle: 'bold' }).setOrigin(0.5);
     this.victoryUi = this.add.container(0, 0, [vBg, vCard, vTitle, vSub, this.victoryText, vHint, this.makeRestartButton(400, 378)]).setDepth(46).setVisible(false);
     vHint.setVisible(false);
-    this.secHud = this.add.text(792, 474 + HUD_DY2, '', { fontFamily: FONT, fontSize: '13px', color: '#e8d9a8', backgroundColor: '#2e2016cc' }).setOrigin(1, 1).setPadding(4, 1, 4, 1).setDepth(20);
+    this.secHud = this.add.text(780, HUD_ROW2 + 6, '', { fontFamily: FONT, fontSize: '12px', color: '#1d756c', fontStyle: 'bold' }).setOrigin(1, 0.5).setPadding(2, 1, 2, 1).setDepth(20);
 
-    this.stLabel = this.add.text(12, 19, '體力', { fontFamily: FONT, fontSize: '11px', color: '#cfc3a0' }).setDepth(20);
-    this.stBg = this.add.rectangle(46, 26, 124, 9, 0x241a12).setOrigin(0, 0.5).setStrokeStyle(1.5, UI.edge2).setDepth(20);
-    this.stFill = this.add.rectangle(48, 26, 120, 5, 0x6bd36b).setOrigin(0, 0.5).setDepth(21);
-    this.stText = this.add.text(176, 26, '', { fontFamily: 'monospace', fontSize: '10px', color: '#cfc3a0' }).setOrigin(0, 0.5).setDepth(20);
+    this.stLabel = this.add.text(14, 21, '體力', { fontFamily: FONT, fontSize: '11px', color: '#4a3424', fontStyle: 'bold' }).setDepth(20);
+    this.stBg = this.add.rectangle(46, 27, 124, 10, 0xd9cbb0).setOrigin(0, 0.5).setStrokeStyle(1.6, UI.ink).setDepth(20);
+    this.stFill = this.add.rectangle(48, 27, 120, 6, UI.green).setOrigin(0, 0.5).setDepth(21);
+    this.stText = this.add.text(175, 27, '', { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(20);
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const x = this.hotX(i), y = HUD_ROW2;
       this.hotBg.push(this.add.rectangle(x, y, 28, 28, UI.slotIn, 0.9).setStrokeStyle(1.5, UI.edge2, 0.9).setDepth(20));
@@ -425,37 +432,39 @@ export class GameScene extends Phaser.Scene {
       const cd = this.add.rectangle(x - 15, y + 15, 30, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23);
       this.cardSlots.push({ frame, bg, icon, count, cd });
     });
-    this.add.text(496, HUD_ROW1, '熱鍵卡', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0, 0.5).setDepth(22);
+    this.add.text(496, HUD_ROW1, '熱鍵卡', { fontFamily: FONT, fontSize: '10px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(22);
     // wheel selection HUD: a mini weapon slot "1" left of the card slots, and a bright marker on the selected entry
-    this.wheelWeaponBg = this.add.rectangle(368, HUD_ROW1, 30, 30, UI.slotIn, 0.9).setStrokeStyle(1.5, UI.edge2, 0.9).setDepth(20);
+    this.wheelWeaponBg = this.add.rectangle(368, HUD_ROW1, 30, 30, UI.slotIn, 0.95).setStrokeStyle(1.5, UI.ink, 0.9).setDepth(20);
     this.wheelWeaponIcon = this.add.graphics().setDepth(21);
-    this.add.text(356, HUD_ROW1 - 12, '1', { fontFamily: FONT, fontSize: '9px', color: '#cfc3a0', fontStyle: 'bold' }).setDepth(22);
-    this.wheelSelText = this.add.text(540, HUD_ROW1, '', { fontFamily: FONT, fontSize: '10px', color: '#f4ecd0' }).setOrigin(0, 0.5).setPadding(3, 0, 3, 0).setDepth(22);
+    this.add.text(356, HUD_ROW1 - 12, '1', { fontFamily: FONT, fontSize: '9px', color: '#ffd978', fontStyle: 'bold' }).setDepth(22);
+    this.wheelSelText = this.add.text(534, HUD_ROW1, '', { fontFamily: FONT, fontSize: '10px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0, 0.5).setPadding(2, 0, 2, 0).setDepth(22);
     this.wheelMark = this.add.graphics().setDepth(23);
-    this.binderText = this.add.text(12, HUD_ROW2 - 8, '', { fontFamily: FONT, fontSize: '11px', color: '#e6d7b3', backgroundColor: '#2e201699' }).setPadding(3, 0, 3, 0).setDepth(20);
-    this.add.text(491, HUD_ROW2 - 17, '道具 1–4', { fontFamily: FONT, fontSize: '9px', color: '#8a7a9a' }).setOrigin(0.5).setDepth(22);
+    this.binderText = this.add.text(20, HUD_ROW2 + 2, '', { fontFamily: FONT, fontSize: '12px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(20);
+    this.add.text(530, HUD_ROW2 - 20, '道具 1–4', { fontFamily: FONT, fontSize: '9px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5).setDepth(22);
 
-    const hintBg = this.add.rectangle(0, 0, 520, 184, UI.page, 0.98);
     const hintPaper = this.add.graphics();
-    hintPaper.fillStyle(UI.shadow, 0.38).fillRoundedRect(-268 + 6, -100 + 5, 536, 200, 8);
-    hintPaper.fillStyle(UI.board, 1).fillRoundedRect(-268, -100, 536, 200, 7);
-    hintPaper.lineStyle(2, UI.edge2, 1).strokeRoundedRect(-268, -100, 536, 200, 7);
-    hintPaper.fillStyle(PC.paper2, 1).fillRoundedRect(-263.5, -95.5, 527, 191, 5);
-    hintPaper.lineStyle(1, UI.stitch, 0.8);
-    for (let sy = -84; sy < 84; sy += 8) hintPaper.lineBetween(-250, sy, -250, sy + 4);
-    hintPaper.lineStyle(1, PC.pageShade, 0.9).lineBetween(-236, -56, 244, -56);
-    foldedCorner(hintPaper, 263, 95, 22, UI.page);
-    const hintTitle = this.add.text(0, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '20px', color: '#4a3220', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintKeys = this.add.text(0, -3, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '15px', color: '#3a2a1a', align: 'center', lineSpacing: 1 }).setOrigin(0.5);
-    const hintGoal = this.add.text(0, 72, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '18px', color: '#1f6f66', fontStyle: 'bold' }).setOrigin(0.5);
-    const hintCloseBg = this.add.rectangle(222, -74, 72, 24, 0x4a3424, 1).setStrokeStyle(2, UI.edge2);
-    const hintCloseTx = this.add.text(222, -74, '× 關閉', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', fontStyle: 'bold' }).setOrigin(0.5);
-    this.hintCloseBtn = this.add.container(0, 0, [hintCloseBg, hintCloseTx]);
-    this.hintBox = this.add.container(400, 150, [hintPaper, hintBg, hintTitle, hintKeys, hintGoal, this.hintCloseBtn]).setDepth(34).setVisible(false);
-    const chipBg = this.add.rectangle(0, 0, this.hintChipRect.w, this.hintChipRect.h, UI.page, 0.96).setStrokeStyle(2, UI.board).setOrigin(0, 0);
-    const chipTx = this.add.text(this.hintChipRect.w / 2, this.hintChipRect.h / 2, '？ 操作說明 (H)', { fontFamily: FONT, fontSize: '12px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5);
-    this.hintChip = this.add.container(this.hintChipRect.x, this.hintChipRect.y, [chipBg, chipTx]).setDepth(34).setVisible(false);
-    this.inkBadgeText = this.add.text(24, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#e8e0ff', fontStyle: 'bold' }).setOrigin(0, 0.5);
+    // Layered honey-kraft backing + bright cream cardstock sheet + Paper Mario indigo header ribbon
+    hintPaper.fillStyle(UI.shadow, 0.34).fillRoundedRect(-272 + 5, -100 + 6, 544, 200, 12);
+    hintPaper.fillStyle(UI.edge, 1).fillRoundedRect(-272, -100, 544, 200, 11);
+    hintPaper.fillStyle(UI.desk, 1).fillRoundedRect(-268, -96, 536, 192, 9);
+    hintPaper.lineStyle(2, UI.ink, 0.85).strokeRoundedRect(-268, -96, 536, 192, 9);
+    paperSheet(hintPaper, -260, -88, 520, 176, UI.page, { r: 7, border: 2, shadow: 0, fold: 20, outline: 1.8 });
+    paperRibbon(hintPaper, -18, -74, 240, 30, UI.indigo);
+    const hintTitle = this.add.text(-18, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5);
+    const hintKeys = this.add.text(0, -1, 'WASD / 方向鍵   移動      Space / Shift   翻滾\n滑鼠瞄準   左鍵攻擊（按住連擊）   J / Z   鍵盤攻擊\n右鍵 / K   副攻擊（每把武器不同）    踩上台座換武器（每局隨機 3 把）\nTAB 本局卡片    B 背包    Q 補血    E 回體力    1–4 其他道具\n滾輪 切換武器／熱鍵卡    P 指定口袋（選 3 張帶進這局）    C 圖鑑    F3 除錯', { fontFamily: FONT, fontSize: '14px', color: '#3a2518', align: 'center', lineSpacing: 2 }).setOrigin(0.5);
+    const hintGoalG = this.add.graphics();
+    paperTag(hintGoalG, -148, 58, 296, 26, 0xd8f3ee);
+    const hintGoal = this.add.text(0, 71, '▶ 走進發光的門，開始探索 ◀', { fontFamily: FONT, fontSize: '16px', color: '#1a6b63', fontStyle: 'bold' }).setOrigin(0.5);
+    const hintCloseG = this.add.graphics();
+    paperButton(hintCloseG, 186, -87, 72, 26, UI.gold, { r: 7, border: 2.5, shadow: 2 });
+    const hintCloseTx = this.add.text(222, -74, '× 關閉', { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
+    this.hintCloseBtn = this.add.container(0, 0, [hintCloseG, hintCloseTx]);
+    this.hintBox = this.add.container(400, 150, [hintPaper, hintGoalG, hintTitle, hintKeys, hintGoal, this.hintCloseBtn]).setDepth(34).setVisible(false);
+    const chipG = this.add.graphics();
+    paperButton(chipG, 0, 0, this.hintChipRect.w, this.hintChipRect.h, UI.page, { r: 7, border: 2.5, shadow: 2.5 });
+    const chipTx = this.add.text(this.hintChipRect.w / 2, this.hintChipRect.h / 2, '？ 操作說明 (H)', { fontFamily: FONT, fontSize: '12px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
+    this.hintChip = this.add.container(this.hintChipRect.x, this.hintChipRect.y, [chipG, chipTx]).setDepth(34).setVisible(false);
+    this.inkBadgeText = this.add.text(24, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0, 0.5);
     const inkG = this.add.graphics();
     this.inkBadge = this.add.container(8, 56, [inkG, this.inkBadgeText]).setDepth(20).setVisible(false);
     this.promptText = this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', backgroundColor: '#f1e8d4f2' }).setOrigin(0.5, 1).setColor('#3a2a1a').setPadding(4, 1, 4, 1).setDepth(33).setVisible(false).setData('vp', 'label');
@@ -673,13 +682,14 @@ export class GameScene extends Phaser.Scene {
     drawHudTray(this.add.graphics().setDepth(19), HUD_STRIP);
     // bookmark-tab / paper-card frames behind the HUD slots (depth < 20: decoration only)
     const slotG = this.add.graphics().setDepth(19.7);
-    paperSlot(slotG, 368, HUD_ROW1, 30, 30, { tab: true });
-    for (let i = 0; i < 3; i++) paperSlot(slotG, 404 + i * 36, HUD_ROW1, 30, 30, { tab: true });
+    paperSlot(slotG, 368, HUD_ROW1, 30, 30, { tab: true, tabColor: UI.gold });
+    const tabCols = [UI.indigo, UI.teal, UI.sky];
+    for (let i = 0; i < 3; i++) paperSlot(slotG, 404 + i * 36, HUD_ROW1, 30, 30, { tab: true, tabColor: tabCols[i] });
     for (const x of [404, 440]) paperSlot(slotG, x, HUD_ROW2, 30, 30);
     for (let i = 0; i < HOTBAR_SLOTS; i++) paperSlot(slotG, this.hotX(i), HUD_ROW2, 28, 28);
-    // top-left player HP / stamina: a layered parchment status card behind the hearts and stamina ribbon
+    // top-left player HP / stamina: bright Paper Mario cream cardstock status plaque
     const hpG = this.add.graphics().setDepth(19.9);
-    paperSheet(hpG, 6, 2, 214, 33, UI.boardIn, { r: 4, border: 2, shadow: 3, faceAlpha: 0.92 });
+    paperSheet(hpG, 6, 3, 212, 35, UI.page, { r: 7, border: 2.5, shadow: 3, outline: 1.8 });
     // mouse-wheel cycling (2026-12-17): weapon + up to 3 hotkey cards, one way, empty slots skipped; either wheel direction = next
     const cv = this.game.canvas;
     cv.addEventListener('wheel', (e: WheelEvent) => {
@@ -702,8 +712,8 @@ export class GameScene extends Phaser.Scene {
   /** Papercraft restart button drawn on the death / victory overlays. */
   private makeRestartButton(cx: number, cy: number): Phaser.GameObjects.Container {
     const g = this.add.graphics();
-    paperSheet(g, -90, -19, 180, 38, 0xd9a441, { r: 6, border: 3, shadow: 3 });
-    const t = this.add.text(0, 0, '再來一局', { fontFamily: FONT, fontSize: '18px', color: '#2a1a08', fontStyle: 'bold' }).setOrigin(0.5);
+    paperButton(g, -90, -19, 180, 38, UI.gold, { r: 9, border: 3.5, shadow: 4 });
+    const t = this.add.text(0, -1, '再來一局', { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
     const c = this.add.container(cx, cy, [g, t]);
     this.restartBtns.push(c);
     return c;
@@ -882,10 +892,10 @@ export class GameScene extends Phaser.Scene {
     const frac = Phaser.Math.Clamp(this.sim.stamina / st.max, 0, 1);
     const flash = this.sim.staminaFlash > 0;
     const sh = flash ? (Math.floor(this.sim.staminaFlash / 45) % 2 ? 2 : -2) : 0;
-    this.stBg.setX(46 + sh).setStrokeStyle(flash ? 3 : 1.5, flash ? 0xe8b860 : UI.edge2);
-    this.stFill.setX(48 + sh).setSize(120 * frac, 5).setFillStyle(this.sim.exhausted || frac <= 0.2 ? 0xd99a3c : frac <= 0.4 ? 0xe6c84a : 0x7fbf8a);
-    this.stLabel.setColor(this.sim.exhausted ? '#f0b860' : '#e6d7b3');
-    this.stText.setText(this.sim.exhausted ? '喘息中' : `${Math.round(this.sim.stamina)}`).setColor(this.sim.exhausted ? '#f0b860' : '#e6d7b3');
+    this.stBg.setX(46 + sh).setStrokeStyle(flash ? 2.5 : 1.6, flash ? UI.amber : UI.ink);
+    this.stFill.setX(48 + sh).setSize(120 * frac, 6).setFillStyle(this.sim.exhausted || frac <= 0.2 ? UI.amber : frac <= 0.4 ? UI.gold : UI.green);
+    this.stLabel.setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
+    this.stText.setText(this.sim.exhausted ? '喘息中' : `${Math.round(this.sim.stamina)}`).setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const id = this.sim.hotbar[i], def = id ? itemById(id) : undefined, n = id ? this.sim.bag.count(id) : 0;
       this.hotIcon[i].setText(def ? def.icon : '').setColor(def ? def.color : '#ffffff').setAlpha(n > 0 ? 1 : 0.35);
@@ -897,7 +907,7 @@ export class GameScene extends Phaser.Scene {
       }
       this.hotCount[i].setText(def ? `${n}` : '').setVisible(!!def);
       const f = this.sim.hotFlash[i];
-      this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? f.color : def && n > 0 ? cssToInt(def.color) : UI.edge2, f.ms > 0 || (def && n > 0) ? 1 : 0.9);
+      this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? paperUiInt(f.color) : def && n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2, f.ms > 0 || (def && n > 0) ? 1 : 0.9);
       this.hotCd[i].setSize(28, def ? 28 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1) : 0);
     }
     for (const kind of ['hp', 'stamina'] as Array<'hp' | 'stamina'>) {
@@ -910,7 +920,7 @@ export class GameScene extends Phaser.Scene {
       q.icon.setVisible(!art);
       q.count.setText(`${n}`);
       const f = this.sim.quickFlash[kind];
-      q.bg.setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? f.color : n > 0 ? cssToInt(def.color) : UI.edge2);
+      q.bg.setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? paperUiInt(f.color) : n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2);
       q.cd.setSize(30, 30 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1));
     }
     this.cardSlots.forEach((slot, i) => {
@@ -922,13 +932,13 @@ export class GameScene extends Phaser.Scene {
       slot.frame.setVisible(!!fk);
       if (fk && slot.frame.texture.key !== fk) slot.frame.setTexture(fk).setDisplaySize(33, 33);
       const flashing = !!(f && f.ms > 0);
-      slot.bg.setStrokeStyle(flashing ? 3 : 1.5, flashing ? f!.color : c ? RARITY_COLOR[c.rarity] : UI.edge2, fk && !flashing ? 0 : 1).setFillStyle(0x1c1528, fk ? 0 : 0.95);
+      slot.bg.setStrokeStyle(flashing ? 3 : 1.5, flashing ? paperUiInt(f!.color) : c ? RARITY_COLOR[c.rarity] : UI.edge2, fk && !flashing ? 0 : 1).setFillStyle(0x1c1528, fk ? 0 : 0.95);
       slot.cd.setSize(30, c ? 30 * Phaser.Math.Clamp(this.sim.cardCd / Math.max(1, this.sim.tuning.cards.cardUseCooldownMs ?? 350), 0, 1) : 0);
     });
     this.drawWheelHud();
     if (this.binderText) {
       const n = this.sim.binderCount(), max = this.sim.binderMax();
-      this.binderText.setText(`收藏冊 ${n}/${max}`).setColor(n >= max ? '#f0b860' : '#e6d7b3').setVisible(this.sim.mode === 'dungeon');
+      this.binderText.setText(`收藏冊 ${n}/${max}`).setColor(n >= max ? '#74552c' : '#2d1b10').setVisible(this.sim.mode === 'dungeon');
     }
   }
 
@@ -950,7 +960,7 @@ export class GameScene extends Phaser.Scene {
     const hov = this.hitBagRect();
     const id = this.sim.bagSel ?? (hov?.kind === 'stack' ? hov.id : null);
     if (i >= HOTBAR_SLOTS) return;
-    if (!id) { this.sim.hotFlash[i] = { ms: 300, color: 0xff5a4a }; return; }
+    if (!id) { this.sim.hotFlash[i] = { ms: 300, color: 0x74552c }; return; }
     this.sim.bagSel = id;
     this.sim.assignHot(i, id);
   }
@@ -993,43 +1003,48 @@ export class GameScene extends Phaser.Scene {
     const it = this.sim.tuning.items;
     const items: Phaser.GameObjects.GameObject[] = [];
     this.bagRects = [];
-    items.push(this.add.rectangle(400, 230, 760, 416, 0x0c0814, 0.96).setStrokeStyle(3, 0xc9a24a));
-    items.push(this.add.text(400, 34, '背包', { fontFamily: FONT, fontSize: '22px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
-    items.push(this.add.text(400, 60, `格數 ${this.sim.bag.slotsUsed()} / ${it.backpackSlots}    每格最多 ${it.stackCap} 個    體力 ${Math.round(this.sim.stamina)} / ${this.sim.tuning.stamina.max}`, { fontFamily: FONT, fontSize: '14px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.rectangle(400, 230, 760, 416, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    const bagRib = this.add.graphics(); paperRibbon(bagRib, 400, 34, 170, 30, UI.indigo); items.push(bagRib);
+    items.push(this.add.text(400, 34, '背包', { fontFamily: FONT, fontSize: '19px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 62, `格數 ${this.sim.bag.slotsUsed()} / ${it.backpackSlots}    每格最多 ${it.stackCap} 個    體力 ${Math.round(this.sim.stamina)} / ${this.sim.tuning.stamina.max}`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
     const stacks = this.sim.bag.stacks();
+    const bagG = this.add.graphics(); items.push(bagG);
     const cw = 78, gap = 8, cols = 6, x0 = 400 - (cols * (cw + gap) - gap) / 2;
     for (let i = 0; i < it.backpackSlots; i++) {
       const x = x0 + (i % cols) * (cw + gap), y = 80 + Math.floor(i / cols) * (cw + gap);
       const st = stacks[i], def = st ? itemById(st.id) : undefined;
       const sel = !!st && this.sim.bagSel === st.id;
-      const col = def ? cssToInt(def.color) : 0x3a3248;
-      items.push(this.add.rectangle(x + cw / 2, y + cw / 2, cw, cw, 0x1c1528, 1).setStrokeStyle(sel ? 5 : 2, sel ? 0xffffff : col));
+      const col = def ? paperUiInt(cssToInt(def.color)) : 0x3a3248;
+      paperSheet(bagG, x, y, cw, cw, st ? UI.page : UI.slotLight, { r: 6, border: 2, shadow: 2, outline: sel ? 3 : 1.5 });
+      if (sel) bagG.lineStyle(3, UI.gold, 1).strokeRoundedRect(x - 2, y - 2, cw + 4, cw + 4, 7);
+      else if (st) bagG.lineStyle(2, col, 0.9).strokeRoundedRect(x + 1, y + 1, cw - 2, cw - 2, 5);
       if (st && def) {
         const art = this.itemArt(st.id);
         if (art) items.push(this.add.image(x + cw / 2, y + 28, artKey(art)).setDisplaySize(42, 42));
         else items.push(this.add.text(x + cw / 2, y + 28, def.icon, { fontFamily: FONT, fontSize: '30px', color: def.color }).setOrigin(0.5));
-        items.push(this.add.text(x + cw / 2, y + 56, def.name, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0' }).setOrigin(0.5));
-        items.push(this.add.text(x + cw - 4, y + 4, `×${st.count}`, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 0));
+        items.push(this.add.text(x + cw / 2, y + 56, def.name, { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0.5));
+        items.push(this.add.text(x + cw - 5, y + 4, `×${st.count}`, { fontFamily: FONT, fontSize: '12px', color: '#2d1b10', fontStyle: 'bold', backgroundColor: '#f3e7cc' }).setOrigin(1, 0).setPadding(3, 0, 3, 0));
         this.bagRects.push({ kind: 'stack', i, id: st.id, x, y, w: cw, h: cw });
       }
     }
-    items.push(this.add.text(400, 252, '快捷欄（遊戲中按 1–4 使用；補血固定 Q、回體力固定 E）', { fontFamily: FONT, fontSize: '14px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 252, '快捷欄（遊戲中按 1–4 使用；補血固定 Q、回體力固定 E）', { fontFamily: FONT, fontSize: '14px', color: '#2c4a8a', fontStyle: 'bold' }).setOrigin(0.5));
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const hw = 84, x = 400 + (i - 1.5) * (hw + 14) - hw / 2, y = 270;
       const id = this.sim.hotbar[i], def = id ? itemById(id) : undefined, n = id ? this.sim.bag.count(id) : 0;
-      items.push(this.add.rectangle(x + hw / 2, y + 40, hw, 80, 0x1c1528, 1).setStrokeStyle(def ? 3 : 2, def ? cssToInt(def.color) : 0x6b5a8a));
-      items.push(this.add.text(x + 6, y + 4, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '13px', color: '#ffffff', fontStyle: 'bold' }));
+      paperSheet(bagG, x, y, hw, 80, def ? UI.page : UI.slotLight, { r: 6, border: 2, shadow: 2, outline: 1.5 });
+      if (def) bagG.lineStyle(2.2, paperUiInt(cssToInt(def.color)), 0.9).strokeRoundedRect(x + 1, y + 1, hw - 2, 78, 5);
+      items.push(this.add.text(x + 6, y + 4, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '13px', color: '#3a2518', fontStyle: 'bold' }));
       if (def) {
         const art = this.itemArt(id!);
         if (art) items.push(this.add.image(x + hw / 2, y + 36, artKey(art)).setDisplaySize(40, 40).setAlpha(n > 0 ? 1 : 0.35));
         else items.push(this.add.text(x + hw / 2, y + 36, def.icon, { fontFamily: FONT, fontSize: '28px', color: def.color }).setOrigin(0.5).setAlpha(n > 0 ? 1 : 0.35));
-        items.push(this.add.text(x + hw / 2, y + 64, `${def.name} ×${n}`, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0' }).setOrigin(0.5));
-      } else items.push(this.add.text(x + hw / 2, y + 40, '空', { fontFamily: FONT, fontSize: '16px', color: '#5a5070' }).setOrigin(0.5));
+        items.push(this.add.text(x + hw / 2, y + 64, `${def.name} ×${n}`, { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0.5));
+      } else items.push(this.add.text(x + hw / 2, y + 40, '空', { fontFamily: FONT, fontSize: '16px', color: '#8f7b62', fontStyle: 'bold' }).setOrigin(0.5));
       this.bagRects.push({ kind: 'hot', i, id: id ?? null, x, y, w: hw, h: 80 });
     }
-    this.bagInfo = this.add.text(400, 360, '', { fontFamily: FONT, fontSize: '14px', color: '#f4ecd0', align: 'center', lineSpacing: 5, wordWrap: { width: 700, useAdvancedWrap: true } }).setOrigin(0.5, 0);
+    this.bagInfo = this.add.text(400, 360, '', { fontFamily: FONT, fontSize: '14px', color: '#3a2518', fontStyle: 'bold', align: 'center', lineSpacing: 5, wordWrap: { width: 700, useAdvancedWrap: true } }).setOrigin(0.5, 0);
     items.push(this.bagInfo);
-    items.push(this.add.text(400, 424, 'B / I / Esc 關閉    左鍵點選或拖曳到快捷欄    右鍵：使用（快捷欄上右鍵：清空）', { fontFamily: FONT, fontSize: '12px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.text(400, 424, 'B / I / Esc 關閉    左鍵點選或拖曳到快捷欄    右鍵：使用（快捷欄上右鍵：清空）', { fontFamily: FONT, fontSize: '12px', color: '#6b503b', fontStyle: 'bold' }).setOrigin(0.5));
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
     dressPaperPanels(this, this.panelUi);
   }
@@ -1121,8 +1136,8 @@ export class GameScene extends Phaser.Scene {
     this.choiceCards.forEach((c, k) => { const on = k === this.choiceSel; c.sel?.setVisible(on); c.badge?.setVisible(on); (c.badge?.getData('bg') as Phaser.GameObjects.Rectangle | undefined)?.setVisible(on); });
     const on = this.choiceSel >= 0, b = this.choiceConfirmBtn;
     if (b) {
-      b.bg.setFillStyle(on ? 0xd9a441 : 0x4a3828, on ? 1 : 0.9).setStrokeStyle(on ? 3 : 2, on ? 0xffe28a : UI.edge2);
-      b.label.setText(on ? '確認選擇（Enter）' : '請先點選一張卡片').setColor(on ? '#2a1a08' : '#8a7a9a');
+      b.bg.setFillStyle(on ? UI.gold : UI.slotLight, 1).setStrokeStyle(on ? 3 : 2, UI.ink);
+      b.label.setText(on ? '確認選擇（Enter）' : '請先點選一張卡片').setColor(on ? '#2d1b10' : '#7a624a');
     }
   }
 
@@ -1133,50 +1148,57 @@ export class GameScene extends Phaser.Scene {
     this.choiceOpenedAt = this.time.now;
     this.choiceIgnoredInputs = 0;
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.8));
-    // unfolded parchment / book-board page behind the card offers and the confirm button
+    items.push(this.add.rectangle(400, 240, 800, 480, 0x18100a, 0.68));
+    // Paper Mario kraft board + bright cream cardstock panel + header ribbon
     const chG = this.add.graphics();
-    paperSheet(chG, 36, 40, 728, 428, UI.boardIn, { r: 6, border: 5, shadow: 6, fold: 22, faceAlpha: 0.97 });
-    chG.lineStyle(1.5, UI.brass, 0.55).strokeRoundedRect(44, 48, 712, 412, 4);
+    chG.fillStyle(UI.shadow, 0.34).fillRoundedRect(26 + 5, 30 + 6, 748, 444, 14);
+    chG.fillStyle(UI.edge, 1).fillRoundedRect(26, 30, 748, 444, 13);
+    chG.fillStyle(UI.desk, 1).fillRoundedRect(30, 34, 740, 436, 11);
+    chG.lineStyle(2, UI.ink, 0.85).strokeRoundedRect(30, 34, 740, 436, 11);
+    paperSheet(chG, 38, 42, 724, 420, UI.page, { r: 8, border: 2, shadow: 0, fold: 22, outline: 1.8 });
+    const isClear = this.sim.choice.source === 'clear';
+    paperRibbon(chG, 400, 66, isClear ? 560 : 410, 34, isClear ? UI.gold : UI.indigo);
     items.push(chG);
-    const title = this.sim.choice.source === 'clear' ? '通關獎勵：選 1 張指定卡放進指定口袋（永久保留）' : this.sim.choice.source === 'guardian' ? '守門者倒下了：選一張書頁卡' : this.sim.choice.source === 'treasure' ? '寶物房的書頁：選一張書頁卡' : '選一張書頁卡';
-    items.push(this.add.text(400, 66, title, { fontFamily: FONT, fontSize: '24px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
+    const title = isClear ? '通關獎勵：選 1 張指定卡放進指定口袋（永久保留）' : this.sim.choice.source === 'guardian' ? '守門者倒下了：選一張書頁卡' : this.sim.choice.source === 'treasure' ? '寶物房的書頁：選一張書頁卡' : '選一張書頁卡';
+    items.push(this.add.text(400, 66, title, { fontFamily: FONT, fontSize: isClear ? '19px' : '21px', color: isClear ? '#2d1b10' : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     this.sim.choice.offers.forEach((id, i) => {
       const c = cardById(id)!;
       const cx = 400 + (i - 1) * 232, cy = 250, w = 204, h = 262;
-      const col = RARITY_COLOR[c.rarity], css = RARITY_CSS[c.rarity];
-      const fr = this.cardFrame('face', c);
-      const bg = this.add.rectangle(cx, cy, w + (fr ? 14 : 0), h + (fr ? 14 : 0), 0x1c1528, fr ? 0 : 1).setStrokeStyle(4, col);
+      const col = RARITY_COLOR[c.rarity];
+      const pal = CAT_COLOR[c.kind === 'designated' ? 'designated' : cardCat(c)] ?? CAT_COLOR.buff;
+      const bg = this.add.rectangle(cx, cy, w + 10, h + 10, 0x000000, 0).setStrokeStyle(3, col, 0);
       items.push(bg);
-      if (fr) items.push(this.add.image(cx, cy, fr).setDisplaySize(w + 6, h + 6));   // paper border sits 3 px outside the old card rect
-      items.push(this.add.text(cx, cy - h / 2 + 16, `${c.kind === 'designated' ? '指定卡' : '一般卡'} · ${CAT_LABEL[cardCat(c)]} · ${RARITY_LABEL[c.rarity]}`, { fontFamily: FONT, fontSize: '13px', color: c.kind === 'designated' ? '#ffd27a' : css, fontStyle: 'bold' }).setOrigin(0.5));
-      items.push(this.add.text(cx - w / 2 + 6, cy - h / 2 + 30, `No.${String(c.no ?? 0).padStart(3, '0')}`, { fontFamily: 'monospace', fontSize: '10px', color: '#8a7a9a' }));
-      if (!fr) items.push(this.add.rectangle(cx, cy - 66, 60, 60, col, 0.22).setStrokeStyle(2, col));
-      else items.push(this.add.circle(cx, cy - 66, 34, 0x000000, 0.22).setStrokeStyle(2, c.kind === 'designated' ? 0xd6b05c : col, 0.9));
+      const cardG = this.add.graphics();
+      paperCardFace(cardG, cx, cy, w, h, cardCat(c), c.kind === 'designated');
+      cardG.fillStyle(UI.slotLight, 1).fillCircle(cx, cy - 64, 35);
+      cardG.lineStyle(2, UI.ink, 0.75).strokeCircle(cx, cy - 64, 35);
+      items.push(cardG);
+      items.push(this.add.text(cx, cy - h / 2 + 17, `${c.kind === 'designated' ? '★指定卡' : '一般卡'} · ${CAT_LABEL[cardCat(c)]} · ${RARITY_LABEL[c.rarity]}`, { fontFamily: FONT, fontSize: '12px', color: c.kind === 'designated' ? '#2d1b10' : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(cx - w / 2 + 10, cy - h / 2 + 34, `No.${String(c.no ?? 0).padStart(3, '0')}`, { fontFamily: FONT, fontSize: '10px', color: '#7a624a', fontStyle: 'bold' }));
       const art = this.cardArt(c.id);
-      if (art) items.push(this.add.image(cx, cy - 66, artKey(art)).setDisplaySize(64, 64));
-      else items.push(this.add.text(cx, cy - 66, c.icon, { fontFamily: FONT, fontSize: '34px', color: css }).setOrigin(0.5));
-      items.push(this.add.text(cx, cy - 18, c.name, { fontFamily: FONT, fontSize: '21px', color: css, fontStyle: 'bold' }).setOrigin(0.5));
-      items.push(this.add.text(cx, cy + 6, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#f4ecd0', align: 'center', lineSpacing: 3, wordWrap: { width: w - 26, useAdvancedWrap: true } }).setOrigin(0.5, 0));
+      if (art) items.push(this.add.image(cx, cy - 64, artKey(art)).setDisplaySize(58, 58));
+      else items.push(this.add.text(cx, cy - 64, c.icon, { fontFamily: FONT, fontSize: '34px', color: pal.css, fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy - 16, c.name, { fontFamily: FONT, fontSize: '20px', color: pal.css, fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy + 8, c.desc, { fontFamily: FONT, fontSize: '13px', color: '#3a2518', align: 'center', lineSpacing: 3, wordWrap: { width: w - 26, useAdvancedWrap: true } }).setOrigin(0.5, 0));
       const have = this.sim.owned.get(id) ?? 0;
-      items.push(this.add.text(cx, cy + h / 2 - 34, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（滾輪切換後左鍵使用）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '新卡！', { fontFamily: FONT, fontSize: '12px', color: have ? '#cfc3a0' : '#7fffd4' }).setOrigin(0.5));
-      items.push(this.add.text(cx, cy + h / 2 - 14, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '15px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5));
-      // selection highlight: gold frame just outside the card + 已選擇 badge (hidden until selected)
-      const selR = this.add.rectangle(cx, cy, w + (fr ? 22 : 12), h + (fr ? 22 : 12), 0x000000, 0).setStrokeStyle(5, 0xffd86a, 1).setVisible(false);
+      items.push(this.add.text(cx, cy + h / 2 - 36, c.kind === 'designated' ? '永久保留・每張只能擁有一次' : c.active ? `熱鍵卡（滾輪切換後左鍵使用）・${c.active.uses} 次` : have ? `已擁有 ×${have}（可疊加）` : this.sim.codex.has(id) ? '' : '✦ 新卡！', { fontFamily: FONT, fontSize: '11px', color: have ? '#6b503b' : '#1a756c', fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(cx, cy + h / 2 - 16, `[ ${i + 1} ]`, { fontFamily: FONT, fontSize: '14px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0.5));
+      // selection highlight: bold gold die-cut frame + 已選擇 sticker pill
+      const selR = this.add.rectangle(cx, cy, w + 16, h + 16, 0x000000, 0).setStrokeStyle(5, UI.gold, 1).setVisible(false);
       items.push(selR);
-      const badgeBg = this.add.rectangle(cx, cy - h / 2 - 14, 74, 22, 0xd9a441, 1).setStrokeStyle(2, 0xffe28a).setVisible(false);
-      const badge = this.add.text(cx, cy - h / 2 - 14, '已選擇', { fontFamily: FONT, fontSize: '13px', color: '#2a1a08', fontStyle: 'bold' }).setOrigin(0.5).setVisible(false);
+      const badgeBg = this.add.rectangle(cx, cy - h / 2 - 15, 80, 24, UI.gold, 1).setStrokeStyle(2.5, UI.ink).setVisible(false);
+      const badge = this.add.text(cx, cy - h / 2 - 15, '★ 已選擇', { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5).setVisible(false);
       items.push(badgeBg, badge);
       badge.setData('bg', badgeBg);
-      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: !!fr, sel: selR, badge });
+      this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: true, sel: selR, badge });
     });
-    const bw = 230, bh = 40, bx = 400, by = 420;
-    const cbg = this.add.rectangle(bx, by, bw, bh, 0x3a3248, 0.8).setStrokeStyle(2, 0x5a5070);
-    const clabel = this.add.text(bx, by, '請先點選一張卡片', { fontFamily: FONT, fontSize: '17px', color: '#8a7a9a', fontStyle: 'bold' }).setOrigin(0.5);
+    const bw = 236, bh = 40, bx = 400, by = 418;
+    const cbg = this.add.rectangle(bx, by, bw, bh, UI.slotLight, 1).setStrokeStyle(2.5, UI.ink);
+    const clabel = this.add.text(bx, by, '請先點選一張卡片', { fontFamily: FONT, fontSize: '16px', color: '#7a624a', fontStyle: 'bold' }).setOrigin(0.5);
     items.push(cbg, clabel);
     this.choiceConfirmBtn = { bg: cbg, label: clabel };
     this.choiceConfirmRect = { x: bx - bw / 2, y: by - bh / 2, w: bw, h: bh };
-    items.push(this.add.text(400, 456, '先點擊卡片，或按 1 / 2 / 3 選取，再按「確認選擇」或 Enter 確定（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '14px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.text(400, 452, '先點擊卡片，或按 1 / 2 / 3 選取，再按「確認選擇」或 Enter 確定（選擇時遊戲暫停）', { fontFamily: FONT, fontSize: '13px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5));
     this.choiceUi = this.add.container(0, 0, items).setDepth(60);
     dressPaperPanels(this, this.choiceUi);
     this.refreshChoiceSelection();
@@ -1216,10 +1238,11 @@ export class GameScene extends Phaser.Scene {
     const items: Phaser.GameObjects.GameObject[] = [];
     const max = this.sim.carryMax();
     const carry = carriedCards(this.sim.pocket, max);
-    items.push(this.add.rectangle(400, 240, 760, 440, 0x0c0814, 0.96).setStrokeStyle(3, 0xffd27a));
-    items.push(this.add.text(400, 40, `指定口袋（永久保留）  ${this.sim.pocket.owned.length} 張`, { fontFamily: FONT, fontSize: '22px', color: '#ffd27a', fontStyle: 'bold' }).setOrigin(0.5));
-    items.push(this.add.text(400, 68, `點選最多 ${max} 張「攜帶」：開局時放進手上（佔收藏冊 ${this.sim.binderMax()} 格中的格子）。每次通關選 1 張新的指定卡。`, { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
-    if (!this.sim.pocket.owned.length) items.push(this.add.text(400, 200, '還沒有指定卡。\n通關一次，就能從 3 張指定卡中選 1 張永久保留。\n死亡不會失去已經拿到的指定卡。', { fontFamily: FONT, fontSize: '16px', color: '#8a7a9a', align: 'center', lineSpacing: 6 }).setOrigin(0.5));
+    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    const pkRib = this.add.graphics(); paperRibbon(pkRib, 400, 40, 380, 32, UI.gold); items.push(pkRib);
+    items.push(this.add.text(400, 40, `指定口袋（永久保留）  ${this.sim.pocket.owned.length} 張`, { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 70, `點選最多 ${max} 張「攜帶」：開局時放進手上（佔收藏冊 ${this.sim.binderMax()} 格中的格子）。每次通關選 1 張新的指定卡。`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
+    if (!this.sim.pocket.owned.length) items.push(this.add.text(400, 210, '還沒有指定卡。\n通關一次，就能從 3 張指定卡中選 1 張永久保留。\n死亡不會失去已經拿到的指定卡。', { fontFamily: FONT, fontSize: '16px', color: '#6b503b', align: 'center', lineSpacing: 6 }).setOrigin(0.5));
     const cw = 172, chh = 74, cols = 4;   // tile frames are drawn for exactly this size (art/cards/build_card_frames.py)
     this.sim.pocket.owned.forEach((id, i) => {
       const c = cardById(id); if (!c) return;
@@ -1239,12 +1262,12 @@ export class GameScene extends Phaser.Scene {
       this.pocketRects.push({ id, x, y, w: cw, h: chh });
     });
     const note = this.canApplyCarryNow() ? '在第 1 層起點房間關閉面板會立即重新開局，套用新的手牌' : '更改會在下一局開始時生效';
-    items.push(this.add.text(400, 426, `已選攜帶 ${carry.length}/${max}    ${note}`, { fontFamily: FONT, fontSize: '13px', color: '#7fffd4' }).setOrigin(0.5));
-    items.push(this.add.text(400, 446, 'P / Esc 關閉    （攜帶上限可在 tuning.cards.carryMax 調整）', { fontFamily: FONT, fontSize: '11px', color: '#8a7a9a' }).setOrigin(0.5));
+    items.push(this.add.text(400, 426, `已選攜帶 ${carry.length}/${max}    ${note}`, { fontFamily: FONT, fontSize: '13px', color: '#1a756c', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 446, 'P / Esc 關閉    （攜帶上限可在 tuning.cards.carryMax 調整）', { fontFamily: FONT, fontSize: '11px', color: '#6b503b' }).setOrigin(0.5));
     this.pocketTabRects = [];
     if (this.sim.edictsUnlocked()) {
-      items.push(this.add.rectangle(690, 40, 120, 26, 0x2a2238, 1).setStrokeStyle(2, 0xc9a24a));
-      items.push(this.add.text(690, 40, '禁書令 ▸', { fontFamily: FONT, fontSize: '13px', color: '#f4ecd0', fontStyle: 'bold' }).setOrigin(0.5));
+      const edTabG = this.add.graphics(); paperButton(edTabG, 630, 27, 120, 26, UI.indigo, { r: 6, border: 2, shadow: 2 }); items.push(edTabG);
+      items.push(this.add.text(690, 40, '禁書令 ▸', { fontFamily: FONT, fontSize: '13px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
       this.pocketTabRects.push({ page: 'edict', x: 630, y: 27, w: 120, h: 26 });
     }
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
@@ -1267,28 +1290,31 @@ export class GameScene extends Phaser.Scene {
 
   private buildTabPanel(): void {
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 760, 440, 0x0c0814, 0.95).setStrokeStyle(3, 0xc9a24a));
-    items.push(this.add.text(400, 40, `本局的收藏冊  ${this.sim.binderCount()}/${this.sim.binderMax()}（一般卡在這局結束時消失）`, { fontFamily: FONT, fontSize: '22px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0.5));
-    items.push(this.add.text(400, 68, `武器：${this.sim.weaponName(this.sim.weaponId)}    墨錠 ${this.sim.gold}    擊倒 ${this.sim.kills}    翻滾次數 ${this.sim.stats.dodgeCharges}    護盾 ${this.sim.shield}`, { fontFamily: FONT, fontSize: '14px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    const tabRib = this.add.graphics(); paperRibbon(tabRib, 400, 40, 500, 32, UI.teal); items.push(tabRib);
+    items.push(this.add.text(400, 40, `本局的收藏冊  ${this.sim.binderCount()}/${this.sim.binderMax()}（一般卡在這局結束時消失）`, { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.text(400, 70, `武器：${this.sim.weaponName(this.sim.weaponId)}    墨錠 ${this.sim.gold}    擊倒 ${this.sim.kills}    翻滾次數 ${this.sim.stats.dodgeCharges}    護盾 ${this.sim.shield}`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
     const owned = [...this.sim.owned.entries()];
-    if (!owned.length) items.push(this.add.text(400, 130, '還沒有書頁卡。清除戰鬥房、寶物房與守門者可以拿到。', { fontFamily: FONT, fontSize: '15px', color: '#8a7a9a' }).setOrigin(0.5));
+    if (!owned.length) items.push(this.add.text(400, 134, '還沒有書頁卡。清除戰鬥房、寶物房與守門者可以拿到。', { fontFamily: FONT, fontSize: '15px', color: '#6b503b' }).setOrigin(0.5));
+    const rowG = this.add.graphics(); items.push(rowG);
     owned.forEach(([id, n], i) => {
       const c = cardById(id)!;
       const col = i % 2, row = Math.floor(i / 2);
-      const x = 40 + col * 370, y = 94 + row * 26;
-      const rf = this.cardFrame('row', c);
-      if (rf) items.push(this.add.image(x - 8 + 180, y + 9, rf).setDisplaySize(363, 25));
-      items.push(this.add.text(x + 4, y, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}${c.active ? `（${this.sim.cardUses.get(id) ?? 0} 次）` : ''}`, { fontFamily: FONT, fontSize: '14px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-      items.push(this.add.text(x + 120, y + 1, c.desc, { fontFamily: FONT, fontSize: '12px', color: '#f4ecd0', fixedWidth: 240 }).setCrop(0, 0, (240) * RES, 20 * RES));
+      const x = 36 + col * 370, y = 94 + row * 28;
+      const pal = CAT_COLOR[c.kind === 'designated' ? 'designated' : cardCat(c)] ?? CAT_COLOR.buff;
+      paperSheet(rowG, x, y - 2, 356, 23, UI.slotLight, { r: 5, border: 1.5, shadow: 1.5, outline: 1.4 });
+      rowG.fillStyle(pal.main, 1).fillRoundedRect(x + 2, y, 6, 19, 2);
+      items.push(this.add.text(x + 12, y + 1, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}${n > 1 ? ` ×${n}` : ''}${c.active ? `（${this.sim.cardUses.get(id) ?? 0} 次）` : ''}`, { fontFamily: FONT, fontSize: '13px', color: pal.css, fontStyle: 'bold' }));
+      items.push(this.add.text(x + 128, y + 2, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fixedWidth: 222 }).setCrop(0, 0, (222) * RES, 19 * RES));
     });
-    const sy = 94 + Math.max(1, Math.ceil(owned.length / 2)) * 26 + 14;
-    items.push(this.add.text(40, sy, '組合效果', { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
+    const sy = 94 + Math.max(1, Math.ceil(owned.length / 2)) * 28 + 14;
+    items.push(this.add.text(40, sy, '✦ 組合效果', { fontFamily: FONT, fontSize: '15px', color: '#2c4a8a', fontStyle: 'bold' }));
     SYNERGIES.forEach((syn, i) => {
       const on = this.sim.stats.synergies.includes(syn.id);
       const need = syn.requires.map((g) => g.map((id) => cardById(id)?.name ?? id).join(' 或 ')).join(' + ');
-      items.push(this.add.text(40, sy + 26 + i * 22, `${on ? '●' : '○'} ${syn.name}：${syn.desc}（${need}）`, { fontFamily: FONT, fontSize: '13px', color: on ? '#7fffd4' : '#7a6e88' }));
+      items.push(this.add.text(40, sy + 24 + i * 22, `${on ? '●' : '○'} ${syn.name}：${syn.desc}（${need}）`, { fontFamily: FONT, fontSize: '13px', color: on ? '#1a756c' : '#7a624a', fontStyle: on ? 'bold' : 'normal' }));
     });
-    items.push(this.add.text(400, 446, 'TAB / Esc 關閉    C 圖鑑', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.text(400, 446, 'TAB / Esc 關閉    C 圖鑑', { fontFamily: FONT, fontSize: '13px', color: '#6b503b', fontStyle: 'bold' }).setOrigin(0.5));
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
     dressPaperPanels(this, this.panelUi);
   }
@@ -1307,35 +1333,38 @@ export class GameScene extends Phaser.Scene {
 
   private buildCodexPanel(): void {
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 780, 460, 0x0c0814, 0.96).setStrokeStyle(3, 0xc9a24a));
+    items.push(this.add.rectangle(400, 240, 780, 460, UI.page, 0.98).setStrokeStyle(2, UI.ink));
     const got = CARDS.filter((c) => this.sim.codex.has(c.id)).length;
     const wGot = WEAPON_IDS.filter((w) => this.sim.weaponsSeen.has(w)).length;
-    items.push(this.add.text(30, 14, `圖鑑  卡片 ${got}/${CARDS.length}  武器 ${wGot}/${WEAPON_IDS.length}`, { fontFamily: FONT, fontSize: '16px', color: '#f4d35e', fontStyle: 'bold' }));
+    items.push(this.add.text(30, 16, `圖鑑  卡片 ${got}/${CARDS.length}  武器 ${wGot}/${WEAPON_IDS.length}`, { fontFamily: FONT, fontSize: '16px', color: '#2c4a8a', fontStyle: 'bold' }));
     const tabs = ['卡片 1/2', '卡片 2/2', '武器', '狀態・陷阱', '敵人'];
     this.codexTabs = [];
+    const tabG = this.add.graphics(); items.push(tabG);
     tabs.forEach((label, i) => {
-      const w = 88, x = 784 - (tabs.length - i) * (w + 5) + 5, y = 10, on = i === this.codexPage;
-      items.push(this.add.rectangle(x + w / 2, y + 13, w, 26, on ? 0x2a2040 : 0x15101f, 1).setStrokeStyle(on ? 3 : 2, on ? 0xf4d35e : 0x5a4a6a));
-      items.push(this.add.text(x + w / 2, y + 13, label, { fontFamily: FONT, fontSize: '14px', color: on ? '#f4d35e' : '#a898b8', fontStyle: on ? 'bold' : 'normal' }).setOrigin(0.5));
+      const w = 88, x = 784 - (tabs.length - i) * (w + 5) + 5, y = 12, on = i === this.codexPage;
+      paperButton(tabG, x, y, w, 26, on ? UI.gold : UI.slotLight, { r: 6, border: 2, shadow: on ? 2.5 : 1 });
+      items.push(this.add.text(x + w / 2, y + 13, label, { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: on ? 'bold' : 'normal' }).setOrigin(0.5));
       this.codexTabs.push({ page: i, x, y, w, h: 26 });
     });
     if (this.codexPage >= 2) { this.buildCodexExtra(items); this.panelUi = this.add.container(0, 0, items).setDepth(62);
     dressPaperPanels(this, this.panelUi); return; }
-    const cols = 5, cw = 150, ch = 98, per = 20, first = this.codexPage * per;   // M3: 2 pages x 20 (34 cards incl. 指定卡)
+    const cols = 5, cw = 150, ch = 98, per = 20, first = this.codexPage * per;
+    const cellG = this.add.graphics(); items.push(cellG);
     CARDS.slice(first, first + per).forEach((c, k) => {
       const i = k;
-      const x = 400 - (cols * cw) / 2 + (i % cols) * cw + 4, y = 50 + Math.floor(i / cols) * ch;
+      const x = 400 - (cols * cw) / 2 + (i % cols) * cw + 4, y = 52 + Math.floor(i / cols) * ch;
       const known = this.sim.codex.has(c.id);
-      const col = known ? RARITY_COLOR[c.rarity] : 0x3a3248;
-      items.push(this.add.rectangle(x + (cw - 8) / 2, y + (ch - 8) / 2, cw - 8, ch - 8, 0x1c1528, 1).setStrokeStyle(2, col));
+      const pal = CAT_COLOR[c.kind === 'designated' ? 'designated' : cardCat(c)] ?? CAT_COLOR.buff;
+      paperSheet(cellG, x + 2, y + 2, cw - 12, ch - 12, known ? UI.page : UI.slotLight, { r: 6, border: 2, shadow: 2, outline: 1.5 });
       if (known) {
-        items.push(this.add.text(x + 6, y + 4, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity], fontStyle: 'bold' }));
-        items.push(this.add.text(x + 6, y + 23, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: cw - 20, useAdvancedWrap: true } }).setCrop(0, 0, (cw - 20) * RES, 62 * RES));
+        cellG.fillStyle(pal.main, 1).fillRoundedRect(x + 4, y + 4, cw - 16, 20, { tl: 4, tr: 4, bl: 1, br: 1 });
+        items.push(this.add.text(x + 8, y + 6, `${c.kind === 'designated' ? '★' : ''}${c.icon} ${c.name}`, { fontFamily: FONT, fontSize: '12px', color: c.kind === 'designated' ? '#2d1b10' : '#fbf5e6', fontStyle: 'bold' }));
+        items.push(this.add.text(x + 8, y + 27, c.desc, { fontFamily: FONT, fontSize: '11px', color: '#3a2518', lineSpacing: 1, wordWrap: { width: cw - 22, useAdvancedWrap: true } }).setCrop(0, 0, (cw - 22) * RES, 56 * RES));
       } else {
-        items.push(this.add.text(x + (cw - 8) / 2, y + (ch - 8) / 2, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5));
+        items.push(this.add.text(x + (cw - 8) / 2, y + (ch - 8) / 2, '？？？', { fontFamily: FONT, fontSize: '17px', color: '#8f7b62', fontStyle: 'bold' }).setOrigin(0.5));
       }
     });
-    items.push(this.add.text(400, 458, '←/→ 或 A/D 換頁    C / Esc 關閉    圖鑑存在這台電腦的瀏覽器裡，死亡重來也不會消失', { fontFamily: FONT, fontSize: '13px', color: '#cfc3a0' }).setOrigin(0.5));
+    items.push(this.add.text(400, 456, '←/→ 或 A/D 換頁    C / Esc 關閉    圖鑑存在這台電腦的瀏覽器裡，死亡重來也不會消失', { fontFamily: FONT, fontSize: '12px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5));
     this.panelUi = this.add.container(0, 0, items).setDepth(62);
     dressPaperPanels(this, this.panelUi);
   }
@@ -1344,22 +1373,23 @@ export class GameScene extends Phaser.Scene {
   private buildCodexExtra(items: Phaser.GameObjects.GameObject[]): void {
     const txt = (x: number, y: number, s: string, size: number, color: string, extra: Phaser.Types.GameObjects.Text.TextStyle = {}) =>
       items.push(this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, ...extra }));
+    const cxG = this.add.graphics(); items.push(cxG);
     if (this.codexPage === 4) {
       const floorNames = ['', '第 1 層・古籍藏書室', '第 2 層・墨水工坊', '第 3 層・檔案庫', '第 4 層・燭光抄本廳', '第 5 層・館長的大圖書館'];
       const entries = Object.entries(this.sim.tuning.enemyTypes).filter(([, d]) => d.floor && d.moveId);
       for (let f = 1; f <= 5; f++) {
         const y0 = 46 + (f - 1) * 80;
         const row = entries.filter(([, d]) => d.floor === f);
-        items.push(this.add.rectangle(400, y0 + 36, 756, 74, 0x1c1528, 1).setStrokeStyle(1.5, 0x6b5a8a));
-        txt(28, y0 + 3, floorNames[f] + '（' + row.length + ' 種專屬敵人）', 12, '#f4d35e', { fontStyle: 'bold' });
+        paperSheet(cxG, 22, y0, 756, 74, UI.slotLight, { r: 6, border: 2, shadow: 2, outline: 1.5 });
+        txt(28, y0 + 3, floorNames[f] + '（' + row.length + ' 種專屬敵人）', 12, '#2c4a8a', { fontStyle: 'bold' });
         row.forEach(([, d], i) => {
           const x = 28 + i * 149;
-          txt(x, y0 + 21, d.zhName ?? d.label, 12, '#f5ebd0', { fontStyle: 'bold' });
-          txt(x, y0 + 37, d.moveName ?? d.moveId ?? '', 11, '#ffb070');
-          items.push(this.add.text(x, y0 + 52, d.moveDesc ?? '', { fontFamily: FONT, fontSize: '9px', color: '#cfc3a0', wordWrap: { width: 142, useAdvancedWrap: true } }).setCrop(0, 0, 142 * RES, 22 * RES));
+          txt(x, y0 + 21, d.zhName ?? d.label, 12, '#2d1b10', { fontStyle: 'bold' });
+          txt(x, y0 + 37, d.moveName ?? d.moveId ?? '', 11, '#8a5410', { fontStyle: 'bold' });
+          items.push(this.add.text(x, y0 + 52, d.moveDesc ?? '', { fontFamily: FONT, fontSize: '9px', color: '#4a3424', wordWrap: { width: 142, useAdvancedWrap: true } }).setCrop(0, 0, 142 * RES, 22 * RES));
         });
       }
-      items.push(this.add.text(400, 458, '←/→ 換頁    C / Esc 關閉    每層 5 種專屬摺紙敵人，全 25 種招式皆不重複', { fontFamily: FONT, fontSize: '12px', color: '#cfc3a0' }).setOrigin(0.5));
+      items.push(this.add.text(400, 458, '←/→ 換頁    C / Esc 關閉    每層 5 種專屬摺紙敵人，全 25 種招式皆不重複', { fontFamily: FONT, fontSize: '12px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5));
       return;
     }
     if (this.codexPage === 2) {
@@ -1368,14 +1398,15 @@ export class GameScene extends Phaser.Scene {
         const col = i % 2, row = Math.floor(i / 2), x = 22 + col * 384, y = 50 + row * 100, known = this.sim.weaponsSeen.has(id);
         const wd = this.sim.tuning.weapons[id], info = WEAPON_INFO.find((w) => w.id === id)!;
         const c = cssToInt(wd.color);
-        items.push(this.add.rectangle(x + 186, y + 46, 372, 94, 0x1c1528, 1).setStrokeStyle(2, known ? c : 0x3a3248));
-        if (!known) { items.push(this.add.text(x + 186, y + 46, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#5a5070' }).setOrigin(0.5)); return; }
-        txt(x + 8, y + 4, `${info.icon} ${wd.name}`, 15, wd.color, { fontStyle: 'bold' });
-        txt(x + 150, y + 6, `${kindName[wd.kind]}・右鍵：${wd.secondary.name}${id === this.sim.weaponId ? '（持有中）' : ''}`, 12, '#a898b8');
-        items.push(this.add.text(x + 8, y + 23, info.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
-        items.push(this.add.text(x + 8, y + 58, info.sec, { fontFamily: FONT, fontSize: '12px', color: '#9fe8ff', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
+        paperSheet(cxG, x, y, 372, 94, known ? UI.page : UI.slotLight, { r: 6, border: 2, shadow: 2, outline: 1.5 });
+        if (known) cxG.lineStyle(2, c, 0.85).strokeRoundedRect(x + 1, y + 1, 370, 92, 5);
+        if (!known) { items.push(this.add.text(x + 186, y + 46, '？？？', { fontFamily: FONT, fontSize: '18px', color: '#8f7b62', fontStyle: 'bold' }).setOrigin(0.5)); return; }
+        txt(x + 8, y + 4, `${info.icon} ${wd.name}`, 15, paperTextColor(wd.color), { fontStyle: 'bold' });
+        txt(x + 150, y + 6, `${kindName[wd.kind]}・右鍵：${wd.secondary.name}${id === this.sim.weaponId ? '（持有中）' : ''}`, 12, '#5a3f2b', { fontStyle: 'bold' });
+        items.push(this.add.text(x + 8, y + 23, info.desc, { fontFamily: FONT, fontSize: '12px', color: '#3a2518', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
+        items.push(this.add.text(x + 8, y + 58, info.sec, { fontFamily: FONT, fontSize: '12px', color: '#1f5f86', fontStyle: 'bold', lineSpacing: 0, wordWrap: { width: 354, useAdvancedWrap: true } }).setCrop(0, 0, (354) * RES, 33 * RES));
       });
-      txt(30, 458, '←/→ 換頁    C / Esc 關閉    武器：踩上起始房台座、或在寶物房撿到後就會記錄在這裡', 13, '#cfc3a0');
+      txt(30, 458, '←/→ 換頁    C / Esc 關閉    武器：踩上起始房台座、或在寶物房撿到後就會記錄在這裡', 12, '#5a3f2b', { fontStyle: 'bold' });
       return;
     }
     const src: Record<string, string> = {
@@ -1387,28 +1418,29 @@ export class GameScene extends Phaser.Scene {
       weaken: '來源：書架砲台的金彈。造成的傷害 ×0.7',
       fatigue: '來源：館長的彈幕環。體力回復 ×0.4',
     };
-    txt(22, 44, '異常狀態（頭上與左上角有圖示與倒數）', 14, '#f4d35e', { fontStyle: 'bold' });
+    txt(22, 44, '異常狀態（頭上與左上角有圖示與倒數）', 14, '#2c4a8a', { fontStyle: 'bold' });
     STATUS_DEFS.forEach((s, i) => {
       const y = 70 + i * 54;
-      items.push(this.add.rectangle(34, y + 12, 22, 22, 0x1c1528, 1).setStrokeStyle(2, s.color));
-      items.push(this.add.text(34, y + 12, s.icon, { fontFamily: FONT, fontSize: '14px', color: s.css, fontStyle: 'bold' }).setOrigin(0.5));
-      txt(54, y, `${s.name}`, 14, s.css, { fontStyle: 'bold' });
-      items.push(this.add.text(104, y + 1, s.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', wordWrap: { width: 270, useAdvancedWrap: true } }).setCrop(0, 0, (270) * RES, 18 * RES));
-      items.push(this.add.text(54, y + 19, src[s.id], { fontFamily: FONT, fontSize: '11px', color: '#9a8aa8', wordWrap: { width: 330, useAdvancedWrap: true } }).setCrop(0, 0, (330) * RES, 30 * RES));
+      cxG.fillStyle(UI.page, 1).fillRoundedRect(23, y + 1, 22, 22, 4);
+      cxG.lineStyle(2, s.id === 'bleed' ? 0x8a5410 : paperUiInt(s.color), 1).strokeRoundedRect(23, y + 1, 22, 22, 4);
+      items.push(this.add.text(34, y + 12, s.icon, { fontFamily: FONT, fontSize: '14px', color: paperTextColor(s.css), fontStyle: 'bold' }).setOrigin(0.5));
+      txt(54, y, `${s.name}`, 14, paperTextColor(s.css), { fontStyle: 'bold' });
+      items.push(this.add.text(104, y + 1, s.desc, { fontFamily: FONT, fontSize: '12px', color: '#3a2518', fontStyle: 'bold', wordWrap: { width: 270, useAdvancedWrap: true } }).setCrop(0, 0, (270) * RES, 18 * RES));
+      items.push(this.add.text(54, y + 19, src[s.id], { fontFamily: FONT, fontSize: '11px', color: '#5a3f2b', wordWrap: { width: 330, useAdvancedWrap: true } }).setCrop(0, 0, (330) * RES, 30 * RES));
     });
-    txt(408, 44, '陷阱（先看到紅色警告，再造成傷害）', 14, '#f4d35e', { fontStyle: 'bold' });
+    txt(408, 44, '陷阱（先看到紅色警告，再造成傷害）', 14, '#2c4a8a', { fontStyle: 'bold' });
     TRAP_INFO.forEach((tr, i) => {
       const y = 70 + i * 66;
-      items.push(this.add.rectangle(560, y + 28, 372, 60, 0x1c1528, 1).setStrokeStyle(2, 0x6b5a8a));
-      txt(382 + 22, y + 2, `${tr.name}`, 14, '#ffb070', { fontStyle: 'bold' });
-      txt(520, y + 4, `第 ${tr.from} 層起`, 12, '#a898b8');
+      paperSheet(cxG, 374, y - 2, 372, 60, UI.page, { r: 6, border: 2, shadow: 2, outline: 1.5 });
+      txt(382 + 22, y + 2, `${tr.name}`, 14, '#8a5410', { fontStyle: 'bold' });
+      txt(520, y + 4, `第 ${tr.from} 層起`, 12, '#5a3f2b', { fontStyle: 'bold' });
       const themed = [1, 2, 3, 4, 5].map((f) => TRAP_SKINS[f]?.[tr.kind]?.name).filter(Boolean);   // M3 themed names per floor
-      if (themed.length) txt(600, y + 4, `各層：${themed.join('、')}`, 10, '#cfc3a0');
-      items.push(this.add.text(404, y + 22, tr.desc, { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 1, wordWrap: { width: 350, useAdvancedWrap: true } }).setCrop(0, 0, (350) * RES, 38 * RES));
+      if (themed.length) txt(600, y + 4, `各層：${themed.join('、')}`, 10, '#5a3f2b');
+      items.push(this.add.text(404, y + 22, tr.desc, { fontFamily: FONT, fontSize: '12px', color: '#3a2518', lineSpacing: 1, wordWrap: { width: 350, useAdvancedWrap: true } }).setCrop(0, 0, (350) * RES, 38 * RES));
     });
-    txt(408, 342, '對付的方法', 14, '#f4d35e', { fontStyle: 'bold' });
-    items.push(this.add.text(408, 364, '・解毒書籤：清除燃燒／墨毒／流血\n・淨化墨水：清除全部，之後 3 秒免疫新狀態\n・防蠹書套（卡片）：狀態持續時間 −40%\n・翻滾的無敵時間可以穿過陷阱，也會撲滅火焰\n・陷阱也會傷敵人：把他們引過去', { fontFamily: FONT, fontSize: '12px', color: '#e8dcc0', lineSpacing: 4 }));
-    txt(30, 458, '←/→ 換頁    C / Esc 關閉', 13, '#cfc3a0');
+    txt(408, 342, '對付的方法', 14, '#2c4a8a', { fontStyle: 'bold' });
+    items.push(this.add.text(408, 364, '・解毒書籤：清除燃燒／墨毒／流血\n・淨化墨水：清除全部，之後 3 秒免疫新狀態\n・防蠹書套（卡片）：狀態持續時間 −40%\n・翻滾的無敵時間可以穿過陷阱，也會撲滅火焰\n・陷阱也會傷敵人：把他們引過去', { fontFamily: FONT, fontSize: '12px', color: '#3a2518', lineSpacing: 4 }));
+    txt(30, 458, '←/→ 換頁    C / Esc 關閉', 13, '#5a3f2b', { fontStyle: 'bold' });
   }
 
   /** HUD: owned cards as small icons along the bottom-left; hover for a tooltip. */
@@ -1458,7 +1490,7 @@ export class GameScene extends Phaser.Scene {
   private floatText(x: number, y: number, s: string, color: string): void {
     if (this.sim.quiet) return;
     const sp = proj(x, y);
-    const t = this.add.text(sp.x, sp.y, s, { fontFamily: FONT, fontSize: '13px', color, fontStyle: 'bold', stroke: '#f4ecd0', strokeThickness: 3 }).setOrigin(0.5).setDepth(40);
+    const t = this.add.text(sp.x, sp.y, s, { fontFamily: FONT, fontSize: '15px', color: paperTextColor(color), fontStyle: 'bold', stroke: '#f8f3e6', strokeThickness: 4 }).setOrigin(0.5).setDepth(40);
     this.tweens.add({ targets: t, y: sp.y - 18, alpha: 0, duration: 600, onComplete: () => t.destroy() });
   }
 
@@ -2094,12 +2126,20 @@ export class GameScene extends Phaser.Scene {
   }
 
   private rebuildHearts(): void {
-    this.hearts.forEach((h) => h.destroy());
-    this.hearts = [];
-    for (let i = 0; i < this.sim.maxHp(); i++) {
-      this.hearts.push(this.add.rectangle(46 + i * 20, 12, 14, 14, UI.seal).setStrokeStyle(1.5, UI.edge2).setDepth(20));
-    }
-    this.hudText?.setX(Math.max(150, 46 + this.sim.maxHp() * 20 + 4));
+    this.heartsDrawnKey = '';
+    this.drawHearts();
+    this.hudText?.setX(Math.max(226, 48 + this.sim.maxHp() * 21 + 14));
+    this.hudInfoTextLast = '';
+  }
+
+  private drawHearts(): void {
+    if (!this.heartsGfx) return;
+    const max = this.sim.maxHp(), hp = Math.max(0, this.sim.hp);
+    const key = `${hp}/${max}`;
+    if (key === this.heartsDrawnKey) return;
+    this.heartsDrawnKey = key;
+    const g = this.heartsGfx.clear();
+    for (let i = 0; i < max; i++) paperHeart(g, 52 + i * 21, 13, 14, i < hp);
   }
 
   /** Wheel entries: 0 = main weapon, 1..3 = hotkey card slots that hold a card (empty slots skipped). */
@@ -2127,8 +2167,10 @@ export class GameScene extends Phaser.Scene {
     if (this.wheelIconFor !== this.sim.weaponId) { this.wheelIconFor = this.sim.weaponId; this.wheelWeaponIcon.clear(); this.drawWeaponGlyph(this.wheelWeaponIcon, this.sim.weaponId as WeaponId, 368, HUD_ROW1); }
     const m = this.wheelMark.clear();
     const x = this.wheelSel === 0 ? 368 : 404 + (this.wheelSel - 1) * 36;
-    m.lineStyle(3, 0xf4d35e, 1).strokeRoundedRect(x - 18, HUD_ROW1 - 18, 36, 36, 5);
-    m.fillStyle(0xf4d35e, 1).fillTriangle(x - 5, 481, x + 5, 481, x, 486);
+    m.lineStyle(4, UI.gold, 1).strokeRoundedRect(x - 19, HUD_ROW1 - 19, 38, 38, 6);
+    m.lineStyle(1.4, UI.ink, 0.85).strokeRoundedRect(x - 20.5, HUD_ROW1 - 20.5, 41, 41, 7);
+    m.fillStyle(UI.gold, 1).fillTriangle(x - 6, 481, x + 6, 481, x, 487);
+    m.lineStyle(1.2, UI.ink, 0.85).strokeTriangle(x - 6, 481, x + 6, 481, x, 487);
     const id = this.wheelSel > 0 ? this.sim.cardHot[this.wheelSel - 1] : null, c = id ? cardById(id) : undefined;
     this.wheelSelText.setText(`滾輪切換 ▸ ${this.wheelSel + 1}：${c ? c.name : this.sim.weaponName(this.sim.weaponId)}（左鍵使用）`);
   }
@@ -2145,14 +2187,13 @@ export class GameScene extends Phaser.Scene {
     this.wheelPop?.destroy();
     const n = this.wheelSel, id = n > 0 ? this.sim.cardHot[n - 1] : null, c = id ? cardById(id) : undefined;
     const g = this.add.graphics();
-    g.fillStyle(UI.shadow, 0.28).fillRoundedRect(-17 + 2.5, -17 + 2, 34, 34, 6);
-    g.fillStyle(0xf1e9d6, 1).fillRoundedRect(-17, -17, 34, 34, 6);            // one even off-white paper border
-    g.fillStyle(UI.slotIn, 1).fillRoundedRect(-13, -13, 26, 26, 4);
-    g.lineStyle(1, PC.pageShade, 0.9).lineBetween(-11, 16.4, 11, 16.4).lineBetween(16.4, -11, 16.4, 11);
+    paperSheet(g, -15, -15, 30, 30, UI.slotIn, { r: 6, border: 3, shadow: 3, outline: 1.8 });
     if (n === 0) this.drawWeaponGlyph(g, this.sim.weaponId as WeaponId, 0, 0);
-    g.fillStyle(0xf1e9d6, 1).fillCircle(14, -14, 7.5);
-    const icon = this.add.text(0, 0, c ? c.icon : '', { fontFamily: FONT, fontSize: '15px', color: c ? RARITY_CSS[c.rarity] : '#ffffff' }).setOrigin(0.5);
-    const num = this.add.text(14, -14, `${n + 1}`, { fontFamily: FONT, fontSize: '9px', color: '#2a2438', fontStyle: 'bold' }).setOrigin(0.5);
+    g.fillStyle(UI.edge, 1).fillCircle(14, -14, 9);
+    g.fillStyle(UI.gold, 1).fillCircle(14, -14, 7);
+    g.lineStyle(1.4, UI.ink, 0.9).strokeCircle(14, -14, 7);
+    const icon = this.add.text(0, 0, c ? c.icon : '', { fontFamily: FONT, fontSize: '15px', color: c ? RARITY_CSS[c.rarity] : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5);
+    const num = this.add.text(14, -14, `${n + 1}`, { fontFamily: FONT, fontSize: '10px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
     const box = this.add.container(this.sim.px, this.sim.py - 34, [g, icon, num]).setDepth(35).setData('vp', 'label');   // above the start-room hint box (34)
     this.wheelPop = box; this.wheelPopT = 0;
   }
@@ -2347,38 +2388,41 @@ export class GameScene extends Phaser.Scene {
     const items: Phaser.GameObjects.GameObject[] = [];
     const catLabel = cardCat(c) === 'event' ? '地圖／事件' : CAT_LABEL[cardCat(c)];
     const designated = c.kind === 'designated';
-    const btn = (x: number, y: number, w: number, h: number, label: string, act: 'take' | 'leave' | 'convert', fill: number, color = '#f8f2e2') => {
-      items.push(this.add.rectangle(x + w / 2, y + h / 2, w, h, fill, 1).setStrokeStyle(2, 0xc9b58a));
+    const btnG = this.add.graphics();
+    const btn = (x: number, y: number, w: number, h: number, label: string, act: 'take' | 'leave' | 'convert', fill: number, color = '#fbf5e6') => {
+      paperButton(btnG, x, y, w, h, fill, { r: 8, border: 3, shadow: 3 });
       items.push(this.add.text(x + w / 2, y + h / 2, label, { fontFamily: FONT, fontSize: '16px', color, fontStyle: 'bold' }).setOrigin(0.5));
       this.pickupRects.push({ act, i: -1, x, y, w, h });
     };
-    items.push(this.add.rectangle(400, 240, 800, 480, 0x07040c, 0.55));
+    items.push(this.add.rectangle(400, 240, 800, 480, 0x18100a, 0.56));
     if (!full && !dup) {
       const px = 170, py = 70, pw = 460, ph = 330;
-      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
-      items.push(this.add.text(400, py + 26, '撿起這張書頁卡？', { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
-      const fr = this.cardFrame('face', c);
-      if (fr) items.push(this.add.image(px + 84, py + 150, fr).setDisplaySize(104, 140));
-      else items.push(this.add.rectangle(px + 84, py + 150, 96, 132, 0xf8f2e2, 1).setStrokeStyle(3, RARITY_COLOR[c.rarity]));
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+      const ribG = this.add.graphics(); paperRibbon(ribG, 400, py + 24, 240, 32, UI.teal);
+      paperCardFace(ribG, px + 84, py + 150, 102, 138, cardCat(c), designated);
+      items.push(ribG);
+      items.push(this.add.text(400, py + 24, '撿起這張書頁卡？', { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
       const art = this.cardArt(c.id);
-      if (art) items.push(this.add.image(px + 84, py + 140, artKey(art)).setDisplaySize(64, 64));
-      else items.push(this.add.text(px + 84, py + 140, c.icon, { fontFamily: FONT, fontSize: '36px', color: RARITY_CSS[c.rarity] }).setOrigin(0.5));
-      items.push(this.add.rectangle(px + 84, py + 196, 62, 18, designated ? 0x8a5a1a : 0x5a6a5a, 1));
-      items.push(this.add.text(px + 84, py + 196, designated ? '指定卡' : '一般卡', { fontFamily: FONT, fontSize: '11px', color: '#fff6dc', fontStyle: 'bold' }).setOrigin(0.5));
+      const pal = CAT_COLOR[designated ? 'designated' : cardCat(c)] ?? CAT_COLOR.buff;
+      if (art) items.push(this.add.image(px + 84, py + 148, artKey(art)).setDisplaySize(56, 56));
+      else items.push(this.add.text(px + 84, py + 148, c.icon, { fontFamily: FONT, fontSize: '36px', color: pal.css, fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(px + 84, py + 96, designated ? '★指定卡' : '一般卡', { fontFamily: FONT, fontSize: '11px', color: designated ? '#2d1b10' : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
       const tx = px + 156;
-      items.push(this.add.text(tx, py + 62, c.name, { fontFamily: FONT, fontSize: '22px', color: '#2a2018', fontStyle: 'bold' }));
-      items.push(this.add.text(tx, py + 94, `分類：${catLabel}`, { fontFamily: FONT, fontSize: '14px', color: '#3a2a1a' }));
-      items.push(this.add.text(tx, py + 116, `稀有度：${RARITY_LABEL[c.rarity]}${c.active ? `　熱鍵卡・${c.active.uses} 次` : ''}`, { fontFamily: FONT, fontSize: '14px', color: '#3a2a1a' }));
-      items.push(this.add.text(tx, py + 146, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#2a2018', lineSpacing: 4, wordWrap: { width: pw - 176, useAdvancedWrap: true } }));
+      items.push(this.add.text(tx, py + 62, c.name, { fontFamily: FONT, fontSize: '22px', color: pal.css, fontStyle: 'bold' }));
+      items.push(this.add.text(tx, py + 94, `分類：${catLabel}`, { fontFamily: FONT, fontSize: '14px', color: '#4a3424', fontStyle: 'bold' }));
+      items.push(this.add.text(tx, py + 116, `稀有度：${RARITY_LABEL[c.rarity]}${c.active ? `　熱鍵卡・${c.active.uses} 次` : ''}`, { fontFamily: FONT, fontSize: '14px', color: '#4a3424' }));
+      items.push(this.add.text(tx, py + 146, c.desc, { fontFamily: FONT, fontSize: '14px', color: '#2d1b10', lineSpacing: 4, wordWrap: { width: pw - 176, useAdvancedWrap: true } }));
       const have = s.owned.get(c.id) ?? 0;
-      items.push(this.add.text(tx, py + 226, `收藏冊 ${s.binderCount()}/${s.binderMax()}${have ? `　已擁有 ×${have}（可疊加）` : ''}`, { fontFamily: FONT, fontSize: '13px', color: '#5a4a3a' }));
-      btn(px + 60, py + 262, 150, 42, '撿起', 'take', 0x3a6a4a);
-      btn(px + 250, py + 262, 150, 42, '放著不撿', 'leave', 0x6a5a48);
-      items.push(this.add.text(400, py + ph - 12, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(0.5));
+      items.push(this.add.text(tx, py + 226, `收藏冊 ${s.binderCount()}/${s.binderMax()}${have ? `　已擁有 ×${have}（可疊加）` : ''}`, { fontFamily: FONT, fontSize: '13px', color: '#6b503b', fontStyle: 'bold' }));
+      items.push(btnG);
+      btn(px + 60, py + 262, 150, 42, '撿起', 'take', UI.teal, '#fbf5e6');
+      btn(px + 250, py + 262, 150, 42, '放著不撿', 'leave', UI.slotLight, '#2d1b10');
+      items.push(this.add.text(400, py + ph - 12, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6b503b' }).setOrigin(0.5));
     } else {
       const px = 70, py = 22, pw = 660, ph = 440;
-      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
-      items.push(this.add.text(400, py + 24, dup ? '已經擁有這張指定卡' : `收藏冊已滿 (${s.binderCount()}/${s.binderMax()})`, { fontFamily: FONT, fontSize: '22px', color: '#7a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+      const ribG = this.add.graphics(); paperRibbon(ribG, 400, py + 24, 300, 32, UI.gold); items.push(ribG, btnG);
+      items.push(this.add.text(400, py + 24, dup ? '已經擁有這張指定卡' : `收藏冊已滿 (${s.binderCount()}/${s.binderMax()})`, { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5));
       const meta = `${designated ? '指定卡' : '一般卡'} · ${catLabel} · ${RARITY_LABEL[c.rarity]}${c.active ? ` · 熱鍵卡 ${c.active.uses} 次` : ''}`;
       items.push(this.add.text(400, py + 52, `地上的卡片：${c.icon} ${c.name}　（${meta}）`, { fontFamily: FONT, fontSize: '15px', color: '#2a2018', fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.text(400, py + 68, c.desc, { fontFamily: FONT, fontSize: '13px', color: '#3a2a1a', align: 'center', wordWrap: { width: pw - 40, useAdvancedWrap: true } }).setOrigin(0.5, 0));
@@ -2401,8 +2445,8 @@ export class GameScene extends Phaser.Scene {
         items.push(this.add.text(400, py + 200, `指定卡每張只能擁有一次，可以把它轉成 ${gold} 墨錠，或放著不撿。`, { fontFamily: FONT, fontSize: '15px', color: '#5a4a3a' }).setOrigin(0.5));
       }
       const by = py + ph - 62;
-      btn(dup ? 230 : 170, by, 200, 42, `轉成 ${gold} 墨錠`, 'convert', 0x3a4a7a);
-      btn(dup ? 440 : 430, by, 200, 42, '放著不撿', 'leave', 0x6a5a48);
+      btn(dup ? 230 : 170, by, 200, 42, `轉成 ${gold} 墨錠`, 'convert', UI.indigo);
+      btn(dup ? 440 : 430, by, 200, 42, '放著不撿', 'leave', UI.slotLight, '#2d1b10');
       items.push(this.add.text(400, py + ph - 10, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6a5a48' }).setOrigin(0.5));
     }
     this.pickupUi = this.add.container(0, 0, items).setDepth(64);
@@ -2420,26 +2464,26 @@ export class GameScene extends Phaser.Scene {
     const maxGx = Math.max(...rooms.map((r) => r.gx)), maxGy = Math.max(...rooms.map((r) => r.gy));
     const w = (maxGx + 1) * (cw + gap) + gap, h = (maxGy + 1) * (ch + gap) + gap;
     const ox = 800 - w - 6, oy = 4;
-    paperSheet(g, ox, oy, w, h, 0xe9dcbe, { r: 2, border: 2.5, shadow: 3 });
-    g.lineStyle(1, 0x8a6a3a, 0.7).strokeRect(ox + 2, oy + 2, w - 4, h - 4);
+    paperSheet(g, ox, oy, w, h, UI.page, { r: 6, border: 3, shadow: 3.5, fold: 12, outline: 1.8 });
     const pos = (r: RoomNode) => ({ x: ox + gap + r.gx * (cw + gap), y: oy + gap + r.gy * (ch + gap) });
     // corridors
     for (const id of known) {
       const r = rooms[id];
       const p = pos(r);
-      if (rooms[id].doors.e >= 0 && known.has(r.doors.e)) g.fillStyle(0x6b5a3a, 1).fillRect(p.x + cw, p.y + ch / 2 - 1, gap, 2);
-      if (rooms[id].doors.s >= 0 && known.has(r.doors.s)) g.fillStyle(0x6b5a3a, 1).fillRect(p.x + cw / 2 - 1, p.y + ch, 2, gap);
+      if (rooms[id].doors.e >= 0 && known.has(r.doors.e)) g.fillStyle(UI.inkSoft, 1).fillRect(p.x + cw, p.y + ch / 2 - 1.5, gap, 3);
+      if (rooms[id].doors.s >= 0 && known.has(r.doors.s)) g.fillStyle(UI.inkSoft, 1).fillRect(p.x + cw / 2 - 1.5, p.y + ch, 3, gap);
     }
     for (const id of known) {
       const r = rooms[id];
       const p = pos(r);
       const visited = this.sim.visited.has(id);
-      const fill = id === this.sim.roomId ? 0xfff8e6 : visited ? 0xb8a482 : 0x6b5a48;
-      g.fillStyle(fill, 1).fillRect(p.x, p.y, cw, ch);
-      g.lineStyle(1, 0x6b4a2e, visited ? 0.6 : 1).strokeRect(p.x, p.y, cw, ch);
-      const icon = r.type === 'exit' ? 0xf4d35e : r.type === 'treasure' && !this.sim.collected.has(id) ? 0x6ec1e4 : r.type === 'start' ? 0x5b8c5a : -1;
-      if (icon >= 0) g.fillStyle(icon, 1).fillRect(p.x + cw / 2 - 2, p.y + ch / 2 - 2, 4, 4);
-      if (visited && r.type === 'combat' && !this.sim.cleared.has(id)) g.fillStyle(0x3a2c22, 1).fillRect(p.x + 1, p.y + 1, 3, 3);
+      const cur = id === this.sim.roomId;
+      const fill = cur ? 0xffffff : visited ? 0xdec89e : 0xa3937e;
+      g.fillStyle(fill, 1).fillRoundedRect(p.x, p.y, cw, ch, 2);
+      g.lineStyle(cur ? 1.8 : 1.1, UI.ink, cur ? 1 : 0.72).strokeRoundedRect(p.x, p.y, cw, ch, 2);
+      const icon = r.type === 'exit' ? UI.gold : r.type === 'treasure' && !this.sim.collected.has(id) ? UI.sky : r.type === 'start' ? UI.green : -1;
+      if (icon >= 0) g.fillStyle(icon, 1).fillCircle(p.x + cw / 2, p.y + ch / 2, 2.5);
+      if (visited && r.type === 'combat' && !this.sim.cleared.has(id)) g.fillStyle(UI.indigo, 1).fillRect(p.x + 1.5, p.y + 1.5, 3, 3);
       this.minimapRooms++;
     }
   }
@@ -2468,16 +2512,22 @@ export class GameScene extends Phaser.Scene {
     this.drawBossBar();
     this.renderPops();
 
-    this.hearts.forEach((h, i) => h.setFillStyle(i < this.sim.hp ? UI.seal : UI.sealEmpty));
+    this.drawHearts();
     this.renderStaminaHud();
     const cdFrac = this.sim.cooldownLeft > 0 ? this.sim.cooldownLeft / this.sim.tuning.dodge.cooldownMs : 0;
     this.cdBar.setPosition(this.sim.px, this.sim.py - this.sim.tuning.player.size / 2 - 8).setSize(24 * cdFrac, 3).setVisible(cdFrac > 0);
-
-    this.hudText.setText(this.sim.mode === 'dungeon'
-      ? `第 ${this.sim.floor} / ${this.sim.runFloors} 層   書頁 ${this.sim.pages}   墨錠 ${this.sim.gold}   ${this.sim.weaponName(this.sim.weaponId)}`
-      : `FEEL TEST ROOM   ${this.sim.weaponName(this.sim.weaponId)}`);
+    const hudStr = this.sim.mode === 'dungeon'
+      ? `第${this.sim.floor}/${this.sim.runFloors}層 · 書頁 ${this.sim.pages} · 墨錠 ${this.sim.gold} · ${this.sim.weaponName(this.sim.weaponId)}`
+      : `FEEL TEST ROOM · ${this.sim.weaponName(this.sim.weaponId)}`;
+    if (hudStr !== this.hudInfoTextLast) {
+      this.hudInfoTextLast = hudStr;
+      this.hudText.setText(hudStr);
+      const g = this.hudInfoG.clear();
+      const bx = this.hudText.x - 4, bw = Math.min(440, Math.max(160, this.hudText.width + 8));
+      paperTag(g, bx, 5, bw, 26, UI.page);
+    }
     const sd = this.sim.secDef();
-    this.secHud.setText(`右鍵／K：${sd.name} ${this.sim.secCd > 0 ? (this.sim.secCd / 1000).toFixed(1) + 's' : '就緒'}`).setColor(this.sim.secCd > 0 ? '#8a7a9a' : '#7fffd4');
+    this.secHud.setText(`右鍵/K ${sd.name}${this.sim.secCd > 0 ? ' ' + (this.sim.secCd / 1000).toFixed(1) + 's' : ' 就緒'}`).setColor(this.sim.secCd > 0 ? '#7a624a' : '#1a756c');
     this.banner.setVisible(this.bannerLeft > 0 && !this.sim.dead && !(this.sim.leftStartOnce === false && this.sim.mode === 'dungeon'));
 
     this.projectFrameObjects();
@@ -2807,7 +2857,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.pops.length >= D.max) { const old = this.pops.shift()!; old.t.setVisible(false); this.popPool.push(old.t); }
     const t = this.popPool.pop() ?? this.add.text(0, 0, '', { fontFamily: FONT, fontStyle: 'bold', stroke: '#f4ecd0', strokeThickness: 3 }).setOrigin(0.5).setDepth(40).setData('vp', 'label');
-    const css = color || (style === 'big' ? '#8a5a1a' : style === 'player' ? '#b5652a' : '#2e2418');
+    const css = paperTextColor(color || (style === 'big' ? '#8a5a1a' : style === 'player' ? '#74552c' : '#2e2418'));
     t.setFontSize(style === 'big' ? 18 : style === 'dot' ? 11 : 14).setColor(css).setText(this.popText(val, style, tag)).setVisible(true).setAlpha(1);
     // slot avoidance: numbers still rising on the same target fan out left / right
     const busy = this.pops.filter((p) => p.eid === eid).length;
@@ -2941,32 +2991,28 @@ export class GameScene extends Phaser.Scene {
     this.bossLabel.setVisible(this.bossShown);
     if (!e || this.sim.dead) return;
     const info = this.bossInfo(), dr = this.bossDrain.get(e.id);
-    const x0 = 250, w = 300, y0 = 36, h = 12;
+    const x0 = 250, w = 300, y0 = 48, h = 13;
     const f = info.hp / info.maxHp, lf = Math.max(f, info.loss / info.maxHp);
-    // papercraft scroll plaque: rolled ends, off-white paper edge, brass trim, stitched rim
+    // Paper Mario rolled parchment scroll plaque (indigo / violet boss fill — ZERO RED)
     for (const ex of [x0 - 22, x0 + w + 10]) {
-      g.fillStyle(UI.shadow, 0.3).fillRoundedRect(ex + 2.5, y0 - 9 + 2, 12, 30, 4);
-      g.fillStyle(UI.edge2, 1).fillRoundedRect(ex, y0 - 9, 12, 30, 4);
-      g.fillStyle(PC.parchment2, 1).fillRoundedRect(ex + 2, y0 - 7, 8, 26, 3);
-      g.fillStyle(PC.pageShade, 1).fillRect(ex + 4.5, y0 - 4, 3, 20);
+      g.fillStyle(UI.shadow, 0.28).fillRoundedRect(ex + 2.5, y0 - 9 + 3, 12, 32, 4);
+      g.fillStyle(UI.edge, 1).fillRoundedRect(ex - 1, y0 - 10, 14, 34, 5);
+      g.fillStyle(UI.desk, 1).fillRoundedRect(ex + 1, y0 - 8, 10, 30, 3);
+      g.lineStyle(1.4, UI.ink, 0.85).strokeRoundedRect(ex + 1, y0 - 8, 10, 30, 3);
     }
-    paperSheet(g, x0 - 14, y0 - 12, w + 28, 24 + 12, UI.boardIn, { r: 3, border: 2.5, shadow: 3.5 });
-    g.lineStyle(1, UI.brass, 0.8).strokeRect(x0 - 11, y0 - 9, w + 22, 24 + 6);
-    g.fillStyle(UI.brass, 0.9);
-    for (let sx = x0 - 8; sx < x0 + w + 8; sx += 9) { g.fillRect(sx, y0 - 7.5, 3, 1); g.fillRect(sx, y0 + h + 6.5, 3, 1); }
-    g.fillStyle(0x1a120c, 1).fillRect(x0 - 1, y0 - 1, w + 2, h + 2);
-    g.fillStyle(0x3a2a20, 1).fillRect(x0, y0, w, h);
-    g.fillStyle(0xf4ecd0, 0.8).fillRect(x0, y0, w * lf, h);                     // loss segment
-    g.fillStyle(e.phase2 ? 0xc8643c : 0xa8503a, 1).fillRect(x0, y0, w * f, h);   // antique seal tone (boss HP, not a telegraph)
-    g.fillStyle(0xffffff, 0.18).fillRect(x0, y0, w * f, 2.5);
-    if (dr && dr.flash > 0) g.fillStyle(0xffffff, 0.5 * (dr.flash / 120)).fillRect(x0, y0, w * f, h);
+    paperSheet(g, x0 - 14, y0 - 12, w + 28, 36, UI.page, { r: 6, border: 3, shadow: 3.5, outline: 1.8 });
+    g.fillStyle(UI.slotLight, 1).fillRoundedRect(x0 - 1, y0 - 1, w + 2, h + 2, 3);
+    g.fillStyle(UI.goldLt, 0.9).fillRect(x0, y0, w * lf, h);
+    g.fillStyle(e.phase2 ? UI.violet : UI.indigo, 1).fillRect(x0, y0, w * f, h);
+    g.fillStyle(0xffffff, 0.22).fillRect(x0, y0, w * f, 3);
+    if (dr && dr.flash > 0) g.fillStyle(0xffffff, 0.55 * (dr.flash / 120)).fillRect(x0, y0, w * f, h);
     for (const n of info.notches) {
       const nx = x0 + w * n;
-      g.fillStyle(0xf4d35e, 1).fillRect(nx - 1, y0 - 4, 2, h + 8);
-      g.fillTriangle(nx - 4, y0 - 5, nx + 4, y0 - 5, nx, y0 - 1);
+      g.fillStyle(UI.gold, 1).fillRect(nx - 1.5, y0 - 4, 3, h + 8);
+      g.fillTriangle(nx - 4.5, y0 - 5, nx + 4.5, y0 - 5, nx, y0 - 1);
     }
-    g.lineStyle(1, UI.edge2, 0.9).strokeRect(x0 - 1.5, y0 - 1.5, w + 3, h + 3);
-    this.bossLabel.setText(info.label).setPosition(x0 + w / 2, y0 + h / 2);
+    g.lineStyle(1.6, UI.ink, 0.9).strokeRoundedRect(x0 - 1, y0 - 1, w + 2, h + 2, 3);
+    this.bossLabel.setText(info.label).setPosition(x0 + w / 2, y0 + h / 2).setStroke('#2d1b10', 3);
   }
 
   private drawStatusOverlays(): void {
@@ -3322,9 +3368,10 @@ export class GameScene extends Phaser.Scene {
     const sel = clampEdicts(this.sim.edictSel);
     const ink = inkOf(sel);
     // paper sheet
-    items.push(this.add.rectangle(400, 240, 770, 456, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
+    items.push(this.add.rectangle(400, 240, 770, 456, UI.page, 0.98).setStrokeStyle(2, UI.ink));
     items.push(this.add.rectangle(400, 240, 754, 440, 0x000000, 0).setStrokeStyle(1, 0xb8a67e));
-    items.push(this.add.text(400, 30, '借閱櫃台 · 禁書令', { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+    const edRib = this.add.graphics(); paperRibbon(edRib, 400, 30, 250, 30, UI.indigo); items.push(edRib);
+    items.push(this.add.text(400, 30, '借閱櫃台 · 禁書令', { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     // ink bottle: fill grows with 墨度
     const bg = this.add.graphics();
     bg.fillStyle(0xf8f2e2, 1).fillRoundedRect(44, 20, 30, 40, 6);
@@ -3376,8 +3423,9 @@ export class GameScene extends Phaser.Scene {
     this.eventRects = [];
     if (!ev) { this.panelUi = null; return; }
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 560, 330, 0xefe6cf, 0.98).setStrokeStyle(4, 0xc9b58a));
-    items.push(this.add.text(400, 104, EVENT_NAME[ev.kind], { fontFamily: FONT, fontSize: '22px', color: '#3a2a1a', fontStyle: 'bold' }).setOrigin(0.5));
+    items.push(this.add.rectangle(400, 240, 560, 330, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    const evRib = this.add.graphics(); paperRibbon(evRib, 400, 104, 280, 32, ev.kind === 'shop' ? UI.teal : UI.indigo); items.push(evRib);
+    items.push(this.add.text(400, 104, EVENT_NAME[ev.kind], { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     const txt = (x: number, y: number, t: string, size = 13, color = '#3a2a1a') => items.push(this.add.text(x, y, t, { fontFamily: FONT, fontSize: `${size}px`, color }).setOrigin(0.5));
     if (ev.kind === 'shop') {
       txt(400, 132, `用墨錠購買（目前 ${this.sim.gold} 墨錠）`, 13, '#5a4a3a');
@@ -3541,8 +3589,7 @@ export class GameScene extends Phaser.Scene {
       const w = this.inkBadgeText.width + 30;
       const g = this.inkBadge.list[0] as Phaser.GameObjects.Graphics;
       g.clear();
-      g.fillStyle(0x120c1c, 0.85).fillRoundedRect(0, -10, w, 20, 6);
-      g.lineStyle(1.5, 0xc9b58a, 1).strokeRoundedRect(0, -10, w, 20, 6);
+      paperTag(g, 0, -10, w, 20, UI.page);
       g.fillStyle(0xf3ead2, 1).fillRoundedRect(6, -7, 11, 14, 3);
       g.fillStyle(0x1d2a4a, 1).fillRoundedRect(7.5, -3, 8, 9, 2);
     }

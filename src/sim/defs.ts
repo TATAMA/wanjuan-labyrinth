@@ -58,6 +58,8 @@ export interface Enemy {
   elite?: EliteAffix;          // 精英詞綴: thick 厚紙 / wet 濕墨
   paperArmor?: number;         // 禁書令 12: remaining paper-armour points (> 0 = damage halved)
   paperArmorMax?: number;
+  shieldHits?: number;         // 2027-01-03: shielded regular enemy, hits left before the shield breaks (0 = broken, undefined = never shielded)
+  shieldMax?: number;
   gp?: GuardPat;               // guardian / boss: the pattern currently winding up
   rain?: Array<{ x: number; y: number }>;   // 館長的新章: locked landing circles of 墨雨落頁
   summoned?: boolean;          // spawned by a room event / challenge wave

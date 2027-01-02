@@ -22,7 +22,7 @@ import { Backpack, HOTBAR_SLOTS, ITEMS, cssToInt, itemById, itemEffectText, roll
 import {
   FONT, PState, Mode, FLOOR, WALL, DOOR, Enemy, IntentKind, Intent, PopStyle, Tele, Ring, Bolt, PBolt, Trap, CardDrop, GroundWeapon, WeaponSlot, SecKind, SEC_KIND, FloorTrap, Arrow, Puddle, Lob, Boom, Whirl, SlashFx, WEAPON_INFO, WEAPONS_KEY, TRAP_INFO, ChoiceSource, ItemDrop, lerpColor, GameState,
 } from '../sim/defs';
-import { GameSim, type StepResult } from '../sim/GameSim';
+import { GameSim, applyCombatTuning, type StepResult } from '../sim/GameSim';
 import type { SimEvent } from '../sim/events';
 import { entityStates } from '../sim/snapshot';
 import { fingerprint, runScenario, simApi, simDump } from '../sim/scenario';
@@ -608,6 +608,9 @@ export class GameScene extends Phaser.Scene {
       gotoRoom: (id, fromDir) => { if (this.sim.mode === 'dungeon' && this.sim.layout.rooms[id]) this.sim.enterRoom(id, fromDir ?? this.sim.anyDoorDir(id)); },
       killAllEnemies: () => { for (const e of [...this.sim.enemies]) this.sim.damageEnemy(e, 999, 0, 0); },
       spawnEnemy: (type: string, x: number, y: number) => this.sim.spawnEnemy(type, x, y, 0),
+      hitEnemyIdx: (i: number, dmg = 0.1) => { const e = this.sim.enemies[i]; if (e) this.sim.damageEnemy(e, dmg, 1, 0); },   // a normal player hit (default knockback + stun)
+      shieldInfo: () => this.sim.enemies.map((e) => ({ id: e.id, type: e.type, shieldHits: e.shieldHits ?? null, st: e.st, tele: !!e.tele })),
+      combatTuning: () => ({ costs: { ...this.sim.tuning.stamina.costs }, walkDrainPerSec: this.sim.tuning.stamina.walkDrainPerSec, max: this.sim.tuning.stamina.max, regenPerSec: this.sim.tuning.stamina.regenPerSec, windups: Object.fromEntries(Object.entries(this.sim.tuning.enemyTypes).map(([k, d]) => [k, { windupMs: d.windupMs ?? null, slamWindupMs: d.slamWindupMs ?? null, ringWindupMs: d.ringWindupMs ?? null, fuseMs: d.fuseMs ?? null }])), bossMinTelegraphMs: this.sim.tuning.feel.boss.minTelegraphMs, bossAddTelegraphMs: this.sim.bossAddCfg().telegraphMs }),
       clearEnemies: () => this.sim.clearEnemies(),
       setHp: (hp) => { this.sim.hp = Math.max(1, Math.min(this.sim.maxHp(), hp)); },
       setFloor: (n) => { if (this.sim.mode === 'dungeon') { this.sim.closeChoiceUi(); this.sim.resetPlayerTimers(); this.sim.startFloor(Math.max(1, n)); } },
@@ -1389,7 +1392,7 @@ export class GameScene extends Phaser.Scene {
           items.push(this.add.text(x, y0 + 52, d.moveDesc ?? '', { fontFamily: FONT, fontSize: '9px', color: '#4a3424', wordWrap: { width: 142, useAdvancedWrap: true } }).setCrop(0, 0, 142 * RES, 22 * RES));
         });
       }
-      items.push(this.add.text(400, 458, '←/→ 換頁    C / Esc 關閉    每層 5 種專屬摺紙敵人，全 25 種招式皆不重複', { fontFamily: FONT, fontSize: '12px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5));
+      items.push(this.add.text(400, 458, '←/→ 換頁    C / Esc 關閉    約 1/4 敵人帶紙盾（青色盾牌）：盾破前打不斷牠的招，受擊 3 次盾破', { fontFamily: FONT, fontSize: '12px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0.5));
       return;
     }
     if (this.codexPage === 2) {
@@ -2114,6 +2117,7 @@ export class GameScene extends Phaser.Scene {
   private reloadTuning(): void {
     loadTuning()
       .then((nt) => {
+        applyCombatTuning(nt);
         this.sim.tuning = nt;
         this.sim.enemyChase = nt.enemy.chase;
         this.sim.curSwing = this.sim.weaponStats(this.sim.weaponId);
@@ -2796,7 +2800,7 @@ export class GameScene extends Phaser.Scene {
         if (vis) this.views.event(e);
         break;
       case 'feelTick': this.updateFeel(e.dtMs); break;
-      case 'floatText': if (e.text === '紙甲破裂') this.hitMemo.armorBroke = true; if (vis) this.floatText(e.x, e.y, e.text, e.color); break;
+      case 'floatText': if (e.text === '紙甲破裂' || e.text === '護盾破裂') this.hitMemo.armorBroke = true;   if (vis) this.floatText(e.x, e.y, e.text, e.color); break;
       case 'sound': if (vis) this.beep(e.freq, e.ms, e.wave, e.vol, e.slideTo); break;
       case 'spark': {
         this.trackSecondary();

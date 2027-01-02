@@ -168,6 +168,9 @@ export interface Tuning {
   };
 }
 
+/** 2027-01-03 combat knobs: enemy attack telegraphs shortened centrally (floor keeps them readable); shielded regular enemies. */
+export interface CombatTuning { telegraphReduceMs: number; telegraphMinMs: number; shieldChance: number; shieldHits: number }
+
 export async function loadTuning(): Promise<Tuning> {
   const url = `${import.meta.env.BASE_URL}tuning.json?t=${Date.now()}`;
   const res = await fetch(url, { cache: 'no-store' });

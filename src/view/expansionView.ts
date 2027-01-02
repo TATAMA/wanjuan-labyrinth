@@ -94,6 +94,19 @@ export function drawEnemyMarks(g: G, sim: GameSim, night: boolean): void {
       g.fillStyle(PAPER, 1).fillRoundedRect(tx - 11, ty - 7, 22, 14, 3);
       g.lineStyle(1.5, thick ? 0x8a6a45 : 0x4a6aa0, 1).strokeRoundedRect(tx - 11, ty - 7, 22, 14, 3);
     }
+    if ((e.shieldHits ?? 0) > 0) {
+      // 2027-01-03: shielded regular enemy - a teal / brass papercraft shield badge at the upper right, with one brass pip per hit left
+      const bx = e.x + s / 2 + 9, by = e.y - s / 2 - 12, w = 9, K = 1.45;
+      const shield = (dx: number, dy: number, k0: number): number[] => { const k = k0 * K; return [bx - w * k + dx, by - 9 * k + dy, bx + w * k + dx, by - 9 * k + dy, bx + w * k + dx, by + 1 * k + dy, bx + dx, by + 10 * k + dy, bx - w * k + dx, by + 1 * k + dy]; };
+      const poly = (pts: number[]) => { g.beginPath(); g.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]); g.closePath(); g.fillPath(); };
+      g.fillStyle(0x18100a, 0.22); poly(shield(2.5, 3, 1.22));            // soft paper shadow
+      g.fillStyle(0xf4efe2, 1); poly(shield(0, 0, 1.22));                 // cream cut-paper border
+      g.fillStyle(0x3f8c8a, 1); poly(shield(0, 0, 1));                    // teal paper face
+      g.fillStyle(0x62b8b2, 1); g.fillTriangle(bx - w * K + 2, by - 7.5 * K, bx - 0.5, by - 7.5 * K, bx - w * K + 2, by + 0.5);   // fold highlight
+      g.lineStyle(2, 0xd8b468, 1).lineBetween(bx, by - 6 * K, bx, by + 6 * K);  // brass crease
+      const n = e.shieldMax ?? 3, left = e.shieldHits ?? 0;
+      for (let i = 0; i < n; i++) { g.fillStyle(i < left ? 0xe8d08c : 0x6b6258, 1); g.fillCircle(bx + (i - (n - 1) / 2) * 6.5, by + 19, 2.3); }
+    }
     if (e.paperArmor && e.paperArmor > 0) {
       const w = 64, f = Math.max(0, e.paperArmor / (e.paperArmorMax ?? 1));
       const y = e.y - s / 2 - 22;

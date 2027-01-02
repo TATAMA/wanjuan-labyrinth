@@ -51,7 +51,7 @@ export class GameSim {
   /** Mobile touch mode only: keyDir may carry an analog joystick vector (length < 1). */
   analogInput = false;
 
-  constructor(tuning: Tuning) { this.tuning = tuning; }
+  constructor(tuning: Tuning) { this.tuning = tuning; applyCombatTuning(tuning); }
 
   /**
    * M2.10 combat RNG (crit + status-proc rolls). Before M2.10 these used Math.random, which Phaser ALSO consumes (a UUID per Text
@@ -614,7 +614,16 @@ export class GameSim {
       st: 'move', stT: 0, dx: 1, dy: 0, tx: x, ty: y, pat: 0, combo: 0, phase2: false,
       maxHp: hp, dmg: this.enemyDmg(type, this.dmgOf(def.contactDamage)), spd: m.spd * (1 + 0.08 * this.ev(4)), cdm: m.cd, tele: null,
     });
+    // 2027-01-03: ~25% of regular enemies (not guardians / bosses) spawn shielded; seeded per enemy id like the rest of the sim
+    const sh = this.enemies[this.enemies.length - 1];
+    const cb = (this.tuning as unknown as { combat?: Partial<{ shieldChance: number; shieldHits: number }> }).combat ?? {};
+    if (def.behavior !== 'guardian' && metaRng(this.seed, this.floor, this.roomId, 'shield:' + sh.id)() < (cb.shieldChance ?? 0.25)) {
+      sh.shieldHits = sh.shieldMax = Math.max(1, Math.round(cb.shieldHits ?? 3));
+    }
   }
+
+  /** Shielded regular enemy whose paper shield is still up: hits damage it but cannot interrupt its wind-up / attack. */
+  shielded(e: Enemy): boolean { return (e.shieldHits ?? 0) > 0; }
 
   clearEnemies(): void {
     this.enemies = [];
@@ -641,6 +650,14 @@ export class GameSim {
     let st = stun ?? sw.enemyStunMs;
     let k = kb ?? sw.knockbackSpeed;
     if (e.def.armor) { st = 0; k *= 0.2; }          // guardians don't flinch
+    const wasShielded = this.shielded(e) && dmg < 999;
+    if (wasShielded) {
+      st = 0; k *= 0.2;                             // shield up: super armour, the wind-up / attack is not interrupted
+      if (style !== 'dot') {                        // damage-over-time ticks don't wear the shield down
+        e.shieldHits = (e.shieldHits ?? 0) - 1;
+        if ((e.shieldHits ?? 0) <= 0) { e.shieldHits = 0; this.floatText(e.x, e.y - e.def.size, '護盾破裂', '#e8d08c'); }
+      }
+    }
     if (e.def.behavior === 'turret') k = 0;
     if (st > 0) { e.stunLeft = Math.max(e.stunLeft, st); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null; } // a hit interrupts a wind-up
     if (k > 0) { e.vx = nx * k; e.vy = ny * k; }
@@ -685,7 +702,7 @@ export class GameSim {
     else if (id === 'slow') e.fx.apply('slow', ms ?? 1500, { power: power ?? T.slow.power });
     else if (id === 'bleed') { if (fresh) { e.lx = e.x; e.ly = e.y; } e.fx.apply('bleed', ms ?? 3000, { power: 1 }); }
     else if (id === 'stun') {
-      if (e.def.armor) return;
+      if (e.def.armor || this.shielded(e)) return;
       const d = ms ?? 500;
       e.stunLeft = Math.max(e.stunLeft, d); e.windupLeft = 0; if (e.st !== 'move') this.setSt(e, 'move'); e.tele = null;
       e.fx.apply('stun', d);
@@ -1332,7 +1349,7 @@ export class GameSim {
       e.fireCd = Math.max(0, e.fireCd - dtMs);
 
       if (e.backoffLeft > 0 || e.stunLeft > 0) {
-        if (e.st !== 'move' && !e.def.armor) this.setSt(e, 'move');
+        if (e.st !== 'move' && !e.def.armor && !this.shielded(e)) this.setSt(e, 'move');
         e.tele = null;
         this.moveEnemy(e, e.vx * dt, e.vy * dt);
         const sp = Math.hypot(e.vx, e.vy);
@@ -2435,7 +2452,7 @@ export class GameSim {
         this.shake(120, 0.006);
         if (Math.hypot(this.px - e.tx, this.py - e.ty) < r + this.tuning.player.size / 2 - 2) this.hurtPlayer(e.tx, e.ty, this.enemyDmg(e.type, this.dmgOf(d.slamDamage ?? 1)), null, this.enemyFx(e, 'slam'));
         e.combo = 0;
-        if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(650, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
+        if (e.phase2 && e.type === 'boss' && e.dy !== -99) { e.dy = -99; startSlam(Math.max(this.tuning.feel.boss.minTelegraphMs, (d.slamWindupMs ?? 900) * 0.75)); return; } // phase 2: a second slam right after
         e.dy = 0; this.setSt(e, 'rec'); return;
       }
       if (pat === 'ring') {
@@ -2479,7 +2496,7 @@ export class GameSim {
         }
         e.rain = spots;
         this.setSt(e, 'wind');
-        e.tele = { kind: 'circle', x: spots[0].x, y: spots[0].y, angles: [], len: 0, w: 0, r: 52, k: 0, total: this.teleMs(e, 1050) };
+        e.tele = { kind: 'circle', x: spots[0].x, y: spots[0].y, angles: [], len: 0, w: 0, r: 52, k: 0, total: this.teleMs(e, Math.max((this.tuning as unknown as { combat?: { telegraphMinMs?: number } }).combat?.telegraphMinMs ?? 350, 1050 - ((this.tuning as unknown as { combat?: { telegraphReduceMs?: number } }).combat?.telegraphReduceMs ?? 500))) };
       } else { this.setSt(e, 'wind'); this.teleLines(e, [Math.atan2(e.dy, e.dx)], d.dashMaxPx ?? 280, d.size, d.windupMs ?? 800); }
     }
   }
@@ -2767,7 +2784,7 @@ export class GameSim {
 
   /** Yank an enemy toward the player (stops pullTo px away). Guardians and turrets don't budge. */
   pullEnemy(e: Enemy, maxSpeed: number, stopPx: number): void {
-    if (!this.enemies.includes(e) || e.def.armor || e.def.behavior === 'turret') return;
+    if (!this.enemies.includes(e) || e.def.armor || e.def.behavior === 'turret' || this.shielded(e)) return;
     const dx = this.px - e.x, dy = this.py - e.y, d = Math.hypot(dx, dy) || 1;
     const need = d - stopPx - e.def.size / 2;
     if (need < 2) return;
@@ -4106,4 +4123,24 @@ export class GameSim {
   /** Boss 2nd opener (12 指定卡): a different opening order. */
   bossOpener2(): boolean { return this.unlocks().bossOpener2 && metaRng(this.seed, 0, 0, 'opener')() < 0.5; }
 
+}
+
+/** 2027-01-03: shorten every enemy attack telegraph by combat.telegraphReduceMs (default 500), never below combat.telegraphMinMs
+ *  (default 350). Applied once per tuning object (constructor), so F2 reloads and headless sims get the same values.
+ *  Floor traps keep their own warnMs. */
+export function applyCombatTuning(t: Tuning): void {
+  const tt = t as Tuning & { __combatApplied?: boolean; combat?: Partial<{ telegraphReduceMs: number; telegraphMinMs: number }> };
+  if (tt.__combatApplied) return;
+  tt.__combatApplied = true;
+  const red = tt.combat?.telegraphReduceMs ?? 500, min = tt.combat?.telegraphMinMs ?? 350;
+  const cut = (v: number): number => Math.max(Math.min(v, min), v - red);
+  for (const d of Object.values(t.enemyTypes)) {
+    if (d.windupMs !== undefined) d.windupMs = cut(d.windupMs);
+    if (d.slamWindupMs !== undefined) d.slamWindupMs = cut(d.slamWindupMs);
+    if (d.ringWindupMs !== undefined) d.ringWindupMs = cut(d.ringWindupMs);
+    if (d.fuseMs !== undefined) d.fuseMs = cut(d.fuseMs);
+  }
+  const adds = (t as unknown as { bossAdds?: { telegraphMs?: number } }).bossAdds;
+  if (adds?.telegraphMs !== undefined) adds.telegraphMs = cut(adds.telegraphMs);
+  t.feel.boss.minTelegraphMs = Math.min(t.feel.boss.minTelegraphMs, min);
 }

@@ -398,7 +398,7 @@ export class GameScene extends Phaser.Scene {
     this.secHud = this.add.text(780, HUD_ROW2 + 6, '', { fontFamily: FONT, fontSize: '12px', color: '#1d756c', fontStyle: 'bold' }).setOrigin(1, 0.5).setPadding(2, 1, 2, 1).setDepth(20);
 
     this.stLabel = this.add.text(14, 21, '體力', { fontFamily: FONT, fontSize: '11px', color: '#4a3424', fontStyle: 'bold' }).setDepth(20);
-    this.stBg = this.add.rectangle(46, 27, 124, 12, 0xf1e9d6).setOrigin(0, 0.5).setStrokeStyle(2, UI.ink).setDepth(20);
+    this.stBg = this.add.rectangle(46, 27, 124, 12, 0xf1e9d6).setOrigin(0, 0.5).setStrokeStyle(2, UI.ink, 0).setDepth(20);
     this.stFill = this.add.rectangle(48, 27, 120, 8, UI.green).setOrigin(0, 0.5).setDepth(21);
     this.stText = this.add.text(175, 27, '', { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(20);
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
@@ -447,7 +447,7 @@ export class GameScene extends Phaser.Scene {
     hintPaper.fillStyle(UI.shadow, 0.34).fillRoundedRect(-272 + 5, -100 + 6, 544, 200, 12);
     hintPaper.fillStyle(UI.edge, 1).fillRoundedRect(-272, -100, 544, 200, 11);
     hintPaper.fillStyle(UI.desk, 1).fillRoundedRect(-268, -96, 536, 192, 9);
-    hintPaper.lineStyle(2, UI.ink, 0.85).strokeRoundedRect(-268, -96, 536, 192, 9);
+    
     paperSheet(hintPaper, -260, -88, 520, 176, UI.page, { r: 7, border: 2, shadow: 0, fold: 20, outline: 1.8 });
     paperRibbon(hintPaper, -18, -74, 240, 30, UI.indigo);
     const hintTitle = this.add.text(-18, -74, '萬卷迷城 · 第 1 層', { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5);
@@ -892,7 +892,7 @@ export class GameScene extends Phaser.Scene {
     const frac = Phaser.Math.Clamp(this.sim.stamina / st.max, 0, 1);
     const flash = this.sim.staminaFlash > 0;
     const sh = flash ? (Math.floor(this.sim.staminaFlash / 45) % 2 ? 2 : -2) : 0;
-    this.stBg.setX(46 + sh).setStrokeStyle(flash ? 2.5 : 1.6, flash ? UI.amber : UI.ink);
+    this.stBg.setX(46 + sh).setStrokeStyle(flash ? 2.5 : 1.6, flash ? UI.amber : UI.ink, flash ? 1 : 0);
     this.stFill.setX(48 + sh).setSize(120 * frac, 8).setFillStyle(this.sim.exhausted || frac <= 0.2 ? UI.amber : frac <= 0.4 ? UI.gold : UI.green);
     this.stLabel.setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
     this.stText.setText(this.sim.exhausted ? '喘息中' : `${Math.round(this.sim.stamina)}`).setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
@@ -1003,7 +1003,7 @@ export class GameScene extends Phaser.Scene {
     const it = this.sim.tuning.items;
     const items: Phaser.GameObjects.GameObject[] = [];
     this.bagRects = [];
-    items.push(this.add.rectangle(400, 230, 760, 416, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 230, 760, 416, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     const bagRib = this.add.graphics(); paperRibbon(bagRib, 400, 34, 170, 30, UI.indigo); items.push(bagRib);
     items.push(this.add.text(400, 34, '背包', { fontFamily: FONT, fontSize: '19px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     items.push(this.add.text(400, 62, `格數 ${this.sim.bag.slotsUsed()} / ${it.backpackSlots}    每格最多 ${it.stackCap} 個    體力 ${Math.round(this.sim.stamina)} / ${this.sim.tuning.stamina.max}`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
@@ -1136,7 +1136,7 @@ export class GameScene extends Phaser.Scene {
     this.choiceCards.forEach((c, k) => { const on = k === this.choiceSel; c.sel?.setVisible(on); c.badge?.setVisible(on); (c.badge?.getData('bg') as Phaser.GameObjects.Rectangle | undefined)?.setVisible(on); });
     const on = this.choiceSel >= 0, b = this.choiceConfirmBtn;
     if (b) {
-      b.bg.setFillStyle(on ? UI.gold : UI.slotLight, 1).setStrokeStyle(on ? 3 : 2, UI.ink);
+      b.bg.setFillStyle(on ? UI.gold : UI.slotLight, 1).setStrokeStyle(on ? 3 : 2, UI.ink, 0);
       b.label.setText(on ? '確認選擇（Enter）' : '請先點選一張卡片').setColor(on ? '#2d1b10' : '#7a624a');
     }
   }
@@ -1154,7 +1154,6 @@ export class GameScene extends Phaser.Scene {
     chG.fillStyle(UI.shadow, 0.34).fillRoundedRect(26 + 5, 30 + 6, 748, 444, 14);
     chG.fillStyle(UI.edge, 1).fillRoundedRect(26, 30, 748, 444, 13);
     chG.fillStyle(UI.desk, 1).fillRoundedRect(30, 34, 740, 436, 11);
-    chG.lineStyle(2, UI.ink, 0.85).strokeRoundedRect(30, 34, 740, 436, 11);
     paperSheet(chG, 38, 42, 724, 420, UI.page, { r: 8, border: 2, shadow: 0, fold: 22, outline: 1.8 });
     const isClear = this.sim.choice.source === 'clear';
     paperRibbon(chG, 400, 66, isClear ? 560 : 410, 34, isClear ? UI.gold : UI.indigo);
@@ -1171,7 +1170,8 @@ export class GameScene extends Phaser.Scene {
       const cardG = this.add.graphics();
       paperCardFace(cardG, cx, cy, w, h, cardCat(c), c.kind === 'designated');
       cardG.fillStyle(UI.slotLight, 1).fillCircle(cx, cy - 64, 35);
-      cardG.lineStyle(2, UI.ink, 0.75).strokeCircle(cx, cy - 64, 35);
+      cardG.fillStyle(UI.shadow, 0.16).fillCircle(cx + 1, cy - 63, 35);
+      cardG.fillStyle(UI.slotLight, 1).fillCircle(cx, cy - 64, 35);
       items.push(cardG);
       items.push(this.add.text(cx, cy - h / 2 + 17, `${c.kind === 'designated' ? '★指定卡' : '一般卡'} · ${CAT_LABEL[cardCat(c)]} · ${RARITY_LABEL[c.rarity]}`, { fontFamily: FONT, fontSize: '12px', color: c.kind === 'designated' ? '#2d1b10' : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
       items.push(this.add.text(cx - w / 2 + 10, cy - h / 2 + 34, `No.${String(c.no ?? 0).padStart(3, '0')}`, { fontFamily: FONT, fontSize: '10px', color: '#7a624a', fontStyle: 'bold' }));
@@ -1186,14 +1186,14 @@ export class GameScene extends Phaser.Scene {
       // selection highlight: bold gold die-cut frame + 已選擇 sticker pill
       const selR = this.add.rectangle(cx, cy, w + 16, h + 16, 0x000000, 0).setStrokeStyle(5, UI.gold, 1).setVisible(false);
       items.push(selR);
-      const badgeBg = this.add.rectangle(cx, cy - h / 2 - 15, 80, 24, UI.gold, 1).setStrokeStyle(2.5, UI.ink).setVisible(false);
+      const badgeBg = this.add.rectangle(cx, cy - h / 2 - 15, 80, 24, UI.gold, 1).setStrokeStyle(2.5, UI.ink, 0).setVisible(false);
       const badge = this.add.text(cx, cy - h / 2 - 15, '★ 已選擇', { fontFamily: FONT, fontSize: '13px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5).setVisible(false);
       items.push(badgeBg, badge);
       badge.setData('bg', badgeBg);
       this.choiceCards.push({ bg, x: cx - w / 2, y: cy - h / 2, w, h, color: col, framed: true, sel: selR, badge });
     });
     const bw = 236, bh = 40, bx = 400, by = 418;
-    const cbg = this.add.rectangle(bx, by, bw, bh, UI.slotLight, 1).setStrokeStyle(2.5, UI.ink);
+    const cbg = this.add.rectangle(bx, by, bw, bh, UI.slotLight, 1).setStrokeStyle(2.5, UI.ink, 0);
     const clabel = this.add.text(bx, by, '請先點選一張卡片', { fontFamily: FONT, fontSize: '16px', color: '#7a624a', fontStyle: 'bold' }).setOrigin(0.5);
     items.push(cbg, clabel);
     this.choiceConfirmBtn = { bg: cbg, label: clabel };
@@ -1238,7 +1238,7 @@ export class GameScene extends Phaser.Scene {
     const items: Phaser.GameObjects.GameObject[] = [];
     const max = this.sim.carryMax();
     const carry = carriedCards(this.sim.pocket, max);
-    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     const pkRib = this.add.graphics(); paperRibbon(pkRib, 400, 40, 380, 32, UI.gold); items.push(pkRib);
     items.push(this.add.text(400, 40, `指定口袋（永久保留）  ${this.sim.pocket.owned.length} 張`, { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5));
     items.push(this.add.text(400, 70, `點選最多 ${max} 張「攜帶」：開局時放進手上（佔收藏冊 ${this.sim.binderMax()} 格中的格子）。每次通關選 1 張新的指定卡。`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
@@ -1290,7 +1290,7 @@ export class GameScene extends Phaser.Scene {
 
   private buildTabPanel(): void {
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 240, 760, 440, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     const tabRib = this.add.graphics(); paperRibbon(tabRib, 400, 40, 500, 32, UI.teal); items.push(tabRib);
     items.push(this.add.text(400, 40, `本局的收藏冊  ${this.sim.binderCount()}/${this.sim.binderMax()}（一般卡在這局結束時消失）`, { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     items.push(this.add.text(400, 70, `武器：${this.sim.weaponName(this.sim.weaponId)}    墨錠 ${this.sim.gold}    擊倒 ${this.sim.kills}    翻滾次數 ${this.sim.stats.dodgeCharges}    護盾 ${this.sim.shield}`, { fontFamily: FONT, fontSize: '13px', color: '#4a3424', fontStyle: 'bold' }).setOrigin(0.5));
@@ -1333,7 +1333,7 @@ export class GameScene extends Phaser.Scene {
 
   private buildCodexPanel(): void {
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 780, 460, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 240, 780, 460, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     const got = CARDS.filter((c) => this.sim.codex.has(c.id)).length;
     const wGot = WEAPON_IDS.filter((w) => this.sim.weaponsSeen.has(w)).length;
     items.push(this.add.text(30, 16, `圖鑑  卡片 ${got}/${CARDS.length}  武器 ${wGot}/${WEAPON_IDS.length}`, { fontFamily: FONT, fontSize: '16px', color: '#2c4a8a', fontStyle: 'bold' }));
@@ -1470,7 +1470,7 @@ export class GameScene extends Phaser.Scene {
     const w = this.sim.cursorWorld;
     this.choiceCards.forEach((c) => {
       const hover = !!w && w.x >= c.x && w.x <= c.x + c.w && w.y >= c.y && w.y <= c.y + c.h;
-      if (c.framed) c.bg.setStrokeStyle(hover ? 5 : 2, c.color, hover ? 1 : 0.5).setFillStyle(0x000000, 0);   // glow ring outside the paper border
+      if (c.framed) c.bg.setStrokeStyle(hover ? 5 : 2, c.color, hover ? 0.9 : 0).setFillStyle(0x000000, 0);   // glow ring outside the paper border
       else c.bg.setStrokeStyle(hover ? 7 : 4, c.color).setFillStyle(hover ? 0x2a2040 : 0x1c1528, 1);
     });
     let tip = '';
@@ -2168,9 +2168,7 @@ export class GameScene extends Phaser.Scene {
     const m = this.wheelMark.clear();
     const x = this.wheelSel === 0 ? 368 : 404 + (this.wheelSel - 1) * 36;
     m.lineStyle(4, UI.gold, 1).strokeRoundedRect(x - 19, HUD_ROW1 - 19, 38, 38, 6);
-    m.lineStyle(1.4, UI.ink, 0.85).strokeRoundedRect(x - 20.5, HUD_ROW1 - 20.5, 41, 41, 7);
     m.fillStyle(UI.gold, 1).fillTriangle(x - 6, 481, x + 6, 481, x, 487);
-    m.lineStyle(1.2, UI.ink, 0.85).strokeTriangle(x - 6, 481, x + 6, 481, x, 487);
     const id = this.wheelSel > 0 ? this.sim.cardHot[this.wheelSel - 1] : null, c = id ? cardById(id) : undefined;
     this.wheelSelText.setText(`滾輪切換 ▸ ${this.wheelSel + 1}：${c ? c.name : this.sim.weaponName(this.sim.weaponId)}（左鍵使用）`);
   }
@@ -2191,7 +2189,6 @@ export class GameScene extends Phaser.Scene {
     if (n === 0) this.drawWeaponGlyph(g, this.sim.weaponId as WeaponId, 0, 0);
     g.fillStyle(UI.edge, 1).fillCircle(14, -14, 9);
     g.fillStyle(UI.gold, 1).fillCircle(14, -14, 7);
-    g.lineStyle(1.4, UI.ink, 0.9).strokeCircle(14, -14, 7);
     const icon = this.add.text(0, 0, c ? c.icon : '', { fontFamily: FONT, fontSize: '15px', color: c ? RARITY_CSS[c.rarity] : '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5);
     const num = this.add.text(14, -14, `${n + 1}`, { fontFamily: FONT, fontSize: '10px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5);
     const box = this.add.container(this.sim.px, this.sim.py - 34, [g, icon, num]).setDepth(35).setData('vp', 'label');   // above the start-room hint box (34)
@@ -2397,7 +2394,7 @@ export class GameScene extends Phaser.Scene {
     items.push(this.add.rectangle(400, 240, 800, 480, 0x18100a, 0.56));
     if (!full && !dup) {
       const px = 170, py = 70, pw = 460, ph = 330;
-      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
       const ribG = this.add.graphics(); paperRibbon(ribG, 400, py + 24, 240, 32, UI.teal);
       paperCardFace(ribG, px + 84, py + 150, 102, 138, cardCat(c), designated);
       items.push(ribG);
@@ -2420,7 +2417,7 @@ export class GameScene extends Phaser.Scene {
       items.push(this.add.text(400, py + ph - 12, 'Esc = 放著不撿', { fontFamily: FONT, fontSize: '11px', color: '#6b503b' }).setOrigin(0.5));
     } else {
       const px = 70, py = 22, pw = 660, ph = 440;
-      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+      items.push(this.add.rectangle(400, py + ph / 2, pw, ph, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
       const ribG = this.add.graphics(); paperRibbon(ribG, 400, py + 24, 300, 32, UI.gold); items.push(ribG, btnG);
       items.push(this.add.text(400, py + 24, dup ? '已經擁有這張指定卡' : `收藏冊已滿 (${s.binderCount()}/${s.binderMax()})`, { fontFamily: FONT, fontSize: '19px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0.5));
       const meta = `${designated ? '指定卡' : '一般卡'} · ${catLabel} · ${RARITY_LABEL[c.rarity]}${c.active ? ` · 熱鍵卡 ${c.active.uses} 次` : ''}`;
@@ -2480,7 +2477,8 @@ export class GameScene extends Phaser.Scene {
       const cur = id === this.sim.roomId;
       const fill = cur ? 0xffffff : visited ? 0xdec89e : 0xa3937e;
       g.fillStyle(fill, 1).fillRoundedRect(p.x, p.y, cw, ch, 2);
-      g.lineStyle(cur ? 1.8 : 1.1, UI.ink, cur ? 1 : 0.72).strokeRoundedRect(p.x, p.y, cw, ch, 2);
+      if (!cur) { g.fillStyle(UI.shadow, visited ? 0.16 : 0.22).fillRoundedRect(p.x + 0.8, p.y + 1, cw, ch, 2); g.fillStyle(fill, 1).fillRoundedRect(p.x, p.y, cw, ch, 2); }
+      else { g.fillStyle(UI.teal, 1).fillRoundedRect(p.x - 1.5, p.y - 1.5, cw + 3, ch + 3, 3); g.fillStyle(fill, 1).fillRoundedRect(p.x, p.y, cw, ch, 2); }
       const icon = r.type === 'exit' ? UI.gold : r.type === 'treasure' && !this.sim.collected.has(id) ? UI.sky : r.type === 'start' ? UI.green : -1;
       if (icon >= 0) g.fillStyle(icon, 1).fillCircle(p.x + cw / 2, p.y + ch / 2, 2.5);
       if (visited && r.type === 'combat' && !this.sim.cleared.has(id)) g.fillStyle(UI.indigo, 1).fillRect(p.x + 1.5, p.y + 1.5, 3, 3);
@@ -2998,7 +2996,6 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(UI.shadow, 0.28).fillRoundedRect(ex + 2.5, y0 - 9 + 3, 12, 32, 4);
       g.fillStyle(UI.edge, 1).fillRoundedRect(ex - 1, y0 - 10, 14, 34, 5);
       g.fillStyle(UI.desk, 1).fillRoundedRect(ex + 1, y0 - 8, 10, 30, 3);
-      g.lineStyle(1.4, UI.ink, 0.85).strokeRoundedRect(ex + 1, y0 - 8, 10, 30, 3);
     }
     paperSheet(g, x0 - 14, y0 - 12, w + 28, 36, UI.page, { r: 6, border: 3, shadow: 3.5, outline: 1.8 });
     g.fillStyle(UI.slotLight, 1).fillRoundedRect(x0 - 1, y0 - 1, w + 2, h + 2, 3);
@@ -3011,7 +3008,6 @@ export class GameScene extends Phaser.Scene {
       g.fillStyle(UI.gold, 1).fillRect(nx - 1.5, y0 - 4, 3, h + 8);
       g.fillTriangle(nx - 4.5, y0 - 5, nx + 4.5, y0 - 5, nx, y0 - 1);
     }
-    g.lineStyle(1.6, UI.ink, 0.9).strokeRoundedRect(x0 - 1, y0 - 1, w + 2, h + 2, 3);
     this.bossLabel.setText(info.label).setPosition(x0 + w / 2, y0 + h / 2).setStroke('#2d1b10', 3);
   }
 
@@ -3368,7 +3364,7 @@ export class GameScene extends Phaser.Scene {
     const sel = clampEdicts(this.sim.edictSel);
     const ink = inkOf(sel);
     // paper sheet
-    items.push(this.add.rectangle(400, 240, 770, 456, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 240, 770, 456, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     items.push(this.add.rectangle(400, 240, 754, 440, 0x000000, 0).setStrokeStyle(1, 0xb8a67e));
     const edRib = this.add.graphics(); paperRibbon(edRib, 400, 30, 250, 30, UI.indigo); items.push(edRib);
     items.push(this.add.text(400, 30, '借閱櫃台 · 禁書令', { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
@@ -3423,7 +3419,7 @@ export class GameScene extends Phaser.Scene {
     this.eventRects = [];
     if (!ev) { this.panelUi = null; return; }
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.rectangle(400, 240, 560, 330, UI.page, 0.98).setStrokeStyle(2, UI.ink));
+    items.push(this.add.rectangle(400, 240, 560, 330, UI.page, 0.98).setStrokeStyle(2, UI.ink, 0));
     const evRib = this.add.graphics(); paperRibbon(evRib, 400, 104, 280, 32, ev.kind === 'shop' ? UI.teal : UI.indigo); items.push(evRib);
     items.push(this.add.text(400, 104, EVENT_NAME[ev.kind], { fontFamily: FONT, fontSize: '18px', color: '#fbf5e6', fontStyle: 'bold' }).setOrigin(0.5));
     const txt = (x: number, y: number, t: string, size = 13, color = '#3a2a1a') => items.push(this.add.text(x, y, t, { fontFamily: FONT, fontSize: `${size}px`, color }).setOrigin(0.5));

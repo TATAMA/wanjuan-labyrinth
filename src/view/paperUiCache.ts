@@ -8,7 +8,7 @@ type UIObject = Phaser.GameObjects.GameObject & {
 };
 type Cache = {
   commands: unknown[];
-  texture: Phaser.Textures.DynamicTexture | null;
+  texture: Phaser.Textures.CanvasTexture | null;
   image: Phaser.GameObjects.Image | null;
   original: RenderFn;
   left: number; top: number;
@@ -60,12 +60,84 @@ function bounds(c: any[]): { left: number; top: number; w: number; h: number } |
   return { left, top, w, h };
 }
 
+
+const SHADOW = 0x18100a;
+const rgba = (c: number, a: number) => `rgba(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255},${a})`;
+
+/**
+ * 2027-01-02: Phaser WebGL Graphics rasterise fills/strokes without antialiasing, so tilted sticker edges and
+ * rounded corners stair-stepped. Replay the Graphics command buffer onto a Canvas2D texture instead, which
+ * antialiases every path. Paper drop shadows (fill colour 0x18100a) get a soft blur so stacked sheets read as
+ * cut paper separated by shadow rather than by outlines.
+ */
+function replayCanvas(ctx: CanvasRenderingContext2D, c: any[], res: number, dx: number, dy: number): boolean {
+  ctx.save();
+  ctx.setTransform(res, 0, 0, res, dx * res, dy * res);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt';
+  let fill = '#000', fillA = 1, fillCol = 0, stroke = '#000';
+  let path = new Path2D();
+  let cx = 0, cy = 0, started = false;
+  const stack: Array<[string, number, number, string]> = [];
+  for (let i = 0; i < c.length;) {
+    const cmd = c[i++];
+    switch (cmd) {
+      case 0: {
+        const [x, y, r, a0, a1, ccw] = [c[i], c[i + 1], Math.abs(c[i + 2]), c[i + 3], c[i + 4], !!c[i + 5]];
+        i += 7;
+        if (!started) { path.moveTo(x + Math.cos(a0) * r, y + Math.sin(a0) * r); started = true; }
+        path.arc(x, y, r, a0, a1, ccw);
+        const end = ccw && a1 > a0 ? a1 - Math.PI * 2 : (!ccw && a1 < a0 ? a1 + Math.PI * 2 : a1);
+        cx = x + Math.cos(end) * r; cy = y + Math.sin(end) * r;
+        break;
+      }
+      case 1: path = new Path2D(); started = false; break;
+      case 2: path.closePath(); break;
+      case 3: { // FILL_RECT draws immediately (not part of the current path)
+        const q = new Path2D(); q.rect(c[i], c[i + 1], c[i + 2], c[i + 3]);
+        ctx.fillStyle = fill; ctx.fill(q); i += 4; break;
+      }
+      case 4: if (!started) { path.moveTo(c[i], c[i + 1]); started = true; } else path.lineTo(c[i], c[i + 1]); cx = c[i]; cy = c[i + 1]; i += 2; break;
+      case 5: path.moveTo(c[i], c[i + 1]); started = true; cx = c[i]; cy = c[i + 1]; i += 2; break;
+      case 6: ctx.lineWidth = c[i]; stroke = rgba(c[i + 1], c[i + 2]); i += 3; break;
+      case 7: fillCol = c[i]; fillA = c[i + 1]; fill = rgba(fillCol, fillA); i += 2; break;
+      case 8:
+        if (fillCol === SHADOW && fillA < 0.6) {
+          ctx.save();
+          ctx.shadowColor = rgba(SHADOW, Math.min(1, fillA * 1.6));
+          ctx.shadowBlur = 2.2 * res;
+          ctx.shadowOffsetX = 0.6 * res; ctx.shadowOffsetY = 0.8 * res;
+          ctx.fillStyle = fill;
+          ctx.fill(path);
+          ctx.restore();
+        } else { ctx.fillStyle = fill; ctx.fill(path); }
+        break;
+      case 9: ctx.strokeStyle = stroke; ctx.stroke(path); break;
+      case 10: {
+        const t = new Path2D(); t.moveTo(c[i], c[i + 1]); t.lineTo(c[i + 2], c[i + 3]); t.lineTo(c[i + 4], c[i + 5]); t.closePath();
+        ctx.fillStyle = fill; ctx.fill(t); i += 6; break;
+      }
+      case 11: {
+        const t = new Path2D(); t.moveTo(c[i], c[i + 1]); t.lineTo(c[i + 2], c[i + 3]); t.lineTo(c[i + 4], c[i + 5]); t.closePath();
+        ctx.strokeStyle = stroke; ctx.stroke(t); i += 6; break;
+      }
+      case 14: stack.push([fill, fillCol, fillA, stroke]); ctx.save(); break;
+      case 15: { const st = stack.pop(); if (st) { [fill, fillCol, fillA, stroke] = st; } ctx.restore(); break; }
+      case 16: ctx.translate(c[i], c[i + 1]); i += 2; break;
+      case 17: ctx.scale(c[i], c[i + 1]); i += 2; break;
+      case 18: ctx.rotate(c[i]); i += 1; break;
+      default: ctx.restore(); return false;
+    }
+  }
+  ctx.restore();
+  return true;
+}
+
 let serial = 0;
 
 export function cachePaperUi(scene: Phaser.Scene): void {
   if (scene.game.renderer.type !== Phaser.WEBGL) return;
   const caches = new Map<Phaser.GameObjects.Graphics, Cache>();
-  const source = scene.make.graphics({ x: 0, y: 0 }, false);
 
   const release = (g: Phaser.GameObjects.Graphics) => {
     const c = caches.get(g);
@@ -103,23 +175,27 @@ export function cachePaperUi(scene: Phaser.Scene): void {
     if (!b) return;
     const w = b.w * RES, h = b.h * RES;
     if (c.texture && (c.texture.width !== w || c.texture.height !== h)) {
-      c.texture.setSize(w, h, false);
+      c.texture.setSize(w, h);
       c.image?.setTexture(c.texture.key);
     }
     if (!c.texture) {
-      c.texture = scene.textures.addDynamicTexture('wj-paper-ui-' + (++serial), w, h, false);
+      c.texture = scene.textures.createCanvas('wj-paper-ui-' + (++serial), w, h);
       if (!c.texture) { c.supported = false; return; }
       c.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
       c.image = scene.make.image({}, false);
       c.image.setTexture(c.texture.key).setOrigin(0, 0);
     }
     c.left = b.left; c.top = b.top;
-    c.texture.camera.setOrigin(0, 0).setZoom(RES);
-    source.commandBuffer = cmd;
-    c.texture.clear();
-    c.texture.draw(source, -b.left, -b.top);
-    c.texture.render();
-    source.commandBuffer = [];
+    const ctx = c.texture.getContext();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!replayCanvas(ctx, cmd, RES, -b.left, -b.top)) {
+      // Unknown command: fall back to the WebGL bake for this object.
+      c.supported = false;
+      return;
+    }
+    c.texture.refresh();
+    c.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
   };
 
   const visit = (list: Phaser.GameObjects.GameObject[], ui: boolean) => {
@@ -138,8 +214,6 @@ export function cachePaperUi(scene: Phaser.Scene): void {
     scene.events.off(Phaser.Scenes.Events.SHUTDOWN, cleanup);
     scene.events.off(Phaser.Scenes.Events.DESTROY, cleanup);
     for (const g of [...caches.keys()]) release(g);
-    source.commandBuffer = [];
-    source.destroy();
   };
   scene.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
 }

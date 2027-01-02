@@ -45,7 +45,7 @@ body.wj-mobile #game { inset: 0; }
   position: absolute; border-radius: 50%; pointer-events: none;
   background: #eadbc0;
   border: 6px solid #f4efe2;
-  box-shadow: 0 0 0 2.6px #3a2518, 4px 6px 0 rgba(24,16,10,.42), inset 0 0 0 2.4px #3a2518;
+  box-shadow: 3px 5px 7px rgba(24,16,10,.34), 0 2px 2px rgba(24,16,10,.18);
 }
 .wj-joy::before {
   content: ''; position: absolute; inset: 15%; border-radius: 50%;
@@ -55,7 +55,7 @@ body.wj-mobile #game { inset: 0; }
   position: absolute; border-radius: 50%; pointer-events: none;
   background: #fdf6e6;
   border: 5px solid #f4efe2;
-  box-shadow: inset 0 0 0 2.8px #3a2518, 0 3px 0 #c2a77d, 4px 6px 0 rgba(24,16,10,.4);
+  box-shadow: 0 3px 0 #d8c59e, 3px 5px 7px rgba(24,16,10,.34);
 }
 /* Paper Mario die-cut circular sticker buttons: flat warm paper fills, thick cream outer edge, crisp espresso inner ring, down-right drop shadow */
 .wj-btn {
@@ -71,7 +71,7 @@ body.wj-mobile #game { inset: 0; }
   content: ''; position: absolute; inset: -6px; border-radius: 50%; z-index: -1; pointer-events: none;
   background: var(--wj-face, #fdf6e6);
   border: 6px solid #f4efe2;
-  box-shadow: inset 0 0 0 2.8px #3a2518, inset 0 -5px 0 rgba(58,37,24,.14), 4px 6px 0 rgba(24,16,10,.42);
+  box-shadow: inset 0 -4px 0 rgba(120,90,50,.16), 3px 5px 7px rgba(24,16,10,.36), 0 2px 2px rgba(24,16,10,.16);
   transform: rotate(var(--wj-tilt, 0deg));
 }
 .wj-btn small { font-size: .62em; font-weight: 700; opacity: .82; margin-top: 1px; }
@@ -79,7 +79,7 @@ body.wj-mobile #game { inset: 0; }
   transform: translate(2px, 2px);
 }
 .wj-btn.wj-down::before {
-  box-shadow: inset 0 0 0 2.8px #3a2518, 1px 2px 0 rgba(24,16,10,.4);
+  box-shadow: 1px 2px 3px rgba(24,16,10,.32);
   filter: brightness(.95);
 }
 /* Accent sticker colours (strictly NO RED) */
@@ -103,12 +103,12 @@ body.wj-mobile #game { inset: 0; }
   content: ''; position: absolute; inset: -4px; border-radius: 12px; z-index: -1; pointer-events: none;
   background: #fdf6e6;
   border: 4px solid #f4efe2;
-  box-shadow: inset 0 0 0 2.2px #3a2518, inset 0 -3px 0 rgba(58,37,24,.12), 3px 4px 0 rgba(24,16,10,.4);
+  box-shadow: inset 0 -3px 0 rgba(120,90,50,.14), 2px 3px 5px rgba(24,16,10,.34);
   transform: rotate(var(--wj-tilt, 0deg));
 }
 .wj-tools .wj-mini:nth-child(odd) { --wj-tilt: -2.5deg; }
 .wj-tools .wj-mini:nth-child(even) { --wj-tilt: 2.5deg; }
-.wj-mini.wj-down { transform: translate(1px, 1px); box-shadow: inset 0 0 0 1.8px #3a2518, 1px 1px 0 rgba(24,16,10,.32); }
+.wj-mini.wj-down { transform: translate(1px, 1px); box-shadow: 1px 1px 2px rgba(24,16,10,.3); }
 .wj-tools { position: absolute; display: flex; gap: 6px; pointer-events: none; }
 .wj-tools .wj-mini { position: relative; }
 /* Portrait craft-cardboard control deck */
@@ -116,14 +116,14 @@ body.wj-mobile #game { inset: 0; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: none; pointer-events: none;
   background: repeating-linear-gradient(-45deg, #c29563, #c29563 12px, #ba8d5b 12px, #ba8d5b 24px);
   border-top: 4px solid #f8f3e6;
-  box-shadow: inset 0 2px 0 #3a2518, inset 0 6px 0 rgba(248,243,230,.35);
+  box-shadow: 0 -3px 6px rgba(24,16,10,.28);
 }
 body.wj-mobile.wj-portrait #wj-deck { display: block; }
 #wj-rotate {
   position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 6px); display: none;
   font-size: 12px; font-weight: 800; color: #2d1b10; padding: 5px 12px; border-radius: 10px;
   background: #fbf5e6; border: 3px solid #f8f3e6;
-  box-shadow: inset 0 0 0 1.8px #3a2518, 2px 3px 0 rgba(24,16,10,.32);
+  box-shadow: 2px 3px 5px rgba(24,16,10,.3);
 }
 #wj-rotate button { margin-left: 8px; border: 0; background: transparent; font-weight: 800; color: #3a2518; font-size: 13px; cursor: pointer; }
 `;

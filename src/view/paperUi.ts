@@ -49,24 +49,15 @@ export function paperSheet(
   o: { r?: number; border?: number; shadow?: number; fold?: number; alpha?: number; faceAlpha?: number; stitch?: boolean; outline?: number } = {},
 ): void {
   const r = o.r ?? 6, b = o.border ?? 3, a = o.alpha ?? 1, sh = o.shadow ?? 4;
-  if (sh > 0) {
-    g.fillStyle(UI.shadow, 0.28 * a).fillRoundedRect(x - b + sh * SDX, y - b + sh * SDY, w + 2 * b, h + 2 * b, r + 2);
-    g.fillStyle(UI.shadow, 0.12 * a).fillRoundedRect(x - b + sh * SDX * 1.7, y - b + sh * SDY * 1.7, w + 2 * b, h + 2 * b, r + 2);
-  }
-  // Thick even off-white die-cut sticker border
+  // 2027-01-02 cut-paper pass: no dark outlines. Stacked paper layers; depth comes only from the soft
+  // shadow the upper sheet casts down-right onto the sheet below (blurred when baked, see paperUiCache).
+  const ox = Math.max(1.6, sh * SDX), oy = Math.max(2.0, sh * SDY);
+  g.fillStyle(UI.shadow, 0.30 * a).fillRoundedRect(x - b + ox, y - b + oy, w + 2 * b, h + 2 * b, r + 2);
+  // Off-white cut-paper rim (the sheet's own paper edge)
   g.fillStyle(UI.edge, a).fillRoundedRect(x - b, y - b, w + 2 * b, h + 2 * b, r + 2);
-  // Subtle lower-right paper thickness bevel on the outer sticker edge
-  g.lineStyle(1.4, UI.pageShade, 0.92 * a).beginPath();
-  g.moveTo(x + r, y + h + b - 0.7); g.lineTo(x + w - r, y + h + b - 0.7);
-  g.moveTo(x + w + b - 0.7, y + r); g.lineTo(x + w + b - 0.7, y + h - r);
-  g.strokePath();
-  // Inner face
+  // Inner face is a second sheet laid on the rim: its own soft down-right shadow separates the two papers
+  if (b > 0.5) g.fillStyle(UI.shadow, 0.22 * a).fillRoundedRect(x + 1.1, y + 1.4, w, h, r);
   g.fillStyle(face, (o.faceAlpha ?? 1) * a).fillRoundedRect(x, y, w, h, r);
-  // Crisp Paper Mario espresso ink outline around the inner cut-paper face
-  const ol = o.outline ?? 1.8;
-  if (ol > 0) g.lineStyle(ol, UI.ink, 0.88 * a).strokeRoundedRect(x, y, w, h, r);
-  // Subtle top highlight inside the face
-  g.lineStyle(1, 0xffffff, 0.4 * a).lineBetween(x + r + 1, y + 1.5, x + w - r - 1, y + 1.5);
   if (o.stitch) {
     g.lineStyle(1.1, UI.stitch, 0.75 * a);
     const m = 7;
@@ -87,7 +78,8 @@ export function foldedCorner(g: G, cx: number, cy: number, s: number, _face: num
   g.fillStyle(UI.shadow, 0.2 * a).fillTriangle(cx - s + 2, cy + 1.5, cx + 1.5, cy - s + 2, cx - s + 2, cy - s + 2);
   g.fillStyle(UI.edge, a).fillTriangle(cx - s, cy, cx, cy - s, cx, cy);
   g.fillStyle(UI.pageWarm, a).fillTriangle(cx - s + 1.5, cy - 0.5, cx - 0.5, cy - s + 1.5, cx - 0.5, cy - 0.5);
-  g.lineStyle(1.4, UI.ink, 0.75 * a).lineBetween(cx - s, cy, cx, cy - s);
+  // fold crease: a soft shadow line of the folded flap onto the sheet (no ink stroke)
+  g.lineStyle(1.2, UI.shadow, 0.22 * a).lineBetween(cx - s + 1.2, cy + 1.2, cx + 1.2, cy - s + 1.2);
 }
 
 /** Paper Mario folded header ribbon banner with swallowtail ends & thick die-cut border. */
@@ -156,11 +148,12 @@ export function paperHeart(g: G, cx: number, cy: number, size = 14, filled = tru
     // Tiny cream highlight dot on top-left facet
     g.fillStyle(0xffffff, 0.55).fillCircle(cx - r * 0.42, cy - r * 0.35, Math.max(1.3, r * 0.18));
     // Crisp espresso outline + center crease
-    g.lineStyle(1.9, UI.ink, 0.95).strokePoints(pts(0, 0, r), true, true);
+    // (no outline: the off-white die-cut border + shadow separate the heart from the sheet)
     g.lineStyle(0.9, UI.hpDk, 0.55).lineBetween(cx, cy - r * 0.36, cx, cy + r * 0.84);
   } else {
     g.fillStyle(UI.hpEmpty, 1).fillPoints(pts(0, 0, r), true);
-    g.lineStyle(1.3, UI.inkSoft, 0.65).strokePoints(pts(0, 0, r), true, true);
+    g.fillStyle(UI.shadow, 0.16).fillPoints(pts(0.8, 1.0, r), true);
+    g.fillStyle(UI.hpEmpty, 1).fillPoints(pts(0, 0, r * 0.9), true);
   }
 }
 
@@ -171,11 +164,14 @@ export function paperSlot(g: G, cx: number, cy: number, w: number, h: number, o:
     g.fillStyle(UI.shadow, 0.24 * a).fillRoundedRect(x + 4 + 1.8, y - 7 + 2, w - 8, 8, 2);
     g.fillStyle(UI.edge, a).fillRoundedRect(x + 2.5, y - 8.5, w - 5, 10, 3);
     g.fillStyle(o.tabColor ?? UI.gold, a).fillRoundedRect(x + 5, y - 6.5, w - 10, 6, 2);
-    g.lineStyle(1.2, UI.ink, 0.85 * a).strokeRoundedRect(x + 5, y - 6.5, w - 10, 6, 2);
+    g.fillStyle(UI.shadow, 0.18 * a).fillRoundedRect(x + 5.8, y - 5.6, w - 10, 6, 2);
+    g.fillStyle(o.tabColor ?? UI.gold, a).fillRoundedRect(x + 5, y - 6.5, w - 10, 6, 2);
   }
   // Little cream paper card: thick off-white die-cut border, bold ink outline, soft down-right shadow
   paperSheet(g, x, y, w, h, o.face ?? UI.pageWarm, { r: 4, border: 3, shadow: 3.2, alpha: a, outline: 1.9 });
-  g.lineStyle(1, UI.pageShade, 0.8 * a).strokeRoundedRect(x + 2.5, y + 2.5, w - 5, h - 5, 2.5);
+  // recessed well: inner shadow along the top-left of the inset paper
+  g.fillStyle(UI.shadow, 0.10 * a).fillRoundedRect(x + 2, y + 2, w - 4, h - 4, 2.5);
+  g.fillStyle(o.face ?? UI.pageWarm, a).fillRoundedRect(x + 2.8, y + 3, w - 5.2, h - 5.2, 2.2);
 }
 
 /** Procedural Paper Mario collectible card frame (for 38 cards across 6 categories, ZERO RED). */
@@ -187,15 +183,21 @@ export function paperCardFace(
   const pal = CAT_COLOR[designated ? 'designated' : cat] ?? CAT_COLOR.buff;
   // Thick die-cut cream sticker card with warm parchment face
   paperSheet(g, x, y, w, h, UI.page, { r: 8, border: 3.5, shadow: selected ? 6 : 4, fold: 16, outline: 2 });
+  if (designated) {
+    // designated card: gold foil paper rim laid under the cream face (no gold frame line)
+    g.fillStyle(UI.gold, 0.95).fillRoundedRect(x + 1.5, y + 1.5, w - 3, h - 3, 7);
+    g.fillStyle(UI.shadow, 0.18).fillRoundedRect(x + 5, y + 5.2, w - 8, h - 8, 5);
+    g.fillStyle(UI.page, 1).fillRoundedRect(x + 4, y + 4, w - 8, h - 8, 5);
+  }
   // Colored origami header band inside top of card
   g.fillStyle(pal.main, 1).fillRoundedRect(x + 4, y + 4, w - 8, 26, { tl: 5, tr: 5, bl: 2, br: 2 });
   g.fillStyle(pal.lt, 0.45).fillRect(x + 6, y + 5, w - 12, 8);
-  g.lineStyle(1.4, UI.ink, 0.75).lineBetween(x + 4, y + 30, x + w - 4, y + 30);
+  g.fillStyle(UI.shadow, 0.22).fillRect(x + 4, y + 30, w - 8, 1.6);
   // Subtle cream inner rule frame
-  g.lineStyle(1, UI.pageShade, 0.85).strokeRoundedRect(x + 6, y + 34, w - 12, h - 42, 4);
+  g.fillStyle(UI.pageShade, 0.55).fillRoundedRect(x + 6, y + 34.8, w - 12, h - 42, 4);
+  g.fillStyle(UI.page, 1).fillRoundedRect(x + 6.8, y + 34.8, w - 13.6, h - 43.6, 3.4);
   // Optional golden foil corner accent for 指定卡
   if (designated) {
-    g.lineStyle(2, UI.gold, 0.95).strokeRoundedRect(x + 2, y + 2, w - 4, h - 4, 7);
   }
 }
 
@@ -240,18 +242,20 @@ export function dressPaperPanels(scene: Phaser.Scene, c: Phaser.GameObjects.Cont
       under.fillStyle(UI.shadow, 0.34).fillRoundedRect(b.x - 10 + 5, b.y - 10 + 6, w + 20, h + 20, 12);
       under.fillStyle(UI.edge, 1).fillRoundedRect(b.x - 10, b.y - 10, w + 20, h + 20, 11);
       under.fillStyle(UI.desk, 1).fillRoundedRect(b.x - 6, b.y - 6, w + 12, h + 12, 9);
-      under.lineStyle(2, UI.ink, 0.85).strokeRoundedRect(b.x - 6, b.y - 6, w + 12, h + 12, 9);
+      // kraft board casts a soft shadow onto the off-white rim sheet (no ink outline)
+      under.fillStyle(UI.shadow, 0.22).fillRoundedRect(b.x - 6 + 1.4, b.y - 6 + 1.8, w + 12, h + 12, 9);
+      under.fillStyle(UI.desk, 1).fillRoundedRect(b.x - 6, b.y - 6, w + 12, h + 12, 9);
       if (light) {
         // Bright cream cardstock sheet on top of kraft backing
         rc.setFillStyle(UI.page, Math.max(fa, 0.98));
-        rc.setStrokeStyle(1.8, UI.ink, 0.85);
+        rc.setStrokeStyle(1.8, UI.ink, 0);
         over.lineStyle(1.1, UI.stitch, 0.8);
         for (let sy = b.y + 14; sy < b.y + h - 14; sy += 8) over.lineBetween(b.x + 10, sy, b.x + 10, sy + 4);
         foldedCorner(over, b.x + w + 4, b.y + h + 4, 22, UI.page);
       } else {
         // Panels that still use light text: warm rich espresso-kraft cardstock (never pitch-black/purple)
         rc.setFillStyle(0x4a3626, Math.max(fa, 0.97));
-        rc.setStrokeStyle(1.8, UI.edge2, 0.85);
+        rc.setStrokeStyle(1.8, UI.edge2, 0);
         over.lineStyle(1.1, UI.gold, 0.55);
         for (let sy = b.y + 14; sy < b.y + h - 14; sy += 8) over.lineBetween(b.x + 10, sy, b.x + 10, sy + 4);
         foldedCorner(over, b.x + w + 4, b.y + h + 4, 20, 0x4a3626);
@@ -261,8 +265,10 @@ export function dressPaperPanels(scene: Phaser.Scene, c: Phaser.GameObjects.Cont
     if (fa <= 0.05) continue;
     if (DARK_FILLS.has(fill)) {
       rc.setFillStyle(UI.slotIn, fa);
-      over.lineStyle(2, UI.edge, 0.95).strokeRoundedRect(b.x - 1.5, b.y - 1.5, w + 3, h + 3, 5);
-      over.lineStyle(1.2, UI.ink, 0.7).strokeRoundedRect(b.x, b.y, w, h, 4);
+      over.fillStyle(UI.edge, 0.95).fillRoundedRect(b.x - 2.5, b.y - 2.5, w + 5, h + 5, 5);
+      over.fillStyle(UI.shadow, 0.2).fillRoundedRect(b.x + 1, b.y + 1.2, w, h, 4);
+      rc.setStrokeStyle(rc.lineWidth, rc.strokeColor, 0);
+      over.fillStyle(rc.fillColor, fa).fillRoundedRect(b.x, b.y, w, h, 4);
       over.fillStyle(UI.shadow, 0.18).fillRect(b.x + 2, b.y + h + 2, w, 2);
     } else if (stroke >= 0 && PURPLE_STROKES.has(stroke)) {
       rc.setStrokeStyle(rc.lineWidth, UI.edge);

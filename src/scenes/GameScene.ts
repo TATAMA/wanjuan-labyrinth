@@ -2243,7 +2243,13 @@ export class GameScene extends Phaser.Scene {
       this.dioramaInnerSlots = allSlots.filter((s) => s.inner);
       allSlots.forEach((sl, i) => {
         // never leave an obstacle as a bare dark square: if the floor's set-piece art is unavailable, draw a papercraft fallback piece
-        const key = names.length ? artKey(fent!.poses![names[hashPick(names.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]) : this.fallbackPieceKey(fl);
+        // a cell with another obstacle cell directly below it gets a tall piece, so it still rises visibly above the piece in front
+        let pool = names;
+        if (sl.inner && sl.behind && names.length) {
+          const tall = names.filter((n) => { const src = this.textures.get(artKey(fent!.poses![n])).getSourceImage() as { width: number; height: number }; return Math.min((sl.w + 4) / src.width, (sl.h + PIECE_RISE) / src.height) * src.height >= 40; });
+          if (tall.length) pool = tall;
+        }
+        const key = pool.length ? artKey(fent!.poses![pool[hashPick(pool.length, sl.x, sl.y + i, this.sim.roomId + fl * 7)]]) : this.fallbackPieceKey(fl);
         // 3/4 view: the object's footprint is its wall cells (bottom edge = the rectangle's bottom); interior obstacles rise up to
         // PIECE_RISE px above their cells and are drawn over characters (depth 5.5) but fade whenever anything is behind them
         const im = this.add.image(sl.x + sl.w / 2, sl.y + sl.h + 2, key).setOrigin(0.5, 1).setDepth(sl.inner ? 5.5 : 1).setTint(tint);

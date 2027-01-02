@@ -84,7 +84,7 @@ try {
       teleSeen ? `ring at ${teleSeen.at}ms, back to 2 at ${respawnAt}ms, ring ${teleSeen.p.totalMs}ms` : 'no telegraph');
     if (teleSeen) {
       const p = teleSeen.p;
-      check(`floor ${floor}: the telegraph ring lasts >= 0.8 s and sits away from the player`, p.totalMs >= 800 && Math.hypot(p.x - s.player.x, p.y - s.player.y) >= 120, `ring ${p.totalMs}ms`);
+      check(`floor ${floor}: the telegraph ring lasts >= 0.35 s (2027-01-03: 0.85 s - 0.5 s, floor 0.35 s) and sits away from the player`, p.totalMs >= 350 && Math.hypot(p.x - s.player.x, p.y - s.player.y) >= 120, `ring ${p.totalMs}ms`);
     }
     // kill both adds
     await killAdd(); await killAdd(); await sleep(100);

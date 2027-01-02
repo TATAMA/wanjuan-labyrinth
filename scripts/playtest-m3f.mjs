@@ -156,7 +156,7 @@ try {
     if (rain && rain.length) { rainSeen = true; rainTele = Math.max(...info.map((e) => e.tele?.total ?? 0)); }
   }
   check('館長的新章: the boss uses 墨雨落頁 with locked ground circles', rainSeen, `telegraph ${rainTele} ms`);
-  check('館長的新章: telegraph >= 600 ms (boss minimum) and not shortened', !rainSeen || rainTele >= 600, `${rainTele}`);
+  check('館長的新章: telegraph >= 350 ms (2027-01-03: 1050 - 500 ms, floor 350 ms)', !rainSeen || rainTele >= 350, `${rainTele}`);
   await shot('boss-rain.png');
 
   // ---------------- room events

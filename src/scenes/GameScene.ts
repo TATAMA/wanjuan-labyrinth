@@ -41,7 +41,7 @@ import { drawCounter, drawEventProp, drawEnemyMarks, drawInkPools, drawBossSummo
 
 import { HUD_STRIP, RES } from '../view/res';
 import { cachePaperUi, cacheTextColors } from '../view/paperUiCache';
-import { UI, CAT_COLOR, paperTextColor, paperUiInt, paperSheet, paperSlot, paperRibbon, paperButton, paperHeart, paperCardFace, paperTag, foldedCorner, dressPaperPanels, drawHudTray } from '../view/paperUi';
+import { UI, CAT_COLOR, paperTextColor, paperUiInt, paperSheet, paperSlot, paperRibbon, paperButton, paperHeart, paperCardFace, paperTag, foldedCorner, dressPaperPanels, drawHudTray, tiltedSticker } from '../view/paperUi';
 import { ProjGfx, proj, projX, projY, unproj, scaleAt, TOP, BOTTOM, KY, S_BACK, S_FRONT, ROOM_W, ROOM_H } from '../view/viewProj';
 /** Bottom HUD margin: rows moved from the room (y 428 / 464) into the strip below the room (room bottom = 480). */
 const HUD_ROW1 = 480 + 22, HUD_ROW2 = 480 + 62, HUD_DY1 = HUD_ROW1 - 428, HUD_DY2 = HUD_ROW2 - 464;
@@ -398,45 +398,45 @@ export class GameScene extends Phaser.Scene {
     this.secHud = this.add.text(780, HUD_ROW2 + 6, '', { fontFamily: FONT, fontSize: '12px', color: '#1d756c', fontStyle: 'bold' }).setOrigin(1, 0.5).setPadding(2, 1, 2, 1).setDepth(20);
 
     this.stLabel = this.add.text(14, 21, '體力', { fontFamily: FONT, fontSize: '11px', color: '#4a3424', fontStyle: 'bold' }).setDepth(20);
-    this.stBg = this.add.rectangle(46, 27, 124, 10, 0xd9cbb0).setOrigin(0, 0.5).setStrokeStyle(1.6, UI.ink).setDepth(20);
-    this.stFill = this.add.rectangle(48, 27, 120, 6, UI.green).setOrigin(0, 0.5).setDepth(21);
+    this.stBg = this.add.rectangle(46, 27, 124, 12, 0xf1e9d6).setOrigin(0, 0.5).setStrokeStyle(2, UI.ink).setDepth(20);
+    this.stFill = this.add.rectangle(48, 27, 120, 8, UI.green).setOrigin(0, 0.5).setDepth(21);
     this.stText = this.add.text(175, 27, '', { fontFamily: FONT, fontSize: '11px', color: '#3a2518', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(20);
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
       const x = this.hotX(i), y = HUD_ROW2;
-      this.hotBg.push(this.add.rectangle(x, y, 28, 28, UI.slotIn, 0.9).setStrokeStyle(1.5, UI.edge2, 0.9).setDepth(20));
+      this.hotBg.push(this.add.rectangle(x, y, 28, 28, UI.slotIn, 0).setStrokeStyle(1.5, UI.edge2, 0).setDepth(20));
       this.hotIcon.push(this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setDepth(21));
       this.hotImg.push(this.add.image(x, y, '__DEFAULT').setDepth(21).setVisible(false));
-      this.hotCount.push(this.add.text(x + 13, y + 13, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22));
-      this.add.text(x - 13, y - 13, `${i + 1}`, { fontFamily: 'monospace', fontSize: '10px', color: '#cfc3a0' }).setOrigin(0, 0).setDepth(22);
+      this.hotCount.push(this.add.text(x + 13, y + 13, '', { fontFamily: 'monospace', fontSize: '10px', color: '#2d1b10', backgroundColor: '#fbf5e6dd' }).setOrigin(1, 1).setDepth(22));
+      this.add.text(x - 13, y - 13, `${i + 1}`, { fontFamily: 'monospace', fontSize: '10px', color: '#5a3f2b' }).setOrigin(0, 0).setDepth(22);
       this.hotCd.push(this.add.rectangle(x - 14, y + 14, 28, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23));
     }
     // M2.13: fixed potion slots. Q = HP potion, E = stamina potion (always these keys; the count is the backpack count).
     for (const [kind, key, x] of [['hp', 'Q', 404], ['stamina', 'E', 440]] as Array<['hp' | 'stamina', string, number]>) {
       const y = HUD_ROW2;
-      const bg = this.add.rectangle(x, y, 30, 30, UI.slotIn, 0.9).setStrokeStyle(1.5, UI.edge2, 0.9).setDepth(20);
+      const bg = this.add.rectangle(x, y, 30, 30, UI.slotIn, 0).setStrokeStyle(1.5, UI.edge2, 0).setDepth(20);
       const icon = this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setDepth(21);
       const img = this.add.image(x, y, '__DEFAULT').setDepth(21).setVisible(false);
-      const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22);
-      this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#f4d35e', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
+      const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#2d1b10', backgroundColor: '#fbf5e6dd' }).setOrigin(1, 1).setDepth(22);
+      this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#8a5a10', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
       const cd = this.add.rectangle(x - 15, y + 15, 30, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23);
       this.quick[kind] = { bg, icon, img, count, cd };
     }
     // M3: hotkey card slots (R / F / V) above Q / E, and the binder count above the card icons
     ['2', '3', '4'].forEach((key, i) => {   // slot numbers (wheel selection); R / F / V stay as a silent fallback
       const x = 404 + i * 36, y = HUD_ROW1;
-      const bg = this.add.rectangle(x, y, 30, 30, UI.slotIn, 0.9).setStrokeStyle(1.5, UI.edge2, 0.9).setDepth(20);
+      const bg = this.add.rectangle(x, y, 30, 30, UI.slotIn, 0).setStrokeStyle(1.5, UI.edge2, 0).setDepth(20);
       const frame = this.add.image(x, y, '__DEFAULT').setDepth(20.5).setVisible(false);   // M3 origami card frame when a card sits here
       const icon = this.add.text(x, y + 1, '', { fontFamily: FONT, fontSize: '15px', color: '#ffffff' }).setOrigin(0.5).setDepth(21);
-      const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22);
-      this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#7fd4ff', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
+      const count = this.add.text(x + 14, y + 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#2d1b10', backgroundColor: '#fbf5e6dd' }).setOrigin(1, 1).setDepth(22);
+      this.add.text(x - 14, y - 14, key, { fontFamily: 'monospace', fontSize: '11px', color: '#31457d', fontStyle: 'bold' }).setOrigin(0, 0).setDepth(22);
       const cd = this.add.rectangle(x - 15, y + 15, 30, 0, 0x000000, 0.65).setOrigin(0, 1).setDepth(23);
       this.cardSlots.push({ frame, bg, icon, count, cd });
     });
     this.add.text(496, HUD_ROW1, '熱鍵卡', { fontFamily: FONT, fontSize: '10px', color: '#5a3f2b', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(22);
     // wheel selection HUD: a mini weapon slot "1" left of the card slots, and a bright marker on the selected entry
-    this.wheelWeaponBg = this.add.rectangle(368, HUD_ROW1, 30, 30, UI.slotIn, 0.95).setStrokeStyle(1.5, UI.ink, 0.9).setDepth(20);
+    this.wheelWeaponBg = this.add.rectangle(368, HUD_ROW1, 30, 30, UI.slotIn, 0).setStrokeStyle(1.5, UI.ink, 0).setDepth(20);
     this.wheelWeaponIcon = this.add.graphics().setDepth(21);
-    this.add.text(356, HUD_ROW1 - 12, '1', { fontFamily: FONT, fontSize: '9px', color: '#ffd978', fontStyle: 'bold' }).setDepth(22);
+    this.add.text(356, HUD_ROW1 - 12, '1', { fontFamily: FONT, fontSize: '10px', color: '#8a5a10', fontStyle: 'bold' }).setDepth(22);
     this.wheelSelText = this.add.text(534, HUD_ROW1, '', { fontFamily: FONT, fontSize: '10px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0, 0.5).setPadding(2, 0, 2, 0).setDepth(22);
     this.wheelMark = this.add.graphics().setDepth(23);
     this.binderText = this.add.text(20, HUD_ROW2 + 2, '', { fontFamily: FONT, fontSize: '12px', color: '#2d1b10', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(20);
@@ -689,7 +689,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < HOTBAR_SLOTS; i++) paperSlot(slotG, this.hotX(i), HUD_ROW2, 28, 28);
     // top-left player HP / stamina: bright Paper Mario cream cardstock status plaque
     const hpG = this.add.graphics().setDepth(19.9);
-    paperSheet(hpG, 6, 3, 212, 35, UI.page, { r: 7, border: 2.5, shadow: 3, outline: 1.8 });
+    tiltedSticker(hpG, 6, 3, 212, 36, UI.page, -1.2, { r: 9, border: 4, shadow: 5, outline: 2.3, fold: 12 });
     // mouse-wheel cycling (2026-12-17): weapon + up to 3 hotkey cards, one way, empty slots skipped; either wheel direction = next
     const cv = this.game.canvas;
     cv.addEventListener('wheel', (e: WheelEvent) => {
@@ -893,7 +893,7 @@ export class GameScene extends Phaser.Scene {
     const flash = this.sim.staminaFlash > 0;
     const sh = flash ? (Math.floor(this.sim.staminaFlash / 45) % 2 ? 2 : -2) : 0;
     this.stBg.setX(46 + sh).setStrokeStyle(flash ? 2.5 : 1.6, flash ? UI.amber : UI.ink);
-    this.stFill.setX(48 + sh).setSize(120 * frac, 6).setFillStyle(this.sim.exhausted || frac <= 0.2 ? UI.amber : frac <= 0.4 ? UI.gold : UI.green);
+    this.stFill.setX(48 + sh).setSize(120 * frac, 8).setFillStyle(this.sim.exhausted || frac <= 0.2 ? UI.amber : frac <= 0.4 ? UI.gold : UI.green);
     this.stLabel.setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
     this.stText.setText(this.sim.exhausted ? '喘息中' : `${Math.round(this.sim.stamina)}`).setColor(this.sim.exhausted ? '#74552c' : '#3a2518');
     for (let i = 0; i < HOTBAR_SLOTS; i++) {
@@ -907,7 +907,7 @@ export class GameScene extends Phaser.Scene {
       }
       this.hotCount[i].setText(def ? `${n}` : '').setVisible(!!def);
       const f = this.sim.hotFlash[i];
-      this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? paperUiInt(f.color) : def && n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2, f.ms > 0 || (def && n > 0) ? 1 : 0.9);
+      this.hotBg[i].setStrokeStyle(f.ms > 0 ? 3 : 2, f.ms > 0 ? paperUiInt(f.color) : def && n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2, f.ms > 0 ? 1 : def && n > 0 ? 0.9 : 0);
       this.hotCd[i].setSize(28, def ? 28 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1) : 0);
     }
     for (const kind of ['hp', 'stamina'] as Array<'hp' | 'stamina'>) {
@@ -920,7 +920,7 @@ export class GameScene extends Phaser.Scene {
       q.icon.setVisible(!art);
       q.count.setText(`${n}`);
       const f = this.sim.quickFlash[kind];
-      q.bg.setStrokeStyle(f.ms > 0 ? 3 : 1.5, f.ms > 0 ? paperUiInt(f.color) : n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2);
+      q.bg.setStrokeStyle(f.ms > 0 ? 3 : 2, f.ms > 0 ? paperUiInt(f.color) : n > 0 ? paperUiInt(cssToInt(def.color)) : UI.edge2, f.ms > 0 || n > 0 ? 1 : 0);
       q.cd.setSize(30, 30 * Phaser.Math.Clamp(this.sim.useCd / Math.max(1, this.sim.tuning.items.useCooldownMs), 0, 1));
     }
     this.cardSlots.forEach((slot, i) => {
@@ -932,7 +932,7 @@ export class GameScene extends Phaser.Scene {
       slot.frame.setVisible(!!fk);
       if (fk && slot.frame.texture.key !== fk) slot.frame.setTexture(fk).setDisplaySize(33, 33);
       const flashing = !!(f && f.ms > 0);
-      slot.bg.setStrokeStyle(flashing ? 3 : 1.5, flashing ? paperUiInt(f!.color) : c ? RARITY_COLOR[c.rarity] : UI.edge2, fk && !flashing ? 0 : 1).setFillStyle(0x1c1528, fk ? 0 : 0.95);
+      slot.bg.setStrokeStyle(flashing ? 3 : 2, flashing ? paperUiInt(f!.color) : c ? RARITY_COLOR[c.rarity] : UI.edge2, fk && !flashing ? 0 : c || flashing ? 1 : 0).setFillStyle(0x1c1528, 0);
       slot.cd.setSize(30, c ? 30 * Phaser.Math.Clamp(this.sim.cardCd / Math.max(1, this.sim.tuning.cards.cardUseCooldownMs ?? 350), 0, 1) : 0);
     });
     this.drawWheelHud();
@@ -1456,9 +1456,9 @@ export class GameScene extends Phaser.Scene {
       const x = 12 + i * 26, y = HUD_ROW1 - 11;
       const col = RARITY_COLOR[c.rarity];
       const cg = this.add.graphics().setDepth(19.8); paperSlot(cg, x + 11, y + 11, 22, 22); this.cardIcons.push(cg);
-      this.cardIcons.push(this.add.rectangle(x + 11, y + 11, 22, 22, UI.slotIn, 0.9).setStrokeStyle(1.5, col).setDepth(20));
-      this.cardIcons.push(this.add.text(x + 11, y + 11, c.icon, { fontFamily: FONT, fontSize: '13px', color: RARITY_CSS[c.rarity] }).setOrigin(0.5).setDepth(21));
-      if (n > 1) this.cardIcons.push(this.add.text(x + 21, y + 21, `${n}`, { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#000000aa' }).setOrigin(1, 1).setDepth(22));
+      this.cardIcons.push(this.add.rectangle(x + 11, y + 11, 22, 22, UI.slotIn, 0).setStrokeStyle(2, col).setDepth(20));
+      this.cardIcons.push(this.add.text(x + 11, y + 11, c.icon, { fontFamily: FONT, fontSize: '13px', color: c.rarity === 'common' ? '#4a3424' : RARITY_CSS[c.rarity], fontStyle: 'bold' }).setOrigin(0.5).setDepth(21));
+      if (n > 1) this.cardIcons.push(this.add.text(x + 21, y + 21, `${n}`, { fontFamily: 'monospace', fontSize: '10px', color: '#2d1b10', backgroundColor: '#fbf5e6dd' }).setOrigin(1, 1).setDepth(22));
       this.cardIconRects.push({ id, x, y, w: 22, h: 22 });
       i++;
     }
@@ -2139,7 +2139,7 @@ export class GameScene extends Phaser.Scene {
     if (key === this.heartsDrawnKey) return;
     this.heartsDrawnKey = key;
     const g = this.heartsGfx.clear();
-    for (let i = 0; i < max; i++) paperHeart(g, 52 + i * 21, 13, 14, i < hp);
+    for (let i = 0; i < max; i++) paperHeart(g, 52 + i * 21, 13, 16.5, i < hp);
   }
 
   /** Wheel entries: 0 = main weapon, 1..3 = hotkey card slots that hold a card (empty slots skipped). */
@@ -2187,7 +2187,7 @@ export class GameScene extends Phaser.Scene {
     this.wheelPop?.destroy();
     const n = this.wheelSel, id = n > 0 ? this.sim.cardHot[n - 1] : null, c = id ? cardById(id) : undefined;
     const g = this.add.graphics();
-    paperSheet(g, -15, -15, 30, 30, UI.slotIn, { r: 6, border: 3, shadow: 3, outline: 1.8 });
+    tiltedSticker(g, -17, -17, 34, 34, UI.pageWarm, -4, { r: 7, border: 4, shadow: 4.5, outline: 2.2 });
     if (n === 0) this.drawWeaponGlyph(g, this.sim.weaponId as WeaponId, 0, 0);
     g.fillStyle(UI.edge, 1).fillCircle(14, -14, 9);
     g.fillStyle(UI.gold, 1).fillCircle(14, -14, 7);
@@ -2464,7 +2464,7 @@ export class GameScene extends Phaser.Scene {
     const maxGx = Math.max(...rooms.map((r) => r.gx)), maxGy = Math.max(...rooms.map((r) => r.gy));
     const w = (maxGx + 1) * (cw + gap) + gap, h = (maxGy + 1) * (ch + gap) + gap;
     const ox = 800 - w - 6, oy = 4;
-    paperSheet(g, ox, oy, w, h, UI.page, { r: 6, border: 3, shadow: 3.5, fold: 12, outline: 1.8 });
+    tiltedSticker(g, ox, oy, w, h, UI.page, 1.8, { r: 7, border: 4, shadow: 5, fold: 12, outline: 2.3 });
     const pos = (r: RoomNode) => ({ x: ox + gap + r.gx * (cw + gap), y: oy + gap + r.gy * (ch + gap) });
     // corridors
     for (const id of known) {
@@ -2524,7 +2524,7 @@ export class GameScene extends Phaser.Scene {
       this.hudText.setText(hudStr);
       const g = this.hudInfoG.clear();
       const bx = this.hudText.x - 4, bw = Math.min(440, Math.max(160, this.hudText.width + 8));
-      paperTag(g, bx, 5, bw, 26, UI.page);
+      tiltedSticker(g, bx, 4, bw, 27, UI.pageWarm, 1.1, { r: 8, border: 4, shadow: 5, outline: 2.3 });
     }
     const sd = this.sim.secDef();
     this.secHud.setText(`右鍵/K ${sd.name}${this.sim.secCd > 0 ? ' ' + (this.sim.secCd / 1000).toFixed(1) + 's' : ' 就緒'}`).setColor(this.sim.secCd > 0 ? '#7a624a' : '#1a756c');

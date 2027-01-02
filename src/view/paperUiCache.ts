@@ -22,18 +22,32 @@ function bounds(c: any[]): { left: number; top: number; w: number; h: number } |
     x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r);
     x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r);
   };
+  // Canvas-style transform stack (save/restore/translate/rotate) so tilted sticker pieces stay cacheable.
+  type M = [number, number, number, number, number, number];
+  let m: M = [1, 0, 0, 1, 0, 0];
+  const stack: M[] = [];
+  const mul = (n: M) => {
+    m = [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  };
+  const sc = () => Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3]));
+  const pt = (x: number, y: number, r = 0) => add(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5], r * sc());
   for (let i = 0; i < c.length;) {
     const cmd = c[i++];
     switch (cmd) {
-      case 0: add(c[i], c[i + 1], Math.abs(c[i + 2])); i += 7; break;
+      case 0: pt(c[i], c[i + 1], Math.abs(c[i + 2])); i += 7; break;
       case 1: case 2: case 8: case 9: break;
       case 3:
-        add(c[i], c[i + 1]); add(c[i] + c[i + 2], c[i + 1] + c[i + 3]); i += 4; break;
-      case 4: case 5: add(c[i], c[i + 1]); i += 2; break;
-      case 6: maxLine = Math.max(maxLine, c[i]); i += 3; break;
+        pt(c[i], c[i + 1]); pt(c[i] + c[i + 2], c[i + 1]); pt(c[i], c[i + 1] + c[i + 3]); pt(c[i] + c[i + 2], c[i + 1] + c[i + 3]); i += 4; break;
+      case 4: case 5: pt(c[i], c[i + 1]); i += 2; break;
+      case 6: maxLine = Math.max(maxLine, c[i] * sc()); i += 3; break;
       case 7: i += 2; break;
       case 10: case 11:
-        add(c[i], c[i + 1]); add(c[i + 2], c[i + 3]); add(c[i + 4], c[i + 5]); i += 6; break;
+        pt(c[i], c[i + 1]); pt(c[i + 2], c[i + 3]); pt(c[i + 4], c[i + 5]); i += 6; break;
+      case 14: stack.push([...m] as M); break;
+      case 15: { const s = stack.pop(); if (!s) return null; m = s; break; }
+      case 16: mul([1, 0, 0, 1, c[i], c[i + 1]]); i += 2; break;
+      case 17: mul([c[i], 0, 0, c[i + 1], 0, 0]); i += 2; break;
+      case 18: { const co = Math.cos(c[i]), si = Math.sin(c[i]); mul([co, si, -si, co, 0, 0]); i += 1; break; }
       default: return null;
     }
   }

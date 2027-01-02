@@ -140,9 +140,9 @@ export function paperHeart(g: G, cx: number, cy: number, size = 14, filled = tru
     new Phaser.Math.Vector2(cx + dx + s * 0.96, cy + dy - s * 0.05),
   ];
   // Soft drop shadow
-  g.fillStyle(UI.shadow, 0.24).fillPoints(pts(1.5, 2, r + 1.8), true);
-  // Thick off-white paper border
-  g.fillStyle(UI.edge, 1).fillPoints(pts(0, 0, r + 2), true);
+  g.fillStyle(UI.shadow, 0.3).fillPoints(pts(1.8, 2.4, r + 2.6), true);
+  // Thick off-white die-cut sticker border
+  g.fillStyle(UI.edge, 1).fillPoints(pts(0, 0, r + 2.8), true);
   if (filled) {
     // Full origami heart: left bright teal-jade facet, right slightly deeper teal-jade facet (origami crease!)
     g.fillStyle(UI.hpLt, 1).fillPoints(pts(0, 0, r), true);
@@ -156,7 +156,7 @@ export function paperHeart(g: G, cx: number, cy: number, size = 14, filled = tru
     // Tiny cream highlight dot on top-left facet
     g.fillStyle(0xffffff, 0.55).fillCircle(cx - r * 0.42, cy - r * 0.35, Math.max(1.3, r * 0.18));
     // Crisp espresso outline + center crease
-    g.lineStyle(1.5, UI.ink, 0.9).strokePoints(pts(0, 0, r), true, true);
+    g.lineStyle(1.9, UI.ink, 0.95).strokePoints(pts(0, 0, r), true, true);
     g.lineStyle(0.9, UI.hpDk, 0.55).lineBetween(cx, cy - r * 0.36, cx, cy + r * 0.84);
   } else {
     g.fillStyle(UI.hpEmpty, 1).fillPoints(pts(0, 0, r), true);
@@ -168,13 +168,14 @@ export function paperHeart(g: G, cx: number, cy: number, size = 14, filled = tru
 export function paperSlot(g: G, cx: number, cy: number, w: number, h: number, o: { tab?: boolean; tabColor?: number; alpha?: number; face?: number } = {}): void {
   const a = o.alpha ?? 1, x = cx - w / 2, y = cy - h / 2;
   if (o.tab) {
-    g.fillStyle(UI.shadow, 0.2 * a).fillRoundedRect(x + 4 + 1.5, y - 6 + 1.5, w - 8, 7, 2);
-    g.fillStyle(UI.edge, a).fillRoundedRect(x + 3, y - 7, w - 6, 8, 2);
-    g.fillStyle(o.tabColor ?? UI.gold, a).fillRoundedRect(x + 5, y - 5.5, w - 10, 5, 1.5);
-    g.lineStyle(1, UI.ink, 0.7 * a).strokeRoundedRect(x + 5, y - 5.5, w - 10, 5, 1.5);
+    g.fillStyle(UI.shadow, 0.24 * a).fillRoundedRect(x + 4 + 1.8, y - 7 + 2, w - 8, 8, 2);
+    g.fillStyle(UI.edge, a).fillRoundedRect(x + 2.5, y - 8.5, w - 5, 10, 3);
+    g.fillStyle(o.tabColor ?? UI.gold, a).fillRoundedRect(x + 5, y - 6.5, w - 10, 6, 2);
+    g.lineStyle(1.2, UI.ink, 0.85 * a).strokeRoundedRect(x + 5, y - 6.5, w - 10, 6, 2);
   }
-  paperSheet(g, x, y, w, h, o.face ?? UI.slotIn, { r: 4, border: 2.2, shadow: 2.5, alpha: a, outline: 1.6 });
-  g.fillStyle(UI.slotInLt, 0.45 * a).fillRect(x + 2, y + 2, w - 4, 2);
+  // Little cream paper card: thick off-white die-cut border, bold ink outline, soft down-right shadow
+  paperSheet(g, x, y, w, h, o.face ?? UI.pageWarm, { r: 4, border: 3, shadow: 3.2, alpha: a, outline: 1.9 });
+  g.lineStyle(1, UI.pageShade, 0.8 * a).strokeRoundedRect(x + 2.5, y + 2.5, w - 5, h - 5, 2.5);
 }
 
 /** Procedural Paper Mario collectible card frame (for 38 cards across 6 categories, ZERO RED). */
@@ -269,40 +270,37 @@ export function dressPaperPanels(scene: Phaser.Scene, c: Phaser.GameObjects.Cont
   }
 }
 
-/** Bottom HUD tray (y 480..568): bright Paper Mario honey-kraft craft board with layered cream cardstock tray,
- *  thick off-white cut-paper lip at the room edge, crisp espresso outlines, and grouped paper wells. */
+/** Bold tilted cut-paper sticker (2027-01-02 HUD boost): draws paperSheet rotated by `deg` around the rect centre. */
+export function tiltedSticker(
+  g: G, x: number, y: number, w: number, h: number, face: number, deg: number,
+  o: { r?: number; border?: number; shadow?: number; fold?: number; alpha?: number; outline?: number } = {},
+): void {
+  const cx = x + w / 2, cy = y + h / 2;
+  g.save();
+  g.translateCanvas(cx, cy);
+  g.rotateCanvas(Phaser.Math.DegToRad(deg));
+  g.translateCanvas(-cx, -cy);
+  paperSheet(g, x, y, w, h, face, { border: 4, shadow: 5, outline: 2.3, r: 8, ...o });
+  g.restore();
+}
+
+/** Bottom HUD strip (y 480..568): a warm kraft desk with separate chunky tilted paper stickers laid on it
+ *  (binder, weapon / hotkey cards + potions + items, skill status) instead of one flat tray. */
 export function drawHudTray(g: G, stripH: number): void {
   const y0 = 480;
-  // Warm honey-kraft cardboard backing
+  // Warm honey-kraft cardboard desk
   g.fillStyle(UI.desk, 1).fillRect(0, y0, 800, stripH);
-  g.fillStyle(UI.deskLt, 0.5).fillRect(0, y0 + 4, 800, stripH - 8);
-  // Subtle diagonal craft-paper stripe grain
-  g.lineStyle(1, UI.deskDk, 0.18);
-  for (let x = -stripH; x < 800 + stripH; x += 18) g.lineBetween(x, y0 + 4, x + stripH, y0 + stripH);
-  // Crisp off-white paper edge lip at room boundary (y = 480) + espresso seam
-  g.fillStyle(UI.shadow, 0.25).fillRect(0, y0 + 4, 800, 4);
-  g.fillStyle(UI.edge, 1).fillRect(0, y0, 800, 3.5);
-  g.fillStyle(UI.ink, 0.85).fillRect(0, y0 + 3.5, 800, 1.4);
-  // Layered cream cardstock tray sitting on the kraft desk
-  paperSheet(g, 8, y0 + 9, 784, stripH - 15, UI.page, { r: 7, border: 2.5, shadow: 3, outline: 1.8 });
-  // Decorative stitched line along top & bottom of cream tray
-  g.lineStyle(1, UI.stitch, 0.65);
-  for (let sx = 18; sx < 782; sx += 10) {
-    g.lineBetween(sx, y0 + 12, sx + 4.5, y0 + 12);
-    g.lineBetween(sx, y0 + stripH - 9, sx + 4.5, y0 + stripH - 9);
-  }
-  // Grouped recessed warm-oatmeal paper wells: left (binder & cards), middle (wheel + potions + items), right (secondary status)
-  const well = (x: number, y: number, w: number, h: number) => {
-    g.fillStyle(UI.slotLight, 0.92).fillRoundedRect(x, y, w, h, 5);
-    g.lineStyle(1.2, UI.pageShade, 0.95).strokeRoundedRect(x, y, w, h, 5);
-  };
-  well(14, y0 + 15, 320, 61);
-  well(344, y0 + 15, 314, 61);
-  well(666, y0 + 15, 120, 61);
-  // Cute vertical craft dividers
-  for (const x of [339, 662]) {
-    g.lineStyle(1.4, UI.stitch, 0.7).lineBetween(x, y0 + 18, x, y0 + stripH - 13);
-  }
+  g.fillStyle(UI.deskLt, 0.55).fillRect(0, y0 + 6, 800, stripH - 10);
+  g.lineStyle(1, UI.deskDk, 0.2);
+  for (let x = -stripH; x < 800 + stripH; x += 18) g.lineBetween(x, y0 + 6, x + stripH, y0 + stripH);
+  // Thick off-white cut-paper lip where the desk meets the room + crisp ink seam
+  g.fillStyle(UI.shadow, 0.28).fillRect(0, y0 + 6, 800, 4);
+  g.fillStyle(UI.edge, 1).fillRect(0, y0, 800, 5);
+  g.fillStyle(UI.ink, 0.9).fillRect(0, y0 + 5, 800, 1.6);
+  // Separate sticker pieces laid on the desk, each slightly tilted
+  tiltedSticker(g, 12, y0 + 15, 318, 62, UI.page, -1.6, { fold: 14 });
+  tiltedSticker(g, 344, y0 + 15, 312, 62, 0xfdf3dc, 1.4);
+  tiltedSticker(g, 670, y0 + 15, 118, 62, UI.page, -2.2);
 }
 
 /**

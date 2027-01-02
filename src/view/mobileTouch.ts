@@ -44,8 +44,8 @@ body.wj-mobile #game { inset: 0; }
 .wj-joy {
   position: absolute; border-radius: 50%; pointer-events: none;
   background: #eadbc0;
-  border: 4px solid #f8f3e6;
-  box-shadow: 0 0 0 2px #3a2518, 3px 4px 0 rgba(24,16,10,.36), inset 0 0 0 2px #3a2518;
+  border: 6px solid #f4efe2;
+  box-shadow: 0 0 0 2.6px #3a2518, 4px 6px 0 rgba(24,16,10,.42), inset 0 0 0 2.4px #3a2518;
 }
 .wj-joy::before {
   content: ''; position: absolute; inset: 15%; border-radius: 50%;
@@ -53,42 +53,61 @@ body.wj-mobile #game { inset: 0; }
 }
 .wj-knob {
   position: absolute; border-radius: 50%; pointer-events: none;
-  background: #fbf5e6;
-  border: 4px solid #f8f3e6;
-  box-shadow: inset 0 0 0 2.5px #3a2518, 0 3px 0 #c2a77d, 3px 5px 0 rgba(24,16,10,.34);
+  background: #fdf6e6;
+  border: 5px solid #f4efe2;
+  box-shadow: inset 0 0 0 2.8px #3a2518, 0 3px 0 #c2a77d, 4px 6px 0 rgba(24,16,10,.4);
 }
 /* Paper Mario die-cut circular sticker buttons: flat warm paper fills, thick cream outer edge, crisp espresso inner ring, down-right drop shadow */
 .wj-btn {
   position: absolute; pointer-events: auto; border-radius: 50%;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   color: #2d1b10; font-weight: 800; line-height: 1.05; text-align: center; cursor: pointer;
-  background: #fbf5e6;
-  border: 4px solid #f8f3e6;
-  box-shadow: inset 0 0 0 2.2px #3a2518, inset 0 -4px 0 rgba(58,37,24,.12), 3px 4px 0 rgba(24,16,10,.36);
+  background: transparent;
+  border: 6px solid transparent;
+  isolation: isolate;
+}
+/* sticker face lives on a pseudo-element so the tilt never changes the button's hit / layout box */
+.wj-btn::before {
+  content: ''; position: absolute; inset: -6px; border-radius: 50%; z-index: -1; pointer-events: none;
+  background: var(--wj-face, #fdf6e6);
+  border: 6px solid #f4efe2;
+  box-shadow: inset 0 0 0 2.8px #3a2518, inset 0 -5px 0 rgba(58,37,24,.14), 4px 6px 0 rgba(24,16,10,.42);
+  transform: rotate(var(--wj-tilt, 0deg));
 }
 .wj-btn small { font-size: .62em; font-weight: 700; opacity: .82; margin-top: 1px; }
 .wj-btn.wj-down {
   transform: translate(2px, 2px);
-  box-shadow: inset 0 0 0 2.2px #3a2518, 1px 2px 0 rgba(24,16,10,.36);
+}
+.wj-btn.wj-down::before {
+  box-shadow: inset 0 0 0 2.8px #3a2518, 1px 2px 0 rgba(24,16,10,.4);
   filter: brightness(.95);
 }
 /* Accent sticker colours (strictly NO RED) */
-.wj-btn.wj-attack { background: #f2b63d; color: #2d1b10; }
-.wj-btn[data-btn="secondary"] { background: #5fd1c5; color: #193835; }
-.wj-btn[data-btn="dodge"] { background: #cdebe6; color: #1c4a45; }
-.wj-btn[data-btn="cycle"] { background: #fbf5e6; color: #2d1b10; }
-.wj-btn[data-btn="interact"] { background: #ffe49c; color: #3a2518; }
-.wj-btn[data-btn="potionHp"] { background: #b8ece5; color: #164a44; }
-.wj-btn[data-btn="potionSt"] { background: #c6ebd0; color: #1c4d2a; }
+.wj-btn.wj-attack { --wj-face: #f6bf45; color: #2d1b10; --wj-tilt: 3deg; }
+.wj-btn[data-btn="secondary"] { --wj-face: #62d8cb; color: #143330; --wj-tilt: -3deg; }
+.wj-btn[data-btn="dodge"] { --wj-face: #c9f0ea; color: #16443f; --wj-tilt: 2.5deg; }
+.wj-btn[data-btn="cycle"] { --wj-face: #fdf6e6; color: #2d1b10; --wj-tilt: -2.5deg; }
+.wj-btn[data-btn="interact"] { --wj-face: #ffe49c; color: #3a2518; --wj-tilt: 3deg; }
+.wj-btn[data-btn="potionHp"] { --wj-face: #b3efe7; color: #124640; --wj-tilt: -3deg; }
+.wj-btn[data-btn="potionSt"] { --wj-face: #c2f0cd; color: #174a26; --wj-tilt: 2.5deg; }
 .wj-btn.wj-empty { opacity: .52; filter: saturate(.45); }
 /* Top paper tab pills (卡冊 / 背包 / 圖鑑 / 說明 / 全螢幕) */
 .wj-mini {
   position: absolute; pointer-events: auto; border-radius: 10px; padding: 4px 10px;
   font-size: 12px; font-weight: 800; color: #2d1b10; white-space: nowrap;
-  background: #fbf5e6;
-  border: 3px solid #f8f3e6;
-  box-shadow: inset 0 0 0 1.8px #3a2518, inset 0 -2px 0 rgba(58,37,24,.12), 2px 3px 0 rgba(24,16,10,.32);
+  isolation: isolate;
+  background: transparent;
+  border: 4px solid transparent;
 }
+.wj-mini::before {
+  content: ''; position: absolute; inset: -4px; border-radius: 12px; z-index: -1; pointer-events: none;
+  background: #fdf6e6;
+  border: 4px solid #f4efe2;
+  box-shadow: inset 0 0 0 2.2px #3a2518, inset 0 -3px 0 rgba(58,37,24,.12), 3px 4px 0 rgba(24,16,10,.4);
+  transform: rotate(var(--wj-tilt, 0deg));
+}
+.wj-tools .wj-mini:nth-child(odd) { --wj-tilt: -2.5deg; }
+.wj-tools .wj-mini:nth-child(even) { --wj-tilt: 2.5deg; }
 .wj-mini.wj-down { transform: translate(1px, 1px); box-shadow: inset 0 0 0 1.8px #3a2518, 1px 1px 0 rgba(24,16,10,.32); }
 .wj-tools { position: absolute; display: flex; gap: 6px; pointer-events: none; }
 .wj-tools .wj-mini { position: relative; }
